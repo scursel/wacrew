@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest';
+import type { CaixaEntrada } from './caixa-de-entrada';
+import type { ContextoAtribuicao } from './caixa-dados';
+import type { GroupSummary } from './data';
+import type { Dashboard } from './dashboard';
+import type { LinksMap } from './links';
+import type { TriageState } from './triage';
+import { CATALOGO_VAZIO, montarClientesAutocenter } from './escritorio-estado';
+import { cfgPadraoDeDepartamentos } from './escritorio-zonas';
+
+const AGORA = Date.parse('2026-11-28T15:00:00.000Z');
+
+const grupo = (slug: string, name = slug, lastTimestamp: string | null = '2026-11-28T12:00:00.000Z'): GroupSummary => ({
+  slug,
+  name,
+  messageCount: 3,
+  lastTimestamp,
+  avatarPath: null,
+  lastPreview: 'oi',
+  unread: 0,
+});
+
+const caixaVazia: CaixaEntrada = {
+  agora_brt: '2026-11-28T15:00:00-03:00',
+  modo: 'todos',
+  desde: null,
+  total: 0,
+  itens: [],
+  encerrados: 0,
+  antigos: [],
+};
+const dashVazio: Dashboard = { linhas: [] };
+const linksVazio: LinksMap = {};
+const assentosVazio = {};
+const triageVazio: TriageState = {
+  resolved: {},
+  status: {},
+  snoozedUntil: {},
+  markedUnread: {},
+  muted: {},
+  notes: {},
+  lastSeen: {},
+  copilot: {},
+  alertar: {},
+  autonomo: {},
+  typos: {},
+  memorySources: {},
+  etiquetas: {},
+  agente: {},
+  executor: {},
+  latenciaMaxima: {},
+  sinaisIgnorados: {},
+};
+
+const deps = [
+  { id: 'vendas', nome: 'Vendas', descricao: '', membros: ['ana'] },
+  { id: 'financeiro', nome: 'Financeiro', descricao: '', membros: [] },
+];
+const cfg = cfgPadraoDeDepartamentos(deps);
+
+const ctxBase: ContextoAtribuicao = {
+  atribuicoes: {},
+  departamentos: deps,
+  nomeDono: 'Operador',
+  nomeDe: new Map([['ana', 'Ana Vendas']]),
+};
+
+function montar(input: {
+  groups: GroupSummary[];
+  ctx?: ContextoAtribuicao;
+  triage?: TriageState;
+  caixa?: CaixaEntrada;
+  links?: LinksMap;
+  canonicoDe?: (s: string) => string;
+}) {
+  return montarClientesAutocenter(
+    input.links ?? linksVazio,
+    dashVazio,
+    input.caixa ?? caixaVazia,
+    input.groups,
+    input.triage ?? triageVazio,
+    assentosVazio,
+    AGORA,
+    input.ctx ?? ctxBase,
+    input.canonicoDe ?? ((s) => s),
+    cfg,
+    CATALOGO_VAZIO,
+  );
+}
+
+describe('montarClientesAutocenter', () => {
+  it('DM com dept Vendas e atribuição entra sem projeto em links', () => {
+    const dm = 'dm-5511999999999';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [dm]: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-28T10:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({ groups: [grupo(dm, 'Carla')], ctx });
+    const c = out.find((x) => x.slug === dm);
+    expect(c).toBeDefined();
+    expect(c).toMatchObject({
+      canonico: dm,
+      departamento: 'vendas',
+      responsavel: 'ana',
+      responsavelNome: 'Ana Vendas',
+      zonaAutocenter: 'vendas',
+      visivelAutocenter: true,
+    });
+    expect(out.some((x) => x.slug === dm)).toBe(true);
+  });
+
+  it('sem responsável (dept só da IA) → recepção', () => {
+    const slug = 'cliente-x';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [slug]: {
+          departamento: 'vendas',
+          origemDepartamento: 'ia',
+          responsavel: null,
+          desde: '2026-11-28T10:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({ groups: [grupo(slug)], ctx });
+    expect(out[0]).toMatchObject({
+      zonaAutocenter: 'recepcao',
+      responsavel: null,
+      departamento: 'vendas',
+    });
+  });
+
+  it('resolvida via triage.resolved → resolvido e zona saindo', () => {
+    const slug = 'grupo-res';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [slug]: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-28T09:00:00.000Z',
+        },
+      },
+    };
+    const triage: TriageState = {
+      ...triageVazio,
+      resolved: { [slug]: '2026-11-28T11:00:00.000Z' },
+    };
+    const out = montar({
+      groups: [grupo(slug, slug, '2026-11-28T10:00:00.000Z')],
+      ctx,
+      triage,
+    });
+    expect(out[0]).toMatchObject({
+      statusConversa: 'resolvida',
+      resolvido: true,
+      zonaAutocenter: 'saindo',
+    });
+  });
+
+  it('resolvidoEm na atribuição sozinho não força resolvido nem saindo', () => {
+    const slug = 'grupo-em';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [slug]: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-28T09:00:00.000Z',
+          resolvidoEm: '2026-11-28T11:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({ groups: [grupo(slug)], ctx });
+    expect(out[0]).toMatchObject({
+      resolvido: false,
+      statusConversa: 'aberta',
+      zonaAutocenter: 'vendas',
+    });
+  });
+
+  it('deduplica irmãos DM pelo slug canônico', () => {
+    const tel = 'dm-5511999999999';
+    const lid = 'dm-1234@lid';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [tel]: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-28T10:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({
+      groups: [grupo(tel, 'Carla tel'), grupo(lid, 'Carla lid')],
+      ctx,
+      canonicoDe: (s) => (s === lid ? tel : s),
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]?.canonico).toBe(tel);
+  });
+});

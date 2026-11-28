@@ -2,12 +2,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { type CaixaEntrada, caixaDeEntrada } from './caixa-de-entrada';
+import { contextoAtribuicao, paraConversa, type ContextoAtribuicao } from './caixa-dados';
 import { type ClienteLinha, ordenarCards, primeiraLinha, rotuloTempo, tipoDoSlug } from './clientes';
 import { cloudEnabled, cloudJson } from './cloud';
 import { CONTRATO_PADRAO } from './contratos';
 import type { Dashboard, LinhaDashboard } from './dashboard';
 import { montarDashboardAtual } from './dashboard-atual';
 import { type GroupSummary, listGroups } from './data';
+import { canonicoGlobal } from './equipe/quem';
+import {
+  type AutocenterZonaConfig,
+  type ZonaAutocenter,
+  lerConfigZonasAutocenter,
+  zonaDeAtribuicao,
+} from './escritorio-zonas';
 import { writeJsonAtomic } from './json-store';
 import { type LinksMap, readLinks } from './links';
 import { safeDataPath } from './paths';
@@ -105,6 +113,17 @@ export interface ClienteAssentosConfig {
 }
 
 export interface ClienteEscritorio extends ClienteLinha {
+  /** Slug canônico (fusão telefone/LID) para dedupe no Autocenter */
+  canonico?: string;
+  departamento?: string | null;
+  departamentoNome?: string | null;
+  responsavel?: string | null;
+  responsavelNome?: string | null;
+  /** Status da conversa na Caixa (`paraConversa`), não `resolvidoEm` */
+  statusConversa?: string;
+  resolvido?: boolean;
+  zonaAutocenter?: ZonaAutocenter;
+  visivelAutocenter?: boolean;
   /** Se o projeto está em desenvolvimento ativo (deve ocupar uma mesa no escritório) */
   emDesenvolvimento: boolean;
   /** Nome amigável do projeto/cliente vindo do links.json */
@@ -210,6 +229,8 @@ function contratoTerminadoPeloNome(nome: string): boolean {
 
 export interface EstadoEscritorioPayload {
   clientes: ClienteEscritorio[];
+  /** Universo de atendimento do tema Autocenter (independente de `emDesenvolvimento`) */
+  clientesAutocenter: ClienteEscritorio[];
   presencas: Record<string, PresenceView>;
   autonomo: Record<string, boolean>;
   notas: Record<string, string>;
@@ -351,6 +372,239 @@ function resolverContatosDoProjeto(
   return out;
 }
 
+interface ContextoMontagemEscritorio {
+  links: LinksMap;
+  dashBySlug: Map<string, LinhaDashboard>;
+  caixaBySlug: Map<string, CaixaEntrada['itens'][number]>;
+  summaryBySlug: Map<string, GroupSummary>;
+  triage: TriageState;
+  assentos: ClienteAssentosConfig;
+  agora: number;
+  catalogo: CatalogoEscritorio;
+  fixadosSet: Set<string>;
+  ocultosSet: Set<string>;
+}
+
+function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio): ClienteEscritorio {
+  const { links, dashBySlug, caixaBySlug, summaryBySlug, triage, assentos, agora, catalogo, fixadosSet, ocultosSet } =
+    c;
+  const link = links[slug];
+  const extra = catalogo.projetosExtras[slug];
+  const dashLinha = dashBySlug.get(slug);
+  const caixaItem = caixaBySlug.get(slug);
+  const summary = summaryBySlug.get(slug);
+
+  const tipo = tipoDoSlug(slug);
+  const temVinculoProjeto = Boolean(link || extra);
+  const repoNome = link?.repoPath ? basename(link.repoPath) : (extra?.repo ?? null);
+
+  const nomeOriginal =
+    summary?.name ??
+    dashLinha?.nome ??
+    caixaItem?.nome ??
+    link?.cliente ??
+    extra?.cliente ??
+    slug;
+
+  const nomeExibicao = catalogo.nomesCurtos[slug] ?? nomeOriginal;
+  const projetoNome = link?.cliente || extra?.cliente || null;
+
+  const esperando = caixaItem?.esperando ?? null;
+  const aguardando = esperando !== null;
+  const waitingMs = esperando ? Math.max(0, agora - new Date(esperando.desde).getTime()) : 0;
+
+  const msgs30d = dashLinha?.msgs30d ?? caixaItem?.do_cliente_desde ?? 0;
+  const msgsCliente30d = dashLinha?.msgsCliente30d ?? caixaItem?.do_cliente_desde ?? 0;
+
+  const ultimaTimestamp = caixaItem?.ultima?.quando ?? summary?.lastTimestamp ?? null;
+  const ultimaPreview = esperando?.previa ?? caixaItem?.ultima?.previa ?? summary?.lastPreview ?? null;
+
+  const fixadoMesa = fixadosSet.has(slug);
+  const ocultoMesa = ocultosSet.has(slug);
+
+  const contratoEncerrado =
+    contratoTerminadoPeloNome(nomeOriginal) ||
+    dashLinha?.contrato?.estado === 'encerrado' ||
+    dashLinha?.contrato?.estado === 'pausado';
+
+  const emDesenvolvimento = ocultoMesa
+    ? false
+    : fixadoMesa
+      ? true
+      : !contratoEncerrado &&
+        temVinculoProjeto &&
+        (msgs30d > 0 || msgsCliente30d > 0 || aguardando);
+
+  const atividadeBase = Math.max(0, msgsCliente30d);
+  const atividade30d = new Array(30).fill(0).map((_, idx) =>
+    idx >= 25 && atividadeBase > 0 ? Math.ceil(atividadeBase / 5) : 0,
+  );
+
+  const contatosVinculados = resolverContatosDoProjeto(
+    slug,
+    repoNome,
+    links,
+    caixaBySlug,
+    summaryBySlug,
+    assentos,
+    agora,
+    catalogo,
+  );
+  const dmsAguardando = contatosVinculados.filter((ct) => ct.aguardando && ct.dmSlug !== slug).length;
+
+  return {
+    slug,
+    nome: nomeExibicao,
+    tipo,
+    orcamentos: 0,
+    ultimoOrcamento: null,
+    avatarPath: summary?.avatarPath ?? null,
+    ultimaPreview,
+    ultimaTimestamp,
+    atividadeLabel: rotuloTempo(ultimaTimestamp, agora),
+    mensagens: summary?.messageCount ?? msgs30d,
+    nota: primeiraLinha(triage.notes?.[slug]),
+    silenciado: Boolean(triage.muted?.[slug]),
+    naoLidas: summary?.unread ?? 0,
+    desatualizado: false,
+    etiquetas: triage.etiquetas?.[slug] ?? (repoNome ? [repoNome] : []),
+    aguardando,
+    waitingMs,
+    band: esperando?.faixa ?? null,
+    waitingLabel: esperando?.ha ?? null,
+    atividade30d,
+    msgsCliente30d,
+    contrato: dashLinha?.contrato ?? CONTRATO_PADRAO,
+    limite: dashLinha?.contrato?.limiteMensagens ?? null,
+    entregas30d: dashLinha?.features30d ?? 0,
+    entregasTotal: dashLinha?.featuresTotal ?? 0,
+    msgsPorEntrega: dashLinha?.msgsPorFeature30d ?? null,
+    valorPorEntrega: dashLinha?.valorPorFeature ?? null,
+    sinais: dashLinha?.sinais ?? [],
+    equipe: [],
+    emDesenvolvimento,
+    projetoNome,
+    repoNome,
+    github: link?.github ?? null,
+    fixadoMesa,
+    ocultoMesa,
+    contatosVinculados,
+    dmsAguardando,
+  };
+}
+
+function groupSummaryMinimo(slug: string, nome: string, base?: GroupSummary): GroupSummary {
+  return {
+    slug,
+    name: nome,
+    messageCount: base?.messageCount ?? 0,
+    lastTimestamp: base?.lastTimestamp ?? null,
+    avatarPath: base?.avatarPath ?? null,
+    lastPreview: base?.lastPreview ?? null,
+    unread: base?.unread ?? 0,
+  };
+}
+
+/** Monta o universo de atendimento do Autocenter (dedupe por slug canônico). */
+export function montarClientesAutocenter(
+  links: LinksMap,
+  dash: Dashboard,
+  caixa: CaixaEntrada,
+  groupsSummary: GroupSummary[],
+  triage: TriageState,
+  assentos: ClienteAssentosConfig,
+  agora: number,
+  ctx: ContextoAtribuicao,
+  canonicoDe: (slug: string) => string,
+  cfgZonas: AutocenterZonaConfig,
+  catalogo: CatalogoEscritorio = CATALOGO_VAZIO,
+): ClienteEscritorio[] {
+  const ignorar = new Set(catalogo.ignorar);
+  const fixadosSet = new Set(assentos.fixados ?? []);
+  const ocultosSet = new Set(assentos.ocultos ?? []);
+
+  const dashBySlug = new Map<string, LinhaDashboard>((dash.linhas ?? []).map((l) => [l.slug, l]));
+  const caixaBySlug = new Map((caixa.itens ?? []).map((i) => [i.grupo, i]));
+  const summaryBySlug = new Map((groupsSummary ?? []).map((g) => [g.slug, g]));
+
+  const allSlugs = new Set<string>([
+    ...Object.keys(links),
+    ...dashBySlug.keys(),
+    ...summaryBySlug.keys(),
+    ...caixaBySlug.keys(),
+    ...Object.keys(ctx.atribuicoes),
+  ]);
+
+  const ctxMontagem: ContextoMontagemEscritorio = {
+    links,
+    dashBySlug,
+    caixaBySlug,
+    summaryBySlug,
+    triage,
+    assentos,
+    agora,
+    catalogo,
+    fixadosSet,
+    ocultosSet,
+  };
+
+  const slugsPorAtividade = [...allSlugs].sort((a, b) => {
+    const ta = summaryBySlug.get(a)?.lastTimestamp ?? caixaBySlug.get(a)?.ultima?.quando ?? '';
+    const tb = summaryBySlug.get(b)?.lastTimestamp ?? caixaBySlug.get(b)?.ultima?.quando ?? '';
+    return tb.localeCompare(ta);
+  });
+
+  const porCanonico = new Map<string, ClienteEscritorio>();
+
+  for (const slug of slugsPorAtividade) {
+    if (ignorar.has(slug)) continue;
+    const canonico = canonicoDe(slug);
+    if (porCanonico.has(canonico)) continue;
+
+    const caixaItem = caixaBySlug.get(slug);
+    const summary = summaryBySlug.get(slug);
+    const temAtribuicao = Boolean(ctx.atribuicoes[canonico]);
+    const fixadoMesa = fixadosSet.has(slug);
+
+    if (!temAtribuicao && !caixaItem && !summary?.lastTimestamp && !fixadoMesa) {
+      continue;
+    }
+
+    const base = construirClienteEscritorio(slug, ctxMontagem);
+    const g = summary ? summary : groupSummaryMinimo(slug, base.nome, summary);
+    const conv = paraConversa(g, ctx, canonico, triage, agora);
+    const zonaAutocenter = zonaDeAtribuicao(
+      {
+        responsavel: conv.responsavel,
+        departamento: conv.departamento,
+        statusConversa: conv.status,
+      },
+      cfgZonas,
+    );
+
+    porCanonico.set(canonico, {
+      ...base,
+      canonico,
+      departamento: conv.departamento,
+      departamentoNome: conv.departamentoNome,
+      responsavel: conv.responsavel,
+      responsavelNome: conv.responsavelNome,
+      statusConversa: conv.status,
+      resolvido: conv.status === 'resolvida',
+      zonaAutocenter,
+      visivelAutocenter: true,
+    });
+  }
+
+  return ordenarCards([...porCanonico.values()]);
+}
+
+interface MontarEscritorioAutocenter {
+  ctx: ContextoAtribuicao;
+  canonicoDe: (slug: string) => string;
+  cfgZonas: AutocenterZonaConfig;
+}
+
 function montarCardsEscritorio(
   links: LinksMap,
   dash: Dashboard,
@@ -360,6 +614,7 @@ function montarCardsEscritorio(
   assentos: ClienteAssentosConfig,
   agora: number,
   catalogo: CatalogoEscritorio = CATALOGO_VAZIO,
+  autocenter?: MontarEscritorioAutocenter,
 ): EstadoEscritorioPayload {
   const ignorar = new Set(catalogo.ignorar);
   const fixadosSet = new Set(assentos.fixados ?? []);
@@ -388,6 +643,19 @@ function montarCardsEscritorio(
     if (r) reposComGrupo.add(r);
   }
 
+  const ctxMontagem: ContextoMontagemEscritorio = {
+    links,
+    dashBySlug,
+    caixaBySlug,
+    summaryBySlug,
+    triage,
+    assentos,
+    agora,
+    catalogo,
+    fixadosSet,
+    ocultosSet,
+  };
+
   const cards: ClienteEscritorio[] = [];
 
   for (const slug of allSlugs) {
@@ -395,10 +663,7 @@ function montarCardsEscritorio(
 
     const link = links[slug];
     const extra = catalogo.projetosExtras[slug];
-    const dashLinha = dashBySlug.get(slug);
     const caixaItem = caixaBySlug.get(slug);
-    const summary = summaryBySlug.get(slug);
-
     const tipo = tipoDoSlug(slug);
     const temVinculoProjeto = Boolean(link || extra);
     const repoNome = link?.repoPath ? basename(link.repoPath) : (extra?.repo ?? null);
@@ -409,105 +674,34 @@ function montarCardsEscritorio(
       if (repoNome && reposComGrupo.has(repoNome)) continue;
     }
 
-    const nomeOriginal =
-      summary?.name ??
-      dashLinha?.nome ??
-      caixaItem?.nome ??
-      link?.cliente ??
-      extra?.cliente ??
-      slug;
-
-    const nomeExibicao = catalogo.nomesCurtos[slug] ?? nomeOriginal;
-    const projetoNome = link?.cliente || extra?.cliente || null;
-
+    const dashLinha = dashBySlug.get(slug);
+    const msgs30d = dashLinha?.msgs30d ?? caixaItem?.do_cliente_desde ?? 0;
     const esperando = caixaItem?.esperando ?? null;
     const aguardando = esperando !== null;
-    const waitingMs = esperando ? Math.max(0, agora - new Date(esperando.desde).getTime()) : 0;
-
-    const msgs30d = dashLinha?.msgs30d ?? caixaItem?.do_cliente_desde ?? 0;
-    const msgsCliente30d = dashLinha?.msgsCliente30d ?? caixaItem?.do_cliente_desde ?? 0;
-
-    const ultimaTimestamp = caixaItem?.ultima?.quando ?? summary?.lastTimestamp ?? null;
-    const ultimaPreview =
-      esperando?.previa ?? caixaItem?.ultima?.previa ?? summary?.lastPreview ?? null;
-
     const fixadoMesa = fixadosSet.has(slug);
-    const ocultoMesa = ocultosSet.has(slug);
-
-    const contratoEncerrado =
-      contratoTerminadoPeloNome(nomeOriginal) ||
-      dashLinha?.contrato?.estado === 'encerrado' ||
-      dashLinha?.contrato?.estado === 'pausado';
-
-    const emDesenvolvimento = ocultoMesa
-      ? false
-      : fixadoMesa
-        ? true
-        : !contratoEncerrado &&
-          temVinculoProjeto &&
-          (msgs30d > 0 || msgsCliente30d > 0 || aguardando);
 
     if (!temVinculoProjeto && msgs30d === 0 && !aguardando && !fixadoMesa) {
       continue;
     }
 
-    const atividadeBase = Math.max(0, msgsCliente30d);
-    const atividade30d = new Array(30).fill(0).map((_, idx) =>
-      idx >= 25 && atividadeBase > 0 ? Math.ceil(atividadeBase / 5) : 0,
-    );
-
-    const contatosVinculados = resolverContatosDoProjeto(
-      slug,
-      repoNome,
-      links,
-      caixaBySlug,
-      summaryBySlug,
-      assentos,
-      agora,
-      catalogo,
-    );
-    const dmsAguardando = contatosVinculados.filter((ct) => ct.aguardando && ct.dmSlug !== slug).length;
-
-    cards.push({
-      slug,
-      nome: nomeExibicao,
-      tipo,
-      orcamentos: 0,
-      ultimoOrcamento: null,
-      avatarPath: summary?.avatarPath ?? null,
-      ultimaPreview,
-      ultimaTimestamp,
-      atividadeLabel: rotuloTempo(ultimaTimestamp, agora),
-      mensagens: summary?.messageCount ?? msgs30d,
-      nota: primeiraLinha(triage.notes?.[slug]),
-      silenciado: Boolean(triage.muted?.[slug]),
-      naoLidas: summary?.unread ?? 0,
-      desatualizado: false,
-      etiquetas: triage.etiquetas?.[slug] ?? (repoNome ? [repoNome] : []),
-      aguardando,
-      waitingMs,
-      band: esperando?.faixa ?? null,
-      waitingLabel: esperando?.ha ?? null,
-      atividade30d,
-      msgsCliente30d,
-      contrato: dashLinha?.contrato ?? CONTRATO_PADRAO,
-      limite: dashLinha?.contrato?.limiteMensagens ?? null,
-      entregas30d: dashLinha?.features30d ?? 0,
-      entregasTotal: dashLinha?.featuresTotal ?? 0,
-      msgsPorEntrega: dashLinha?.msgsPorFeature30d ?? null,
-      valorPorEntrega: dashLinha?.valorPorFeature ?? null,
-      sinais: dashLinha?.sinais ?? [],
-      equipe: [],
-      emDesenvolvimento,
-      projetoNome,
-      repoNome,
-      github: link?.github ?? null,
-      fixadoMesa,
-      ocultoMesa,
-      contatosVinculados,
-      dmsAguardando,
-    });
+    cards.push(construirClienteEscritorio(slug, ctxMontagem));
   }
+
+  const clientesAutocenter = autocenter
+    ? montarClientesAutocenter(
+        links,
+        dash,
+        caixa,
+        groupsSummary,
+        triage,
+        assentos,
+        agora,
+        autocenter.ctx,
+        autocenter.canonicoDe,
+        autocenter.cfgZonas,
+        catalogo,
+      )
+    : [];
 
   const dmsDisponiveis: DmDisponivelEscritorio[] = (groupsSummary ?? [])
     .filter((g) => g.slug.startsWith('dm-') && !ignorar.has(g.slug))
@@ -523,6 +717,7 @@ function montarCardsEscritorio(
 
   return {
     clientes: ordenarCards(cards),
+    clientesAutocenter,
     presencas: {},
     autonomo: triage.autonomo ?? {},
     notas: triage.notes ?? {},
@@ -536,7 +731,14 @@ async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
   ensureRootCloudEnv();
   const agora = Date.now();
   const desde30d = new Date(agora - 30 * 24 * 60 * 60_000).toISOString();
-  const [assentos, catalogo] = await Promise.all([lerConfigAssentos(), lerCatalogoEscritorio()]);
+  const [assentos, catalogo, ctx, canonicoDe, cfgZonas] = await Promise.all([
+    lerConfigAssentos(),
+    lerCatalogoEscritorio(),
+    contextoAtribuicao(),
+    canonicoGlobal(),
+    lerConfigZonasAutocenter(),
+  ]);
+  const autocenter = { ctx, canonicoDe, cfgZonas };
 
   if (cloudEnabled()) {
     try {
@@ -556,6 +758,7 @@ async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
         assentos,
         agora,
         catalogo,
+        autocenter,
       );
       estadoCache = { atualizadoEm: agora, payload };
       return payload;
@@ -582,6 +785,7 @@ async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
     assentos,
     agora,
     catalogo,
+    autocenter,
   );
   estadoCache = { atualizadoEm: agora, payload };
   return payload;
@@ -646,6 +850,7 @@ export function obterEstadoEscritorioImediato(): EstadoEscritorioPayload {
 
   return {
     clientes: [],
+    clientesAutocenter: [],
     presencas: {},
     autonomo: {},
     notas: {},
