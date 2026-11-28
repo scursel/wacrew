@@ -1,6 +1,11 @@
 import { TILE_SIZE } from '@/app/(painel)/escritorio/constants';
 import { findPath, isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
 import { CharacterState, type TileType } from '@/app/(painel)/escritorio/office/types';
+import {
+  AUTOCENTER_ZONA_BBOX,
+  tileNaOficina,
+  type ZonaAutocenterBbox,
+} from './escritorio-layout-tema-core';
 
 export const EXIT_TIMEOUT_MS = 15_000;
 export const ATTENDANT_VENDAS_ID = -9001;
@@ -80,6 +85,7 @@ function zonaAssento(zona: string | null | undefined): ZonaAssento {
 export interface AcaoAssento {
   canonico: string;
   seatUid: string | null;
+  tileEspera: { col: number; row: number } | null;
   zona: ZonaAssento;
 }
 
@@ -108,6 +114,29 @@ export interface EntradaPlano {
   noMapa: Set<string>;
   assentoAtual: Map<string, string | null>;
   naPorta: Set<string>;
+  tilesEspera: Record<ZonaAssento, Array<{ col: number; row: number }>>;
+}
+
+export function tilesEsperaZona(
+  zona: ZonaAssento,
+  tileMap: TileType[][],
+  blocked: Set<string>,
+  seatTiles: Set<string>,
+): Array<{ col: number; row: number }> {
+  const bbox = AUTOCENTER_ZONA_BBOX[zona as ZonaAutocenterBbox];
+  const { c0, r0, w, h } = bbox;
+  const out: Array<{ col: number; row: number }> = [];
+  for (let r = r0; r < r0 + h; r++) {
+    for (let c = c0; c < c0 + w; c++) {
+      if (tileNaOficina(c, r)) continue;
+      const key = `${c},${r}`;
+      if (seatTiles.has(key)) continue;
+      if (!isWalkable(c, r, tileMap, blocked)) continue;
+      out.push({ col: c, row: r });
+    }
+  }
+  out.sort((a, b) => (a.row === b.row ? a.col - b.col : a.row - b.row));
+  return out;
 }
 
 function dedupe(clientes: ClienteOcupacaoAutocenter[]): ClienteOcupacaoAutocenter[] {
@@ -238,10 +267,26 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     if (livre) taken.add(livre);
     assigned.set(q.canonico, livre);
   }
+  const overflowIdx: Record<ZonaAssento, number> = {
+    recepcao: 0,
+    vendas: 0,
+    financeiro: 0,
+    outros: 0,
+  };
   for (const q of ordenados) {
+    const seatUid = assigned.get(q.canonico) ?? null;
+    let tileEspera: { col: number; row: number } | null = null;
+    if (!seatUid) {
+      const pool = entrada.tilesEspera[q.zona] ?? [];
+      if (pool.length > 0) {
+        const idx = overflowIdx[q.zona]++;
+        tileEspera = pool[idx % pool.length] ?? null;
+      }
+    }
     const acao: AcaoAssento = {
       canonico: q.canonico,
-      seatUid: assigned.get(q.canonico) ?? null,
+      seatUid,
+      tileEspera,
       zona: q.zona,
     };
     if (entrada.noMapa.has(q.canonico)) plano.manter.push(acao);
@@ -310,6 +355,8 @@ export interface EscritorioOcupavel<C extends PersonagemOcupacao = PersonagemOcu
     preferredSeatId?: string,
     skipSpawnEffect?: boolean,
     folderName?: string,
+    spawnTile?: { col: number; row: number },
+    allowFreeSeat?: boolean,
   ): void;
   removeAgent(id: number): void;
 }
@@ -390,6 +437,17 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     }
   }
 
+  const seatTiles = new Set<string>();
+  for (const seat of os.seats.values()) {
+    seatTiles.add(`${seat.seatCol},${seat.seatRow}`);
+  }
+  const tilesEspera: Record<ZonaAssento, Array<{ col: number; row: number }>> = {
+    recepcao: tilesEsperaZona('recepcao', os.tileMap, os.blockedTiles, seatTiles),
+    vendas: tilesEsperaZona('vendas', os.tileMap, os.blockedTiles, seatTiles),
+    financeiro: tilesEsperaZona('financeiro', os.tileMap, os.blockedTiles, seatTiles),
+    outros: tilesEsperaZona('outros', os.tileMap, os.blockedTiles, seatTiles),
+  };
+
   const plano = planejarOcupacaoAutocenter({
     now: opts.now,
     timeoutMs: opts.timeoutMs,
@@ -402,6 +460,7 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     noMapa,
     assentoAtual,
     naPorta,
+    tilesEspera,
   });
 
   for (const seat of os.seats.values()) seat.assigned = false;
@@ -437,7 +496,16 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     const id = opts.idFor(acao.canonico);
     const nome = clientes.find((c) => canonicoDeCliente(c) === acao.canonico)?.nome ?? acao.canonico;
     if (!os.characters.has(id)) {
-      os.addAgent(id, opts.paletteFor(acao.canonico), 0, acao.seatUid ?? undefined, true, nome ?? undefined);
+      os.addAgent(
+        id,
+        opts.paletteFor(acao.canonico),
+        0,
+        acao.seatUid ?? undefined,
+        true,
+        nome ?? undefined,
+        acao.tileEspera ?? undefined,
+        Boolean(acao.seatUid),
+      );
     }
     const ch = os.characters.get(id);
     if (!ch) return;
@@ -453,6 +521,22 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
         if (antigo) antigo.assigned = false;
       }
       ch.seatId = null;
+      if (acao.tileEspera) {
+        const dest = acao.tileEspera;
+        if (ch.tileCol === dest.col && ch.tileRow === dest.row && ch.path.length === 0) {
+          ch.state = CharacterState.IDLE;
+          return;
+        }
+        const path = findPath(ch.tileCol, ch.tileRow, dest.col, dest.row, os.tileMap, os.blockedTiles);
+        if (path.length > 0) {
+          ch.path = path;
+          ch.moveProgress = 0;
+          ch.state = CharacterState.WALK;
+        } else {
+          snap(ch, dest.col, dest.row);
+          ch.state = CharacterState.IDLE;
+        }
+      }
       return;
     }
     const seat = os.seats.get(acao.seatUid);

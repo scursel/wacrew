@@ -327,6 +327,8 @@ export class OfficeState {
     preferredSeatId?: string,
     skipSpawnEffect?: boolean,
     folderName?: string,
+    spawnTile?: { col: number; row: number },
+    allowFreeSeat = true,
   ): void {
     if (this.characters.has(id)) return;
 
@@ -349,7 +351,7 @@ export class OfficeState {
         seatId = preferredSeatId;
       }
     }
-    if (!seatId) {
+    if (!seatId && allowFreeSeat) {
       seatId = this.findFreeSeat();
     }
 
@@ -359,11 +361,11 @@ export class OfficeState {
       seat.assigned = true;
       ch = createCharacter(id, palette, seatId, seat, hueShift);
     } else {
-      // No seats — spawn at random walkable tile
       const spawn =
-        this.walkableTiles.length > 0
+        spawnTile ??
+        (this.walkableTiles.length > 0
           ? this.walkableTiles[Math.floor(Math.random() * this.walkableTiles.length)]
-          : { col: 1, row: 1 };
+          : { col: 1, row: 1 });
       ch = createCharacter(id, palette, null, null, hueShift);
       ch.x = spawn.col * TILE_SIZE + TILE_SIZE / 2;
       ch.y = spawn.row * TILE_SIZE + TILE_SIZE / 2;

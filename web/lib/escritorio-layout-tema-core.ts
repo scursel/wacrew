@@ -11,6 +11,24 @@ export type EscritorioTema = 'saas' | 'autocenter';
 /** Bbox da oficina no fixture Autocenter (espelha o gerador). */
 export const AUTOCENTER_OFICINA_RECT = { c0: 31, r0: 10, w: 18, h: 24 } as const;
 
+export type ZonaAutocenterBbox = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
+
+/** Bboxes das salas de atendimento (espelha `gerar-escritorio-autocenter.cjs`). */
+export const AUTOCENTER_ZONA_BBOX: Record<
+  ZonaAutocenterBbox,
+  { c0: number; r0: number; w: number; h: number }
+> = {
+  recepcao: { c0: 1, r0: 2, w: 15, h: 8 },
+  vendas: { c0: 16, r0: 11, w: 14, h: 9 },
+  financeiro: { c0: 16, r0: 21, w: 14, h: 9 },
+  outros: { c0: 1, r0: 11, w: 15, h: 19 },
+};
+
+export function tileNaOficina(col: number, row: number): boolean {
+  const { c0, r0, w, h } = AUTOCENTER_OFICINA_RECT;
+  return col >= c0 && col < c0 + w && row >= r0 && row < r0 + h;
+}
+
 export function normalizarTemaEscritorio(raw: string | null | undefined): EscritorioTema {
   return raw === 'autocenter' ? 'autocenter' : 'saas';
 }
@@ -81,20 +99,14 @@ export function validarFixtureAutocenter(layout: OfficeLayout): void {
     throw new Error('door-exit não é walkable');
   }
 
-  const interiorOficina = tilesNaOficina().filter(
-    (t) => t.col > AUTOCENTER_OFICINA_RECT.c0 + 1 && t.col < AUTOCENTER_OFICINA_RECT.c0 + AUTOCENTER_OFICINA_RECT.w - 2,
-  );
-  if (interiorOficina.length === 0) {
-    throw new Error('oficina sem tiles interiores para validar');
-  }
-  const walkableInterior = interiorOficina.filter((t) => {
+  const walkableOficina = tilesNaOficina().filter((t) => {
     const tile = tileMap[t.row]?.[t.col];
     if (tile === TileType.WALL || tile === TileType.VOID) return false;
     return isWalkable(t.col, t.row, tileMap, blocked);
   });
-  if (walkableInterior.length > 0) {
+  if (walkableOficina.length > 0) {
     throw new Error(
-      `oficina deve ficar bloqueada (${walkableInterior.length} tiles walkable no interior)`,
+      `oficina deve ficar bloqueada (${walkableOficina.length} tiles walkable no rect)`,
     );
   }
 }

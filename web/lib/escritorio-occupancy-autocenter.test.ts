@@ -36,6 +36,12 @@ function baseEntrada(over: Partial<Parameters<typeof planejarOcupacaoAutocenter>
     noMapa: new Set<string>(),
     assentoAtual: new Map<string, string | null>(),
     naPorta: new Set<string>(),
+    tilesEspera: {
+      recepcao: [],
+      vendas: [],
+      financeiro: [],
+      outros: [],
+    },
     ...over,
     memoria,
   };
@@ -66,6 +72,27 @@ describe('planejarOcupacaoAutocenter', () => {
     expect(memoria.saidas.get(chaveSaida('ja', 'c1'))?.fase).toBe('concluida');
     expect(plano.hostessSeatUid).toBe('seat-rec-1');
     expect(plano.spawn[0]?.seatUid).toBe('seat-rec-2');
+  });
+
+  it('overflow ganha tile de espera na zona (não null)', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        clientes: [
+          cliente({ slug: 'a', zonaAutocenter: 'vendas' }),
+          cliente({ slug: 'b', zonaAutocenter: 'vendas' }),
+        ],
+        tilesEspera: {
+          recepcao: [],
+          vendas: [{ col: 17, row: 18 }],
+          financeiro: [],
+          outros: [],
+        },
+      }),
+    );
+    const porCanon = Object.fromEntries(plano.spawn.map((s) => [s.canonico, s]));
+    expect(porCanon.a?.seatUid).toBe('seat-vnd-1');
+    expect(porCanon.b?.seatUid).toBeNull();
+    expect(porCanon.b?.tileEspera).toEqual({ col: 17, row: 18 });
   });
 
   it('reserva a recepção da hostess e manda vendas pro assento da zona', () => {
@@ -182,7 +209,9 @@ describe('planejarOcupacaoAutocenter', () => {
     expect(plano.cancelarSaida).toEqual(['ana']);
     expect(plano.iniciarSaida).toEqual([]);
     expect(memoria.saidas.size).toBe(0);
-    expect(plano.manter).toEqual([{ canonico: 'ana', seatUid: 'seat-fin-1', zona: 'financeiro' }]);
+    expect(plano.manter).toEqual([
+      { canonico: 'ana', seatUid: 'seat-fin-1', tileEspera: null, zona: 'financeiro' },
+    ]);
   });
 });
 
@@ -239,19 +268,23 @@ function escritorioFake(): EscritorioOcupavel & { added: number[] } {
         { uid: 'seat-vnd-1', col: 3, row: 1 },
       ],
     }),
-    addAgent(id, palette, _hue, seatId, _skip, folderName) {
+    addAgent(id, palette, _hue, seatId, _skip, folderName, spawnTile, allowFreeSeat = true) {
       if (characters.has(id)) return;
       added.push(id);
-      const seat = seatId ? seats.get(seatId) : undefined;
+      let seat = seatId ? seats.get(seatId) : undefined;
+      if (seat?.assigned && !allowFreeSeat) seat = undefined;
       if (seat && !seat.assigned) seat.assigned = true;
+      const tile = seat
+        ? { col: seat.seatCol, row: seat.seatRow }
+        : (spawnTile ?? { col: 1, row: 1 });
       characters.set(
         id,
         personagem({
           id,
           palette: palette ?? 0,
           seatId: seat ? (seatId ?? null) : null,
-          tileCol: seat?.seatCol ?? 1,
-          tileRow: seat?.seatRow ?? 1,
+          tileCol: tile.col,
+          tileRow: tile.row,
           folderName,
           isActive: true,
           state: 'type',

@@ -44,9 +44,8 @@ function fillRect(c0, r0, w, h, t, color = null) {
 fillRect(1, 2, 48, 33, MARBLE);
 fillRect(1, 2, 30, 8, TILE_CHECK);
 fillRect(1, 11, 30, 23, WOOD);
-// Oficina: tiles WALL no chão garantem bloqueio mesmo sem catálogo dinâmico no teste
-fillRect(31, 10, 18, 25, TILE_CHECK);
-fillRect(33, 10, 14, 24, WALL);
+// Oficina: perímetro inteiro em WALL (sem anel walkable; decoração fica só visual)
+fillRect(31, 10, 18, 24, WALL);
 
 fillRect(0, 0, 1, ROWS, WALL);
 fillRect(COLS - 1, 0, 1, ROWS, WALL);
@@ -54,8 +53,7 @@ fillRect(0, 0, COLS, 2, WALL);
 fillRect(0, ROWS - 1, 22, 1, WALL);
 fillRect(28, ROWS - 1, 22, 1, WALL); // saída cols 22–27 row 35
 
-fillRect(30, 2, 1, 32, WALL);
-fillRect(30, 8, 1, 2, MARBLE); // corredor ponte
+fillRect(30, 2, 1, 32, WALL); // divisória atendimento ↔ oficina (sem ponte walkable)
 
 const furniture = [];
 function addFloor(uid, type, col, floorRow) {
@@ -122,7 +120,7 @@ addAnchor('lane-wp-2', 40, 30);
 addAnchor('lane-wp-3', 44, 28);
 
 // Repete o bloqueio da oficina por último (nada sobrescreve depois)
-fillRect(33, 10, 14, 24, WALL);
+fillRect(31, 10, 18, 24, WALL);
 
 const layout = {
   version: 4,

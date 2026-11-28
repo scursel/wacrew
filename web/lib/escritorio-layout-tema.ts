@@ -13,10 +13,12 @@ import {
 export type { EscritorioTema } from './escritorio-layout-tema-core';
 export {
   AUTOCENTER_OFICINA_RECT,
+  AUTOCENTER_ZONA_BBOX,
   ancoraTile,
   fixtureLayoutFileName,
   isLayoutModerno,
   normalizarTemaEscritorio,
+  tileNaOficina,
   tilesNaOficina,
   validarFixtureAutocenter,
 } from './escritorio-layout-tema-core';

@@ -4,7 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OfficeLayout } from '@/app/(painel)/escritorio/office/types';
-import { fixtureLayoutPath, validarFixtureAutocenter } from './escritorio-layout-tema';
+import {
+  getBlockedTiles,
+  layoutToTileMap,
+} from '@/app/(painel)/escritorio/office/layout/layoutSerializer';
+import { isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
+import { AUTOCENTER_OFICINA_RECT, tileNaOficina, fixtureLayoutPath, validarFixtureAutocenter } from './escritorio-layout-tema';
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -17,6 +22,45 @@ describe('validarFixtureAutocenter', () => {
   it('aceita autocenter-layout.json gerado', async () => {
     const layout = await carregarFixtureAutocenter();
     expect(() => validarFixtureAutocenter(layout)).not.toThrow();
+  });
+
+  it('player não alcança a oficina a partir da recepção', async () => {
+    const layout = await carregarFixtureAutocenter();
+    validarFixtureAutocenter(layout);
+    const tileMap = layoutToTileMap(layout);
+    const blocked = getBlockedTiles(layout.furniture);
+    const start = { col: 8, row: 7 };
+    const visitados = new Set<string>([`${start.col},${start.row}`]);
+    const fila = [start];
+    let alcançaOficina = false;
+    while (fila.length > 0) {
+      const cur = fila.shift()!;
+      if (tileNaOficina(cur.col, cur.row)) {
+        alcançaOficina = true;
+        break;
+      }
+      for (const [dc, dr] of [
+        [0, 1],
+        [0, -1],
+        [1, 0],
+        [-1, 0],
+      ] as const) {
+        const nc = cur.col + dc;
+        const nr = cur.row + dr;
+        const key = `${nc},${nr}`;
+        if (visitados.has(key)) continue;
+        if (!isWalkable(nc, nr, tileMap, blocked)) continue;
+        visitados.add(key);
+        fila.push({ col: nc, row: nr });
+      }
+    }
+    expect(alcançaOficina).toBe(false);
+    const { c0, r0, w, h } = AUTOCENTER_OFICINA_RECT;
+    for (let r = r0; r < r0 + h; r++) {
+      for (let c = c0; c < c0 + w; c++) {
+        expect(isWalkable(c, r, tileMap, blocked)).toBe(false);
+      }
+    }
   });
 });
 
