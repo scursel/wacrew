@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/**
+ * Planta Autocenter V4 (50 × 36): recepção, vendas, financeiro, outros, oficina bloqueada, saída.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+
+const COLS = 50;
+const ROWS = 36;
+
+const VOID = 8;
+const WALL = 0;
+const MARBLE = 1;
+const WOOD = 2;
+const TILE_CHECK = 5;
+
+const ANCHOR = 'ANCHOR_VOID';
+
+const bundlePath = path.join(__dirname, '..', 'web', 'public', 'assets', 'office-sprites-bundle.json');
+const bundle = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
+const bgRowsByType = new Map();
+for (const entry of bundle.catalog) {
+  bgRowsByType.set(entry.id, entry.backgroundTiles || 0);
+}
+
+const tiles = new Array(COLS * ROWS).fill(MARBLE);
+const tileColors = new Array(COLS * ROWS).fill(null);
+
+function setTile(c, r, t, color = null) {
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+  tiles[r * COLS + c] = t;
+  tileColors[r * COLS + c] = color;
+}
+
+function fillRect(c0, r0, w, h, t, color = null) {
+  for (let r = r0; r < r0 + h; r++) {
+    for (let c = c0; c < c0 + w; c++) {
+      setTile(c, r, t, color);
+    }
+  }
+}
+
+// Perímetro + divisória atendimento (cols 1–30) vs oficina (31–48)
+fillRect(1, 2, 48, 33, MARBLE);
+fillRect(1, 2, 30, 8, TILE_CHECK);
+fillRect(1, 11, 30, 23, WOOD);
+// Oficina: tiles WALL no chão garantem bloqueio mesmo sem catálogo dinâmico no teste
+fillRect(31, 10, 18, 25, TILE_CHECK);
+fillRect(33, 10, 14, 24, WALL);
+
+fillRect(0, 0, 1, ROWS, WALL);
+fillRect(COLS - 1, 0, 1, ROWS, WALL);
+fillRect(0, 0, COLS, 2, WALL);
+fillRect(0, ROWS - 1, 22, 1, WALL);
+fillRect(28, ROWS - 1, 22, 1, WALL); // saída cols 22–27 row 35
+
+fillRect(30, 2, 1, 32, WALL);
+fillRect(30, 8, 1, 2, MARBLE); // corredor ponte
+
+const furniture = [];
+function addFloor(uid, type, col, floorRow) {
+  const bg = bgRowsByType.get(type) || 0;
+  furniture.push({ uid, type, col, row: floorRow - bg });
+}
+function addWall(uid, type, col, wallTopRow) {
+  furniture.push({ uid, type, col, row: wallTopRow });
+}
+function addAnchor(uid, col, row) {
+  furniture.push({ uid, type: ANCHOR, col, row });
+}
+
+// === Recepção (cols 1–15, rows 2–9) ===
+addWall('rec-sign', 'AIO_WHITEBOARD', 2, 2);
+addFloor('rec-desk-main', 'AIO_RECEPTION_DESK', 8, 6);
+for (let i = 1; i <= 4; i++) {
+  addFloor(`seat-rec-${i}`, 'AIO_CHAIR_FRONT_BLACK', 2 + i * 2, 7);
+}
+addFloor('rec-bench', 'AIO_BENCH', 13, 7);
+
+// === Vendas (cols 16–29, rows 11–19) ===
+addWall('vnd-wb', 'AIO_WHITEBOARD', 17, 11);
+addFloor('post-vnd', 'AIO_DESK_WOOD_0', 18, 14);
+addFloor('seat-vnd-1', 'AIO_CHAIR_BACK_BLUE', 18, 15);
+addFloor('desk-vnd-2', 'AIO_DESK_WOOD_1', 22, 14);
+addFloor('seat-vnd-2', 'AIO_CHAIR_BACK_BLACK', 22, 15);
+addFloor('desk-vnd-3', 'AIO_DESK_WHITE_0', 26, 14);
+addFloor('seat-vnd-3', 'AIO_CHAIR_BACK_BLUE', 26, 15);
+
+// === Financeiro (cols 16–29, rows 21–29) ===
+addWall('fin-wb', 'AIO_WHITEBOARD', 17, 21);
+addFloor('post-fin', 'AIO_DESK_DARK_0', 18, 24);
+addFloor('seat-fin-1', 'AIO_CHAIR_BACK_GREEN', 18, 25);
+addFloor('desk-fin-2', 'AIO_DESK_DARK_0', 22, 24);
+addFloor('seat-fin-2', 'AIO_CHAIR_BACK_BLACK', 22, 25);
+addFloor('desk-fin-3', 'AIO_DESK_WOOD_2', 26, 24);
+addFloor('seat-fin-3', 'AIO_CHAIR_BACK_RED', 26, 25);
+
+// === Outros (cols 1–15, rows 11–29) ===
+addWall('out-wb', 'AIO_WHITEBOARD', 2, 11);
+for (let i = 1; i <= 3; i++) {
+  addFloor(`desk-out-${i}`, 'AIO_DESK_WOOD_0', 3, 14 + i * 4);
+  addFloor(`seat-out-${i}`, 'AIO_CHAIR_BACK_BLACK', 3, 15 + i * 4);
+}
+
+// Saída — tile walkable, âncora sem bloqueio (tipo desconhecido)
+addAnchor('door-exit', 24, 34);
+
+// === Oficina (cols 31–48) — props decorativos; caminhada bloqueada pelo chão WALL acima ===
+addWall('ofc-wb', 'AIO_WHITEBOARD', 32, 10);
+addFloor('ofc-lift-1', 'AIO_ELEVATOR', 33, 12);
+addFloor('ofc-lift-2', 'AIO_ELEVATOR', 46, 12);
+addFloor('ofc-printer', 'AIO_PRINTER', 40, 14);
+addFloor('ofc-filing', 'AIO_FILING_CABINET', 44, 14);
+addFloor('ofc-tool-1', 'AIO_COUNTER_DRAWERS', 35, 18);
+addFloor('ofc-tool-2', 'AIO_COUNTER_PLAIN', 39, 18);
+addFloor('ofc-car-bay', 'AIO_PINGPONG', 40, 26); // placeholder até sprites MinZinn (T6)
+addAnchor('lane-wp-1', 36, 28);
+addAnchor('lane-wp-2', 40, 30);
+addAnchor('lane-wp-3', 44, 28);
+
+// Repete o bloqueio da oficina por último (nada sobrescreve depois)
+fillRect(33, 10, 14, 24, WALL);
+
+const layout = {
+  version: 4,
+  cols: COLS,
+  rows: ROWS,
+  tiles,
+  tileColors,
+  furniture,
+};
+
+const outPath = path.join(__dirname, '..', 'web', 'public', 'assets', 'autocenter-layout.json');
+fs.writeFileSync(outPath, JSON.stringify(layout, null, 2));
+console.log('Saved Autocenter V4 layout to', outPath);

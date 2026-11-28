@@ -1,45 +1,19 @@
-import { readFile, unlink } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { NextResponse } from 'next/server';
-import { writeJsonAtomic } from '@/lib/json-store';
-import { safeDataPath } from '@/lib/paths';
+import {
+  lerAssentosSalvos,
+  lerLayoutSalvoOuFixture,
+  normalizarTemaEscritorio,
+  resetarLayoutEscritorio,
+  salvarLayoutEscritorio,
+} from '@/lib/escritorio-layout-tema';
 
 export const runtime = 'nodejs';
 
-const LAYOUT_FILE = () => safeDataPath('.escritorio-layout.json');
-const SEATS_FILE = () => safeDataPath('.escritorio-assentos.json');
-const DEFAULT_LAYOUT_FILE = () =>
-  resolve(/* turbopackIgnore: true */ process.cwd(), 'public', 'assets', 'default-layout.json');
-
-async function readSavedOrDefaultLayout(): Promise<unknown> {
+export async function GET(req: Request) {
   try {
-    const raw = await readFile(LAYOUT_FILE(), 'utf8');
-    const parsed = JSON.parse(raw);
-    // Se o layout salvo for antigo (menos de 50 colunas ou versão < 4), migra para a arquitetura multi-salas V4 estilo AIOffice
-    if (parsed && typeof parsed === 'object' && parsed.cols >= 50 && (parsed.version ?? 1) >= 4) {
-      return parsed;
-    }
-  } catch {
-    // fallback abaixo
-  }
-  const fallback = await readFile(DEFAULT_LAYOUT_FILE(), 'utf8');
-  return JSON.parse(fallback);
-}
-
-async function readSavedSeats(): Promise<Record<string, unknown>> {
-  try {
-    const raw = await readFile(SEATS_FILE(), 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-}
-
-export async function GET() {
-  try {
-    const [layout, seats] = await Promise.all([readSavedOrDefaultLayout(), readSavedSeats()]);
-    return NextResponse.json({ layout, seats });
+    const tema = normalizarTemaEscritorio(new URL(req.url).searchParams.get('tema'));
+    const [layout, seats] = await Promise.all([lerLayoutSalvoOuFixture(tema), lerAssentosSalvos(tema)]);
+    return NextResponse.json({ layout, seats, tema });
   } catch (err) {
     return NextResponse.json(
       { error: (err as Error).message || 'Falha ao carregar layout do escritorio' },
@@ -50,31 +24,23 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const url = new URL(req.url);
     const body = (await req.json()) as {
+      tema?: string;
       layout?: unknown;
       seats?: Record<string, unknown>;
       reset?: boolean;
     };
 
+    const tema = normalizarTemaEscritorio(body.tema ?? url.searchParams.get('tema'));
+
     if (body.reset) {
-      try {
-        await unlink(LAYOUT_FILE());
-      } catch {
-        // ja estava limpo
-      }
-      const layout = await readSavedOrDefaultLayout();
-      return NextResponse.json({ ok: true, layout });
+      const layout = await resetarLayoutEscritorio(tema);
+      return NextResponse.json({ ok: true, layout, tema });
     }
 
-    if (body.layout && typeof body.layout === 'object') {
-      await writeJsonAtomic(LAYOUT_FILE(), body.layout);
-    }
-
-    if (body.seats && typeof body.seats === 'object') {
-      await writeJsonAtomic(SEATS_FILE(), body.seats);
-    }
-
-    return NextResponse.json({ ok: true });
+    await salvarLayoutEscritorio(tema, body);
+    return NextResponse.json({ ok: true, tema });
   } catch (err) {
     return NextResponse.json(
       { error: (err as Error).message || 'Falha ao salvar layout do escritorio' },
