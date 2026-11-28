@@ -3789,45 +3789,63 @@
     },
     {
       "uid": "ofc-lift-1",
-      "type": "AIO_ELEVATOR",
+      "type": "AC_LIFT_STATIC",
       "col": 33,
       "row": 11
     },
     {
       "uid": "ofc-lift-2",
-      "type": "AIO_ELEVATOR",
-      "col": 46,
+      "type": "AC_LIFT_STATIC",
+      "col": 45,
       "row": 11
+    },
+    {
+      "uid": "ofc-tire-1",
+      "type": "AC_TIRE_STACK",
+      "col": 37,
+      "row": 14
+    },
+    {
+      "uid": "ofc-tire-2",
+      "type": "AC_TIRE_STACK",
+      "col": 43,
+      "row": 14
     },
     {
       "uid": "ofc-printer",
       "type": "AIO_PRINTER",
       "col": 40,
-      "row": 13
+      "row": 15
     },
     {
       "uid": "ofc-filing",
       "type": "AIO_FILING_CABINET",
       "col": 44,
-      "row": 13
+      "row": 15
     },
     {
       "uid": "ofc-tool-1",
-      "type": "AIO_COUNTER_DRAWERS",
+      "type": "AC_TOOL_BENCH",
       "col": 35,
-      "row": 17
+      "row": 20
     },
     {
       "uid": "ofc-tool-2",
-      "type": "AIO_COUNTER_PLAIN",
-      "col": 39,
-      "row": 17
+      "type": "AIO_COUNTER_DRAWERS",
+      "col": 41,
+      "row": 19
+    },
+    {
+      "uid": "ofc-crates",
+      "type": "ASSET_135",
+      "col": 46,
+      "row": 19
     },
     {
       "uid": "ofc-car-bay",
-      "type": "AIO_PINGPONG",
-      "col": 40,
-      "row": 25
+      "type": "AC_CAR_SIDE",
+      "col": 38,
+      "row": 28
     },
     {
       "uid": "lane-wp-1",

@@ -107,13 +107,16 @@ addAnchor('door-exit', 24, 34);
 
 // === Oficina (cols 31–48) — props decorativos; caminhada bloqueada pelo chão WALL acima ===
 addWall('ofc-wb', 'AIO_WHITEBOARD', 32, 10);
-addFloor('ofc-lift-1', 'AIO_ELEVATOR', 33, 12);
-addFloor('ofc-lift-2', 'AIO_ELEVATOR', 46, 12);
-addFloor('ofc-printer', 'AIO_PRINTER', 40, 14);
-addFloor('ofc-filing', 'AIO_FILING_CABINET', 44, 14);
-addFloor('ofc-tool-1', 'AIO_COUNTER_DRAWERS', 35, 18);
-addFloor('ofc-tool-2', 'AIO_COUNTER_PLAIN', 39, 18);
-addFloor('ofc-car-bay', 'AIO_PINGPONG', 40, 26); // placeholder até sprites MinZinn (T6)
+addWall('ofc-lift-1', 'AC_LIFT_STATIC', 33, 11);
+addWall('ofc-lift-2', 'AC_LIFT_STATIC', 45, 11);
+addFloor('ofc-tire-1', 'AC_TIRE_STACK', 37, 14);
+addFloor('ofc-tire-2', 'AC_TIRE_STACK', 43, 14);
+addFloor('ofc-printer', 'AIO_PRINTER', 40, 16);
+addFloor('ofc-filing', 'AIO_FILING_CABINET', 44, 16);
+addFloor('ofc-tool-1', 'AC_TOOL_BENCH', 35, 20);
+addFloor('ofc-tool-2', 'AIO_COUNTER_DRAWERS', 41, 20);
+addFloor('ofc-crates', 'ASSET_135', 46, 20);
+addFloor('ofc-car-bay', 'AC_CAR_SIDE', 38, 28);
 addAnchor('lane-wp-1', 36, 28);
 addAnchor('lane-wp-2', 40, 30);
 addAnchor('lane-wp-3', 44, 28);

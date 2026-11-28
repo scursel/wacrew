@@ -39,6 +39,9 @@ groups.config.json
 light-chat.jpeg
 .superpowers/
 
+# Pacotes de arte local (MinZinn etc.) — ver LICENSE-CREDITS.md
+assets-src/
+
 __pycache__/
 
 # Memória dos agentes (link local para a memória do Claude Code; tem dado de cliente)

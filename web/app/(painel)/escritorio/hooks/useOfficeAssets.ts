@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
+import { mergeOfficeSpriteCatalog } from '@/lib/escritorio-sprite-merge';
 import { urlLayoutEscritorio } from '@/lib/escritorio-tema-cliente';
 import type { OfficeState } from '../office/engine/officeState';
 import { setFloorSprites } from '../office/floorTiles';
@@ -19,6 +20,11 @@ interface PrebakedOfficeSpritesBundle {
   walls: string[][][];
   catalog: LoadedAssetData['catalog'];
   sprites: Record<string, string[][]>;
+}
+
+interface AutocenterSpritesAddon {
+  catalog?: LoadedAssetData['catalog'];
+  sprites?: Record<string, string[][]>;
 }
 
 let cachedBundle: PrebakedOfficeSpritesBundle | null = null;
@@ -40,6 +46,23 @@ function layoutModerno(raw: OfficeLayout | null | undefined): raw is OfficeLayou
   );
 }
 
+async function fetchAutocenterAddon(): Promise<AutocenterSpritesAddon | null> {
+  try {
+    const resp = await fetch('/assets/autocenter-sprites-addon.json', { cache: 'no-store' });
+    if (!resp.ok) return null;
+    return (await resp.json()) as AutocenterSpritesAddon;
+  } catch {
+    return null;
+  }
+}
+
+function withAutocenterSprites(bundle: PrebakedOfficeSpritesBundle): LoadedAssetData {
+  const base: LoadedAssetData = { catalog: bundle.catalog, sprites: bundle.sprites };
+  const addon = (bundle as PrebakedOfficeSpritesBundle & { _autocenterAddon?: AutocenterSpritesAddon })
+    ._autocenterAddon;
+  return mergeOfficeSpriteCatalog(base, addon);
+}
+
 export function useOfficeAssets(
   getOfficeState: () => OfficeState,
   onLayoutLoaded: ((layout: OfficeLayout) => void) | undefined,
@@ -52,7 +75,7 @@ export function useOfficeAssets(
     cachedBundle ? 'Abrindo portas do estúdio…' : 'Carregando sprites em pixel-art…',
   );
   const [loadedAssets, setLoadedAssets] = useState<LoadedAssetData | undefined>(
-    cachedBundle ? { catalog: cachedBundle.catalog, sprites: cachedBundle.sprites } : undefined,
+    cachedBundle ? withAutocenterSprites(cachedBundle) : undefined,
   );
   const initializedRef = useRef(false);
   const genRef = useRef(0);
@@ -132,8 +155,9 @@ export function useOfficeAssets(
           setCharacterTemplates(cachedBundle.characters);
           setFloorSprites(cachedBundle.floors);
           setWallSprites(cachedBundle.walls);
-          buildDynamicCatalog({ catalog: cachedBundle.catalog, sprites: cachedBundle.sprites });
-          setLoadedAssets({ catalog: cachedBundle.catalog, sprites: cachedBundle.sprites });
+          const mergedBoot = withAutocenterSprites(cachedBundle);
+          buildDynamicCatalog(mergedBoot);
+          setLoadedAssets(mergedBoot);
           applyLayout(cachedByTema[tema], tema);
           setLoadingProgress(100);
           setLayoutReady(true);
@@ -143,8 +167,9 @@ export function useOfficeAssets(
         setLoadingProgress(28);
         setLoadingStep('Baixando pacote de sprites e planta…');
 
-        const [bundleRes] = await Promise.all([
+        const [bundleRes, addonRes] = await Promise.all([
           cachedBundle ? Promise.resolve(null) : fetch('/assets/office-sprites-bundle.json'),
+          cachedBundle ? Promise.resolve(null) : fetchAutocenterAddon(),
           reloadLayout(),
         ]);
 
@@ -154,6 +179,10 @@ export function useOfficeAssets(
         let bundle = cachedBundle;
         if (!bundle && bundleRes && bundleRes.ok) {
           bundle = (await bundleRes.json()) as PrebakedOfficeSpritesBundle;
+          if (addonRes) {
+            (bundle as PrebakedOfficeSpritesBundle & { _autocenterAddon?: AutocenterSpritesAddon })._autocenterAddon =
+              addonRes;
+          }
           cachedBundle = bundle;
         }
 
@@ -161,8 +190,9 @@ export function useOfficeAssets(
           setCharacterTemplates(bundle.characters);
           if (bundle.floors?.length) setFloorSprites(bundle.floors);
           if (bundle.walls?.length) setWallSprites(bundle.walls);
-          buildDynamicCatalog({ catalog: bundle.catalog, sprites: bundle.sprites });
-          setLoadedAssets({ catalog: bundle.catalog, sprites: bundle.sprites });
+          const merged = withAutocenterSprites(bundle);
+          buildDynamicCatalog(merged);
+          setLoadedAssets(merged);
           const os = getOfficeState();
           os.rebuildFromLayout(os.getLayout());
         }

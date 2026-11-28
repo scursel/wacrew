@@ -23,6 +23,7 @@
     "sync": "node --env-file-if-exists=.env --import tsx scripts/sync-pull.ts",
     "migrar-slug": "node --env-file-if-exists=.env --import tsx scripts/migrar-slug.ts",
     "estilo-baseline": "node --env-file-if-exists=.env --import tsx scripts/estilo-baseline.ts",
+    "bake-autocenter-sprites": "node scripts/bake-autocenter-sprites.cjs",
     "indexar-links": "node --env-file-if-exists=.env --import tsx scripts/indexar-links.ts",
     "expediente": "node --env-file-if-exists=.env --import tsx scripts/expediente-scheduler.ts",
     "test": "vitest run",
