@@ -1,6 +1,6 @@
 import type { OfficeLayout, PlacedFurniture } from '@/app/(painel)/escritorio/office/types';
 import { Direction, TILE_SIZE } from '@/app/(painel)/escritorio/office/types';
-import { AUTOCENTER_OFICINA_RECT } from './escritorio-layout-tema';
+import { AUTOCENTER_OFICINA_RECT } from './escritorio-layout-tema-core';
 
 export const COR_MUDA_MEDIA_MS = 60_000;
 export const COR_MUDA_JITTER_MS = 10_000;

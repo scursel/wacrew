@@ -29,7 +29,11 @@ const caixaVazia: CaixaEntrada = {
   encerrados: 0,
   antigos: [],
 };
-const dashVazio: Dashboard = { linhas: [] };
+const dashVazio: Dashboard = {
+  geradoEm: '2026-01-01T00:00:00.000Z',
+  linhas: [],
+  totais: { clientes: 0, ativos: 0, encerrados: 0, features30d: 0, comSinal: 0 },
+};
 const linksVazio: LinksMap = {};
 const assentosVazio = {};
 const triageVazio: TriageState = {

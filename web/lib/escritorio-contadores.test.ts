@@ -6,12 +6,12 @@ import {
 
 function card(p: Partial<ClienteParaContador> & { slug: string }): ClienteParaContador {
   return {
-    slug: p.slug,
     aguardando: false,
-    band: 'cold',
+    band: 'fresh',
     emDesenvolvimento: true,
     dmsAguardando: 0,
     ...p,
+    slug: p.slug,
   };
 }
 

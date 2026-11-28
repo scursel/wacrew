@@ -5,7 +5,7 @@ export interface ClienteParaContador {
   slug: string;
   canonico?: string;
   aguardando: boolean;
-  band: SlaBand;
+  band: SlaBand | null;
   emDesenvolvimento: boolean;
   dmsAguardando?: number;
   statusConversa?: string | null;

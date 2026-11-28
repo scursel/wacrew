@@ -12,7 +12,7 @@ import {
 
 function layoutMinimo(): OfficeLayout {
   return {
-    version: 4,
+    version: 4 as unknown as OfficeLayout['version'],
     cols: 50,
     rows: 36,
     tiles: [],
