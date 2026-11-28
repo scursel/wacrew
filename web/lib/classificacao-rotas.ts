@@ -76,6 +76,7 @@ export const CLASSIFICACAO: Record<string, 'dono' | 'atendimento' | 'publico'> =
   'api/entregas/historico/route.ts': 'dono',
   'api/entregas/route.ts': 'dono',
   'api/equipe/route.ts': 'dono',
+  'api/escritorio/credits/route.ts': 'dono',
   'api/escritorio/estado/route.ts': 'dono',
   'api/escritorio/layout/route.ts': 'dono',
   'api/escritorio/mensagens/route.ts': 'dono',

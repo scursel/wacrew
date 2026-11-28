@@ -1,24 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { areaZonesParaTema } from '@/lib/escritorio-area-labels';
+import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
 import type { OfficeState } from '../office/engine/officeState';
 import { TILE_SIZE } from '../office/types';
-
-interface AreaZone {
-  id: string;
-  label: string;
-  col: number;
-  row: number;
-  color: string;
-}
-
-const DEFAULT_ZONES: AreaZone[] = [
-  // Exterior world zones (as salas internas já possuem placas nativas nas paredes norte estilo AIOffice)
-  { id: 'vila-norte', label: '☀️ Horizonte & Parque Norte', col: 25, row: -4.2, color: '#fef08a' },
-  { id: 'riacho-oeste', label: '🌊 Riacho & Bosque Oeste', col: -6.5, row: 17, color: '#7dd3fc' },
-  { id: 'deck-leste', label: '☂️ Jardim & Pátio Leste', col: 55.5, row: 12, color: '#fcd34d' },
-  { id: 'praca-sul', label: '🌳 Alameda & Parque Sul', col: 25, row: 38.5, color: '#86efac' },
-];
 
 interface AreaLabelsOverlayProps {
   officeState: OfficeState;
@@ -26,6 +12,7 @@ interface AreaLabelsOverlayProps {
   zoom: number;
   panRef: React.RefObject<{ x: number; y: number }>;
   visible?: boolean;
+  tema?: EscritorioTema;
 }
 
 export function AreaLabelsOverlay({
@@ -34,7 +21,9 @@ export function AreaLabelsOverlay({
   zoom,
   panRef,
   visible = true,
+  tema = 'saas',
 }: AreaLabelsOverlayProps) {
+  const zones = areaZonesParaTema(tema);
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!visible) return;
@@ -63,7 +52,7 @@ export function AreaLabelsOverlay({
 
   return (
     <>
-      {DEFAULT_ZONES.map((z) => {
+      {zones.map((z) => {
         const screenX = (deviceOffsetX + z.col * TILE_SIZE * zoom) / dpr;
         const screenY = (deviceOffsetY + z.row * TILE_SIZE * zoom) / dpr;
 

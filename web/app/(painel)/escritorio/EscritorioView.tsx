@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClienteEscritorio, DmDisponivelEscritorio } from '@/lib/escritorio-estado';
+import { computeContadoresEscritorio, chaveClienteNotificacao } from '@/lib/escritorio-contadores';
 import { FreioPorChat, interpretarEventoMensagem } from '@/lib/escritorio-notificacao';
 import { criarMemoriaOcupacao, syncAutocenterOccupancy } from '@/lib/escritorio-occupancy-autocenter';
 import type { PresenceView } from '@/lib/presence';
@@ -17,6 +18,7 @@ import {
 import { AMBIENT_STATIONS, type AmbientStation, getAmbientMusic } from './ambientMusic';
 import { AgentLabels, type AgentLabelMeta } from './components/AgentLabels';
 import { AreaLabelsOverlay } from './components/AreaLabelsOverlay';
+import { EscritorioCreditsDialog } from './components/EscritorioCreditsDialog';
 import { CenaLoaderEscritorio } from './components/CenaLoaderEscritorio';
 import { CharSprite } from './components/CharSprite';
 import { ChatBubblesOverlay, type ChatBubbleInfo } from './components/ChatBubblesOverlay';
@@ -165,6 +167,7 @@ export function EscritorioView({
   const [statusFiltro, setStatusFiltro] = useState<FiltroStatus>('todos');
   const [busca, setBusca] = useState('');
   const [mostrarAreas, setMostrarAreas] = useState(true);
+  const [mostrarCreditos, setMostrarCreditos] = useState(false);
   const [mostrarRoster, setMostrarRoster] = useState(true);
   const [mostrarPausados, setMostrarPausados] = useState(false);
   const [somAtivo, setSomAtivo] = useState(false);
@@ -446,10 +449,16 @@ export function EscritorioView({
         }, FLASH_BALAO_MS),
       );
 
-      getOfficeState().reagirMensagem(getIdForSlug(slugProjeto));
+      const cli = clientesRef.current.find(
+        (c) => c.slug === slugProjeto || (c.canonico ?? '') === slugProjeto,
+      );
+      const idChave =
+        temaRef.current === 'autocenter'
+          ? cli?.canonico || slugProjeto
+          : slugProjeto;
+      getOfficeState().reagirMensagem(getIdForSlug(idChave));
 
       if (isSoundEnabled() && freioSomRef.current.permitir(slugProjeto)) {
-        const cli = clientesRef.current.find((c) => c.slug === slugProjeto);
         if (cli && (cli.band === 'hot' || cli.band === 'warm')) {
           void playUrgentAlertSound();
         } else {
@@ -621,19 +630,27 @@ export function EscritorioView({
 
   // Controle de som retrô quando um cliente entra em aguardando (no grupo ou em DM vinculada)
   const prevAguardandoSlugsRef = useRef<Set<string>>(
-    new Set(clientesIniciais.filter(temAguardando).map((c) => c.slug)),
+    new Set([
+      ...clientesIniciais.filter(temAguardando).map((c) => c.slug),
+      ...clientesAutocenterIniciais
+        .filter(temAguardando)
+        .map((c) => c.canonico || c.slug),
+    ]),
   );
 
   useEffect(() => {
-    const currentSet = new Set(clientes.filter(temAguardando).map((c) => c.slug));
+    const lista = tema === 'autocenter' ? clientesAutocenter : clientes;
+    const currentSet = new Set(
+      lista.filter(temAguardando).map((c) => chaveClienteNotificacao(c, tema)),
+    );
     let novoAguardando = false;
     let novoUrgente = false;
-    for (const slug of currentSet) {
-      if (!prevAguardandoSlugsRef.current.has(slug)) {
+    for (const chave of currentSet) {
+      if (!prevAguardandoSlugsRef.current.has(chave)) {
         // O som da mensagem (handler SSE) acabou de sair pra esse chat: a transição não toca em cima
-        if (freioSomRef.current.tocouRecentemente(slug)) continue;
+        if (freioSomRef.current.tocouRecentemente(chave)) continue;
         novoAguardando = true;
-        const cli = clientes.find((c) => c.slug === slug);
+        const cli = lista.find((c) => chaveClienteNotificacao(c, tema) === chave);
         if (cli && (cli.band === 'hot' || cli.band === 'warm')) {
           novoUrgente = true;
         }
@@ -647,7 +664,7 @@ export function EscritorioView({
         playDoneSound();
       }
     }
-  }, [clientes]);
+  }, [clientes, clientesAutocenter, tema]);
 
   // Sincroniza clientesVisiveis com os personagens do OfficeState
   const { activeAgentIds, agentMeta, agentTools, idToCliente } = useMemo(() => {
@@ -1151,17 +1168,19 @@ export function EscritorioView({
   const selectedEntry = selectedAgentId !== null ? idToCliente.get(selectedAgentId) : undefined;
 
   // Calcula contadores rápidos do topo (sincronizados com o alerta vermelho imediato de sem-resposta)
-  const contadores = useMemo(() => {
-    const base = escopo === 'em_dev' ? clientes.filter((c) => c.emDesenvolvimento) : clientes;
-    const urgentes = base.filter(
-      (c) => c.aguardando && (c.band === 'hot' || c.band === 'warm'),
-    ).length;
-    const aguardando = base.filter((c) => c.aguardando || (c.dmsAguardando ?? 0) > 0).length;
-    const emDia = Math.max(0, base.length - aguardando);
-    const mesasOcupadas = Math.min(TOTAL_MESAS_ESCRITORIO, clientesVisiveis.length);
-    const mesasVazias = Math.max(0, TOTAL_MESAS_ESCRITORIO - mesasOcupadas);
-    return { total: base.length, urgentes, aguardando, emDia, mesasOcupadas, mesasVazias };
-  }, [clientes, escopo, clientesVisiveis.length]);
+  const contadores = useMemo(
+    () =>
+      computeContadoresEscritorio({
+        tema,
+        escopo,
+        clientes,
+        clientesAutocenter,
+        saindoCanonico,
+        clientesVisiveisCount: clientesVisiveis.length,
+        totalMesas: TOTAL_MESAS_ESCRITORIO,
+      }),
+    [tema, escopo, clientes, clientesAutocenter, saindoCanonico, clientesVisiveis.length],
+  );
 
   // Verifica cor do móvel selecionado para o EditorToolbar
   const selectedFurnitureColor = useMemo(() => {
@@ -1323,6 +1342,22 @@ export function EscritorioView({
               Autocenter
             </button>
           </div>
+
+          {tema === 'autocenter' && (
+            <button
+              type="button"
+              onClick={() => {
+                playKeyClickSound();
+                setMostrarCreditos(true);
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-semibold text-fg-dim transition-colors hover:border-line-2 hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              title="Licenças e atribuição de sprites (LICENSE-CREDITS.md)"
+              aria-label="Abrir créditos de sprites do tema Autocenter"
+            >
+              <span aria-hidden="true">©</span>
+              <span className="hidden sm:inline">Créditos</span>
+            </button>
+          )}
 
           {/* 2. Escopo: Em Dev vs Todos */}
           <div
@@ -2158,6 +2193,7 @@ export function EscritorioView({
                     zoom={editor.zoom}
                     panRef={editor.panRef}
                     visible={mostrarAreas && !editor.isEditMode}
+                    tema={tema}
                   />
 
                   <AgentLabels
@@ -2417,6 +2453,11 @@ export function EscritorioView({
         isOpen={mostrarAvatarModal}
         onSelectPalette={handleSelectPlayerPalette}
         onClose={() => setMostrarAvatarModal(false)}
+      />
+
+      <EscritorioCreditsDialog
+        open={mostrarCreditos}
+        onClose={() => setMostrarCreditos(false)}
       />
     </div>
   );
