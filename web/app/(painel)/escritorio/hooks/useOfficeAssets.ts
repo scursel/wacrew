@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
+import { urlLayoutEscritorio } from '@/lib/escritorio-tema-cliente';
 import type { OfficeState } from '../office/engine/officeState';
 import { setFloorSprites } from '../office/floorTiles';
 import type { LoadedAssetData } from '../office/layout/furnitureCatalog';
@@ -20,7 +22,7 @@ interface PrebakedOfficeSpritesBundle {
 }
 
 let cachedBundle: PrebakedOfficeSpritesBundle | null = null;
-let cachedLayout: OfficeLayout | null = null;
+const cachedByTema: Partial<Record<EscritorioTema, OfficeLayout>> = {};
 
 export interface UseOfficeAssetsReturn {
   layoutReady: boolean;
@@ -28,13 +30,23 @@ export interface UseOfficeAssetsReturn {
   loadingStep: string;
   loadedAssets?: LoadedAssetData;
   reloadLayout: (customLayout?: OfficeLayout) => Promise<void>;
+  /** Tema do layout que está no canvas (ignora resposta atrasada). */
+  appliedTema: EscritorioTema;
+}
+
+function layoutModerno(raw: OfficeLayout | null | undefined): raw is OfficeLayout {
+  return Boolean(
+    raw && (raw.version ?? 1) >= 4 && Array.isArray(raw.tiles) && raw.cols >= 50,
+  );
 }
 
 export function useOfficeAssets(
   getOfficeState: () => OfficeState,
-  onLayoutLoaded?: (layout: OfficeLayout) => void,
+  onLayoutLoaded: ((layout: OfficeLayout) => void) | undefined,
+  getTema: () => EscritorioTema,
 ): UseOfficeAssetsReturn {
   const [layoutReady, setLayoutReady] = useState(false);
+  const [appliedTema, setAppliedTema] = useState<EscritorioTema>('saas');
   const [loadingProgress, setLoadingProgress] = useState(cachedBundle ? 100 : 12);
   const [loadingStep, setLoadingStep] = useState(
     cachedBundle ? 'Abrindo portas do estúdio…' : 'Carregando sprites em pixel-art…',
@@ -43,55 +55,70 @@ export function useOfficeAssets(
     cachedBundle ? { catalog: cachedBundle.catalog, sprites: cachedBundle.sprites } : undefined,
   );
   const initializedRef = useRef(false);
+  const genRef = useRef(0);
+
+  const applyLayout = useCallback(
+    (raw: OfficeLayout, tema: EscritorioTema) => {
+      const migrated = migrateLayoutColors(raw);
+      cachedByTema[tema] = migrated;
+      getOfficeState().rebuildFromLayout(migrated);
+      setAppliedTema(tema);
+      onLayoutLoaded?.(migrated);
+    },
+    [getOfficeState, onLayoutLoaded],
+  );
 
   const reloadLayout = useCallback(
     async (customLayout?: OfficeLayout) => {
-      const os = getOfficeState();
+      const tema = getTema();
+      const gen = ++genRef.current;
+      const ainda = () => gen === genRef.current && getTema() === tema;
+
       if (customLayout) {
-        const migrated = migrateLayoutColors(customLayout);
-        cachedLayout = migrated;
-        os.rebuildFromLayout(migrated);
-        onLayoutLoaded?.(migrated);
+        if (!ainda()) return;
+        applyLayout(customLayout, tema);
         return;
       }
+
       try {
-        const resp = await fetch('/api/escritorio/layout', { cache: 'no-store' });
+        const resp = await fetch(urlLayoutEscritorio(tema), { cache: 'no-store' });
+        if (!ainda()) return;
         if (resp.ok) {
-          const data = await resp.json();
+          const data = (await resp.json()) as { layout?: OfficeLayout; tema?: string };
           const rawLayout = (data?.layout ?? data) as OfficeLayout;
-          if (
-            rawLayout &&
-            (rawLayout.version ?? 1) >= 4 &&
-            Array.isArray(rawLayout.tiles) &&
-            rawLayout.cols >= 50
-          ) {
-            const migrated = migrateLayoutColors(rawLayout);
-            cachedLayout = migrated;
-            os.rebuildFromLayout(migrated);
-            onLayoutLoaded?.(migrated);
+          if (layoutModerno(rawLayout)) {
+            if (!ainda()) return;
+            applyLayout(rawLayout, tema);
             return;
           }
         }
       } catch {
-        // fallback below
+        // fallback abaixo
       }
+
+      if (!ainda()) return;
       try {
-        const resp = await fetch('/assets/default-layout.json');
+        const file =
+          tema === 'autocenter' ? '/assets/autocenter-layout.json' : '/assets/default-layout.json';
+        const resp = await fetch(file);
+        if (!ainda()) return;
         if (resp.ok) {
           const rawLayout = (await resp.json()) as OfficeLayout;
-          const migrated = migrateLayoutColors(rawLayout);
-          cachedLayout = migrated;
-          os.rebuildFromLayout(migrated);
-          onLayoutLoaded?.(migrated);
+          if (!ainda()) return;
+          applyLayout(rawLayout, tema);
           return;
         }
       } catch {
-        // use built-in layout
+        // planta embutida
       }
+
+      if (!ainda()) return;
+      const os = getOfficeState();
       os.rebuildFromLayout(os.getLayout());
+      setAppliedTema(tema);
       onLayoutLoaded?.(os.getLayout());
     },
-    [getOfficeState, onLayoutLoaded],
+    [applyLayout, getOfficeState, getTema, onLayoutLoaded],
   );
 
   useEffect(() => {
@@ -99,33 +126,30 @@ export function useOfficeAssets(
     initializedRef.current = true;
 
     async function boot() {
+      const tema = getTema();
       try {
-        // Caminho ultra-rápido se já estiver em memória na sessão
-        if (cachedBundle && cachedLayout) {
+        if (cachedBundle && cachedByTema[tema]) {
           setCharacterTemplates(cachedBundle.characters);
           setFloorSprites(cachedBundle.floors);
           setWallSprites(cachedBundle.walls);
           buildDynamicCatalog({ catalog: cachedBundle.catalog, sprites: cachedBundle.sprites });
           setLoadedAssets({ catalog: cachedBundle.catalog, sprites: cachedBundle.sprites });
-          const os = getOfficeState();
-          os.rebuildFromLayout(cachedLayout);
-          onLayoutLoaded?.(cachedLayout);
+          applyLayout(cachedByTema[tema], tema);
           setLoadingProgress(100);
           setLayoutReady(true);
           return;
         }
 
         setLoadingProgress(28);
-        setLoadingStep('Baixando pacote de sprites e planta 36×26…');
+        setLoadingStep('Baixando pacote de sprites e planta…');
 
-        // Baixa o bundle único pré-compilado (50 KB gzipped) + o layout em paralelo!
-        const [bundleRes, layoutPromise] = await Promise.all([
+        const [bundleRes] = await Promise.all([
           cachedBundle ? Promise.resolve(null) : fetch('/assets/office-sprites-bundle.json'),
           reloadLayout(),
         ]);
 
         setLoadingProgress(72);
-        setLoadingStep('Montando 28 estações de trabalho e iluminação…');
+        setLoadingStep('Montando a planta e a iluminação…');
 
         let bundle = cachedBundle;
         if (!bundle && bundleRes && bundleRes.ok) {
@@ -139,16 +163,13 @@ export function useOfficeAssets(
           if (bundle.walls?.length) setWallSprites(bundle.walls);
           buildDynamicCatalog({ catalog: bundle.catalog, sprites: bundle.sprites });
           setLoadedAssets({ catalog: bundle.catalog, sprites: bundle.sprites });
-          // Reconstrói as instâncias de móveis após o catálogo dinâmico estar pronto
           const os = getOfficeState();
           os.rebuildFromLayout(os.getLayout());
         }
 
-        void layoutPromise;
         setLoadingProgress(100);
-        setLoadingStep('Posicionando projetos nas baias…');
+        setLoadingStep('Posicionando o salão…');
 
-        // Pequena transição suave para o usuário ver a barra completar em 100%
         await new Promise((r) => setTimeout(r, 180));
         setLayoutReady(true);
       } catch (err) {
@@ -158,7 +179,7 @@ export function useOfficeAssets(
     }
 
     boot();
-  }, [getOfficeState, onLayoutLoaded, reloadLayout]);
+  }, [applyLayout, getOfficeState, getTema, reloadLayout]);
 
   return {
     layoutReady,
@@ -166,5 +187,6 @@ export function useOfficeAssets(
     loadingStep,
     loadedAssets,
     reloadLayout,
+    appliedTema,
   };
 }

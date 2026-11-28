@@ -121,6 +121,8 @@ export interface ClienteEscritorio extends ClienteLinha {
   responsavelNome?: string | null;
   /** Status da conversa na Caixa (`paraConversa`), não `resolvidoEm` */
   statusConversa?: string;
+  /** Corte de `triage.resolved` quando `statusConversa === 'resolvida'`. */
+  resolvedCut?: string | null;
   resolvido?: boolean;
   zonaAutocenter?: ZonaAutocenter;
   visivelAutocenter?: boolean;
@@ -577,7 +579,7 @@ export function montarClientesAutocenter(
       {
         responsavel: conv.responsavel,
         departamento: conv.departamento,
-        statusConversa: conv.status,
+        statusConversa: conv.status ?? 'aberta',
       },
       cfgZonas,
     );
@@ -590,6 +592,10 @@ export function montarClientesAutocenter(
       responsavel: conv.responsavel,
       responsavelNome: conv.responsavelNome,
       statusConversa: conv.status,
+      resolvedCut:
+        conv.status === 'resolvida'
+          ? (triage.resolved[slug] ?? triage.resolved[canonico] ?? 'status')
+          : null,
       resolvido: conv.status === 'resolvida',
       zonaAutocenter,
       visivelAutocenter: true,

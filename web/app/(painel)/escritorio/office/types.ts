@@ -155,6 +155,8 @@ export interface Character {
   tileRow: number;
   /** Remaining path steps (tile coords) */
   path: Array<{ col: number; row: number }>;
+  /** 'exit' trava vagueio e volta ao assento até a porta ou o cancelamento. */
+  pathLock: 'exit' | null;
   /** 0-1 lerp between current tile and next tile */
   moveProgress: number;
   /** Current tool name for typing vs reading animation, or null */

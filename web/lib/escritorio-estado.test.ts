@@ -161,6 +161,7 @@ describe('montarClientesAutocenter', () => {
     });
     expect(out[0]).toMatchObject({
       statusConversa: 'resolvida',
+      resolvedCut: '2026-11-28T11:00:00.000Z',
       resolvido: true,
       zonaAutocenter: 'saindo',
     });

@@ -41,6 +41,7 @@ interface OfficeCanvasProps {
   panRef: React.MutableRefObject<{ x: number; y: number }>;
   faseIluminacao?: 'dia' | 'tarde' | 'noite';
   natalAtivo?: boolean;
+  temaRef: React.MutableRefObject<'saas' | 'autocenter'>;
 }
 
 export function OfficeCanvas({
@@ -60,6 +61,7 @@ export function OfficeCanvas({
   panRef,
   faseIluminacao,
   natalAtivo = true,
+  temaRef,
 }: OfficeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -766,7 +768,7 @@ export function OfficeCanvas({
                     if (ch.isSubagent) continue;
                     seats[ch.id] = { palette: ch.palette, seatId: ch.seatId };
                   }
-                  vscode.postMessage({ type: 'saveAgentSeats', seats });
+                  vscode.postMessage({ type: 'saveAgentSeats', seats, tema: temaRef.current });
                   return;
                 }
               }

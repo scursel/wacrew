@@ -1,0 +1,571 @@
+import { TILE_SIZE } from '@/app/(painel)/escritorio/constants';
+import { findPath, isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
+import { CharacterState, type TileType } from '@/app/(painel)/escritorio/office/types';
+
+export const EXIT_TIMEOUT_MS = 15_000;
+export const ATTENDANT_VENDAS_ID = -9001;
+export const ATTENDANT_FINANCEIRO_ID = -9002;
+
+export type ZonaAssento = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
+
+export interface ClienteOcupacaoAutocenter {
+  slug: string;
+  canonico?: string | null;
+  zonaAutocenter?: string | null;
+  statusConversa?: string | null;
+  resolvedCut?: string | null;
+  responsavel?: string | null;
+  nome?: string | null;
+}
+
+export interface SaidaRegistro {
+  canonico: string;
+  resolvedCut: string;
+  since: number;
+  fase: 'andando' | 'concluida';
+}
+
+export interface MemoriaOcupacao {
+  /** Primeira passada trata resolvida como “já estava resolvida no load”. */
+  carregada: boolean;
+  saidas: Map<string, SaidaRegistro>;
+}
+
+export function criarMemoriaOcupacao(): MemoriaOcupacao {
+  return { carregada: false, saidas: new Map() };
+}
+
+export function chaveSaida(canonico: string, resolvedCut: string): string {
+  return `${canonico}\0${resolvedCut}`;
+}
+
+export function canonicoDeCliente(c: ClienteOcupacaoAutocenter): string {
+  const canon = c.canonico?.trim();
+  return canon ? canon : c.slug;
+}
+
+export function corteDeCliente(c: ClienteOcupacaoAutocenter): string | null {
+  if (c.statusConversa !== 'resolvida') return null;
+  const cut = c.resolvedCut?.trim();
+  return cut ? cut : 'status';
+}
+
+export function escolherAtendente(logins: Array<string | null | undefined>): string | null {
+  const limpos = [
+    ...new Set(logins.map((s) => s?.trim()).filter((s): s is string => Boolean(s))),
+  ];
+  limpos.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return limpos[0] ?? null;
+}
+
+const PREFIXO: Record<ZonaAssento, string> = {
+  recepcao: 'seat-rec-',
+  vendas: 'seat-vnd-',
+  financeiro: 'seat-fin-',
+  outros: 'seat-out-',
+};
+
+export function assentosDaZona(uids: string[], zona: ZonaAssento): string[] {
+  const prefixo = PREFIXO[zona];
+  return uids
+    .filter((uid) => uid.startsWith(prefixo) || uid.split(':')[0]?.startsWith(prefixo))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function zonaAssento(zona: string | null | undefined): ZonaAssento {
+  if (zona === 'vendas' || zona === 'financeiro' || zona === 'outros' || zona === 'recepcao') return zona;
+  return 'recepcao';
+}
+
+export interface AcaoAssento {
+  canonico: string;
+  seatUid: string | null;
+  zona: ZonaAssento;
+}
+
+export interface PlanoOcupacao {
+  spawn: AcaoAssento[];
+  manter: AcaoAssento[];
+  iniciarSaida: Array<{ canonico: string; resolvedCut: string; since: number }>;
+  cancelarSaida: string[];
+  remover: Array<{ canonico: string; motivo: 'porta' | 'timeout' | 'load' }>;
+  ignorarResolvida: string[];
+  hostessSeatUid: string | null;
+  atendentes: Array<{ zona: 'vendas' | 'financeiro'; login: string | null; postUid: string }>;
+  saindo: string[];
+  ativos: string[];
+}
+
+export interface EntradaPlano {
+  now: number;
+  timeoutMs?: number;
+  memoria: MemoriaOcupacao;
+  clientes: ClienteOcupacaoAutocenter[];
+  seatUids: string[];
+  postVendas: string | null;
+  postFinanceiro: string | null;
+  temPorta: boolean;
+  noMapa: Set<string>;
+  assentoAtual: Map<string, string | null>;
+  naPorta: Set<string>;
+}
+
+function dedupe(clientes: ClienteOcupacaoAutocenter[]): ClienteOcupacaoAutocenter[] {
+  const vistos = new Set<string>();
+  const out: ClienteOcupacaoAutocenter[] = [];
+  for (const c of clientes) {
+    const key = canonicoDeCliente(c);
+    if (vistos.has(key)) continue;
+    vistos.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
+export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao {
+  const timeout = entrada.timeoutMs ?? EXIT_TIMEOUT_MS;
+  const memoria = entrada.memoria;
+  const clientes = dedupe(entrada.clientes);
+  const rec = assentosDaZona(entrada.seatUids, 'recepcao');
+  const hostessSeatUid = rec[0] ?? null;
+  const pools: Record<ZonaAssento, string[]> = {
+    recepcao: hostessSeatUid ? rec.slice(1) : [...rec],
+    vendas: assentosDaZona(entrada.seatUids, 'vendas'),
+    financeiro: assentosDaZona(entrada.seatUids, 'financeiro'),
+    outros: assentosDaZona(entrada.seatUids, 'outros'),
+  };
+
+  const plano: PlanoOcupacao = {
+    spawn: [],
+    manter: [],
+    iniciarSaida: [],
+    cancelarSaida: [],
+    remover: [],
+    ignorarResolvida: [],
+    hostessSeatUid,
+    atendentes: [],
+    saindo: [],
+    ativos: [],
+  };
+
+  const querAssento: Array<{ canonico: string; zona: ZonaAssento; atual: string | null }> = [];
+
+  for (const c of clientes) {
+    const canonico = canonicoDeCliente(c);
+    const cut = corteDeCliente(c);
+    const onMap = entrada.noMapa.has(canonico);
+
+    if (!cut) {
+      let cancelou = false;
+      for (const [key, saida] of [...memoria.saidas.entries()]) {
+        if (saida.canonico !== canonico) continue;
+        if (saida.fase === 'andando') cancelou = true;
+        memoria.saidas.delete(key);
+      }
+      if (cancelou) plano.cancelarSaida.push(canonico);
+      querAssento.push({
+        canonico,
+        zona: zonaAssento(c.zonaAutocenter),
+        atual: entrada.assentoAtual.get(canonico) ?? null,
+      });
+      continue;
+    }
+
+    const key = chaveSaida(canonico, cut);
+    for (const [outra, saida] of [...memoria.saidas.entries()]) {
+      if (saida.canonico === canonico && outra !== key && saida.fase === 'andando') {
+        memoria.saidas.delete(outra);
+      }
+    }
+    const recSaida = memoria.saidas.get(key);
+
+    if (!memoria.carregada) {
+      memoria.saidas.set(key, { canonico, resolvedCut: cut, since: entrada.now, fase: 'concluida' });
+      plano.ignorarResolvida.push(canonico);
+      if (onMap) plano.remover.push({ canonico, motivo: 'load' });
+      continue;
+    }
+
+    if (recSaida?.fase === 'concluida') {
+      if (onMap) plano.remover.push({ canonico, motivo: 'timeout' });
+      continue;
+    }
+
+    if (recSaida?.fase === 'andando') {
+      const chegou = entrada.temPorta && entrada.naPorta.has(canonico);
+      const estourou = entrada.now - recSaida.since >= timeout;
+      if (chegou) {
+        recSaida.fase = 'concluida';
+        plano.remover.push({ canonico, motivo: 'porta' });
+      } else if (estourou) {
+        recSaida.fase = 'concluida';
+        plano.remover.push({ canonico, motivo: 'timeout' });
+      } else {
+        plano.saindo.push(canonico);
+        plano.ativos.push(canonico);
+      }
+      continue;
+    }
+
+    if (!onMap) {
+      memoria.saidas.set(key, { canonico, resolvedCut: cut, since: entrada.now, fase: 'concluida' });
+      plano.ignorarResolvida.push(canonico);
+      continue;
+    }
+
+    memoria.saidas.set(key, { canonico, resolvedCut: cut, since: entrada.now, fase: 'andando' });
+    plano.iniciarSaida.push({ canonico, resolvedCut: cut, since: entrada.now });
+    plano.saindo.push(canonico);
+    plano.ativos.push(canonico);
+  }
+
+  const taken = new Set<string>();
+  if (hostessSeatUid) taken.add(hostessSeatUid);
+  const ordenados = [...querAssento].sort((a, b) =>
+    a.canonico < b.canonico ? -1 : a.canonico > b.canonico ? 1 : 0,
+  );
+  const assigned = new Map<string, string | null>();
+  for (const q of ordenados) {
+    const atual = q.atual;
+    if (atual && pools[q.zona].includes(atual) && !taken.has(atual)) {
+      taken.add(atual);
+      assigned.set(q.canonico, atual);
+    }
+  }
+  for (const q of ordenados) {
+    if (assigned.has(q.canonico)) continue;
+    const livre = pools[q.zona].find((uid) => !taken.has(uid)) ?? null;
+    if (livre) taken.add(livre);
+    assigned.set(q.canonico, livre);
+  }
+  for (const q of ordenados) {
+    const acao: AcaoAssento = {
+      canonico: q.canonico,
+      seatUid: assigned.get(q.canonico) ?? null,
+      zona: q.zona,
+    };
+    if (entrada.noMapa.has(q.canonico)) plano.manter.push(acao);
+    else plano.spawn.push(acao);
+    plano.ativos.push(q.canonico);
+  }
+
+  const logins = new Map<ZonaAssento, string[]>();
+  for (const c of clientes) {
+    if (corteDeCliente(c)) continue;
+    const zona = zonaAssento(c.zonaAutocenter);
+    const lista = logins.get(zona) ?? [];
+    if (c.responsavel?.trim()) lista.push(c.responsavel.trim());
+    logins.set(zona, lista);
+  }
+  if (entrada.postVendas) {
+    plano.atendentes.push({
+      zona: 'vendas',
+      login: escolherAtendente(logins.get('vendas') ?? []),
+      postUid: entrada.postVendas,
+    });
+  }
+  if (entrada.postFinanceiro) {
+    plano.atendentes.push({
+      zona: 'financeiro',
+      login: escolherAtendente(logins.get('financeiro') ?? []),
+      postUid: entrada.postFinanceiro,
+    });
+  }
+
+  memoria.carregada = true;
+  return plano;
+}
+
+export interface PersonagemOcupacao {
+  id: number;
+  seatId: string | null;
+  tileCol: number;
+  tileRow: number;
+  x: number;
+  y: number;
+  dir: number;
+  path: Array<{ col: number; row: number }>;
+  moveProgress: number;
+  state: string;
+  isActive: boolean;
+  isLeader: boolean;
+  isPlayerControlled: boolean;
+  pathLock: 'exit' | null;
+  matrixEffect: 'spawn' | 'despawn' | null;
+  matrixEffectTimer: number;
+  folderName?: string;
+  palette: number;
+}
+
+export interface EscritorioOcupavel<C extends PersonagemOcupacao = PersonagemOcupacao> {
+  seats: Map<string, { uid: string; assigned: boolean; seatCol: number; seatRow: number; facingDir: number }>;
+  characters: Map<number, C>;
+  tileMap: TileType[][];
+  blockedTiles: Set<string>;
+  getLayout(): { furniture: Array<{ uid: string; col: number; row: number }> };
+  addAgent(
+    id: number,
+    preferredPalette?: number,
+    preferredHueShift?: number,
+    preferredSeatId?: string,
+    skipSpawnEffect?: boolean,
+    folderName?: string,
+  ): void;
+  removeAgent(id: number): void;
+}
+
+export interface SyncOcupacaoOpts {
+  now: number;
+  leaderId: number;
+  idFor: (canonico: string) => number;
+  paletteFor: (canonico: string) => number;
+  timeoutMs?: number;
+}
+
+function centro(col: number, row: number): { x: number; y: number } {
+  return { x: col * TILE_SIZE + TILE_SIZE / 2, y: row * TILE_SIZE + TILE_SIZE / 2 };
+}
+
+function snap(ch: PersonagemOcupacao, col: number, row: number, dir?: number): void {
+  const c = centro(col, row);
+  ch.tileCol = col;
+  ch.tileRow = row;
+  ch.x = c.x;
+  ch.y = c.y;
+  ch.path = [];
+  ch.moveProgress = 0;
+  if (dir !== undefined) ch.dir = dir;
+}
+
+function tilePerto(
+  col: number,
+  row: number,
+  tileMap: TileType[][],
+  blocked: Set<string>,
+): { col: number; row: number } {
+  const cands = [
+    { col, row: row + 1 },
+    { col, row: row - 1 },
+    { col: col - 1, row },
+    { col: col + 1, row },
+    { col, row },
+  ];
+  for (const t of cands) {
+    if (isWalkable(t.col, t.row, tileMap, blocked)) return t;
+  }
+  return { col, row: row + 1 };
+}
+
+export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
+  os: EscritorioOcupavel<C>,
+  clientes: ClienteOcupacaoAutocenter[],
+  memoria: MemoriaOcupacao,
+  opts: SyncOcupacaoOpts,
+): { saindo: string[] } {
+  const furniture = os.getLayout().furniture ?? [];
+  const door = furniture.find((f) => f.uid === 'door-exit') ?? null;
+  const postVendas = furniture.find((f) => f.uid === 'post-vnd')?.uid ?? null;
+  const postFinanceiro = furniture.find((f) => f.uid === 'post-fin')?.uid ?? null;
+
+  const idPorCanon = new Map<string, number>();
+  for (const c of clientes) idPorCanon.set(canonicoDeCliente(c), opts.idFor(canonicoDeCliente(c)));
+
+  const noMapa = new Set<string>();
+  const assentoAtual = new Map<string, string | null>();
+  const naPorta = new Set<string>();
+  for (const [id, ch] of os.characters) {
+    if (ch.matrixEffect === 'despawn') continue;
+    const canon = [...idPorCanon.entries()].find(([, cid]) => cid === id)?.[0];
+    if (!canon) continue;
+    noMapa.add(canon);
+    assentoAtual.set(canon, ch.seatId);
+    if (
+      door &&
+      ch.pathLock === 'exit' &&
+      ch.path.length === 0 &&
+      ch.tileCol === door.col &&
+      ch.tileRow === door.row
+    ) {
+      naPorta.add(canon);
+    }
+  }
+
+  const plano = planejarOcupacaoAutocenter({
+    now: opts.now,
+    timeoutMs: opts.timeoutMs,
+    memoria,
+    clientes,
+    seatUids: [...os.seats.keys()],
+    postVendas,
+    postFinanceiro,
+    temPorta: Boolean(door),
+    noMapa,
+    assentoAtual,
+    naPorta,
+  });
+
+  for (const seat of os.seats.values()) seat.assigned = false;
+
+  const leader = os.characters.get(opts.leaderId);
+  if (plano.hostessSeatUid && leader && !leader.isPlayerControlled) {
+    const seat = os.seats.get(plano.hostessSeatUid);
+    if (seat) {
+      seat.assigned = true;
+      leader.seatId = seat.uid;
+      leader.isActive = true;
+      leader.pathLock = null;
+      const noLugar =
+        leader.path.length === 0 && leader.tileCol === seat.seatCol && leader.tileRow === seat.seatRow;
+      if (!noLugar) {
+        snap(leader, seat.seatCol, seat.seatRow, seat.facingDir);
+        leader.state = CharacterState.TYPE;
+      }
+    }
+  }
+
+  for (const canon of plano.cancelarSaida) {
+    const ch = os.characters.get(opts.idFor(canon));
+    if (!ch) continue;
+    if (ch.matrixEffect === 'despawn') {
+      ch.matrixEffect = null;
+      ch.matrixEffectTimer = 0;
+    }
+    ch.pathLock = null;
+  }
+
+  const colocar = (acao: AcaoAssento) => {
+    const id = opts.idFor(acao.canonico);
+    const nome = clientes.find((c) => canonicoDeCliente(c) === acao.canonico)?.nome ?? acao.canonico;
+    if (!os.characters.has(id)) {
+      os.addAgent(id, opts.paletteFor(acao.canonico), 0, acao.seatUid ?? undefined, true, nome ?? undefined);
+    }
+    const ch = os.characters.get(id);
+    if (!ch) return;
+    if (ch.matrixEffect === 'despawn') {
+      ch.matrixEffect = null;
+      ch.matrixEffectTimer = 0;
+    }
+    ch.pathLock = null;
+    ch.isActive = true;
+    if (!acao.seatUid) {
+      if (ch.seatId) {
+        const antigo = os.seats.get(ch.seatId);
+        if (antigo) antigo.assigned = false;
+      }
+      ch.seatId = null;
+      return;
+    }
+    const seat = os.seats.get(acao.seatUid);
+    if (!seat) {
+      ch.seatId = null;
+      return;
+    }
+    seat.assigned = true;
+    const mesmo = ch.seatId === acao.seatUid;
+    ch.seatId = acao.seatUid;
+    if (mesmo && ch.path.length > 0) return;
+    if (ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow && ch.path.length === 0) {
+      ch.state = CharacterState.TYPE;
+      ch.dir = seat.facingDir;
+      return;
+    }
+    const path = findPath(
+      ch.tileCol,
+      ch.tileRow,
+      seat.seatCol,
+      seat.seatRow,
+      os.tileMap,
+      os.blockedTiles,
+    );
+    if (path.length > 0) {
+      ch.path = path;
+      ch.moveProgress = 0;
+      ch.state = CharacterState.WALK;
+    } else {
+      snap(ch, seat.seatCol, seat.seatRow, seat.facingDir);
+      ch.state = CharacterState.TYPE;
+    }
+  };
+
+  const comAssento = [...plano.spawn, ...plano.manter].sort((a, b) => Number(!a.seatUid) - Number(!b.seatUid));
+  for (const acao of comAssento) colocar(acao);
+
+  const iniciados = new Set(plano.iniciarSaida.map((e) => e.canonico));
+  for (const ex of plano.iniciarSaida) {
+    const ch = os.characters.get(opts.idFor(ex.canonico));
+    if (!ch || ch.matrixEffect === 'despawn') continue;
+    if (ch.seatId) {
+      const seat = os.seats.get(ch.seatId);
+      if (seat) seat.assigned = false;
+    }
+    ch.seatId = null;
+    ch.isActive = false;
+    ch.pathLock = 'exit';
+    if (door) {
+      const path = findPath(ch.tileCol, ch.tileRow, door.col, door.row, os.tileMap, os.blockedTiles);
+      ch.path = path;
+      ch.moveProgress = 0;
+      ch.state = path.length > 0 ? CharacterState.WALK : CharacterState.IDLE;
+    } else {
+      ch.path = [];
+      ch.moveProgress = 0;
+      ch.state = CharacterState.IDLE;
+    }
+  }
+
+  for (const canon of plano.saindo) {
+    if (iniciados.has(canon)) continue;
+    const ch = os.characters.get(opts.idFor(canon));
+    if (!ch || ch.matrixEffect === 'despawn') continue;
+    if (ch.seatId) {
+      const seat = os.seats.get(ch.seatId);
+      if (seat) seat.assigned = false;
+      ch.seatId = null;
+    }
+    ch.pathLock = 'exit';
+    ch.isActive = false;
+  }
+
+  for (const rem of plano.remover) {
+    const id = opts.idFor(rem.canonico);
+    if (os.characters.has(id)) os.removeAgent(id);
+  }
+
+  const posts = new Map(furniture.map((f) => [f.uid, f]));
+  const idsAtendentes = new Set<number>();
+  for (const at of plano.atendentes) {
+    const id = at.zona === 'vendas' ? ATTENDANT_VENDAS_ID : ATTENDANT_FINANCEIRO_ID;
+    idsAtendentes.add(id);
+    const post = posts.get(at.postUid);
+    if (!post) continue;
+    if (!os.characters.has(id)) {
+      os.addAgent(id, at.zona === 'vendas' ? 1 : 2, 0, undefined, true, at.login ?? 'Atendimento');
+    }
+    const ch = os.characters.get(id);
+    if (!ch || ch.matrixEffect === 'despawn') continue;
+    if (ch.seatId) {
+      const seat = os.seats.get(ch.seatId);
+      if (seat) seat.assigned = false;
+      ch.seatId = null;
+    }
+    ch.folderName = at.login ?? 'Atendimento';
+    ch.isActive = true;
+    ch.pathLock = null;
+    const destino = tilePerto(post.col, post.row, os.tileMap, os.blockedTiles);
+    if (ch.path.length === 0 && (ch.tileCol !== destino.col || ch.tileRow !== destino.row)) {
+      snap(ch, destino.col, destino.row);
+      ch.state = CharacterState.TYPE;
+    }
+  }
+
+  const keep = new Set<number>([opts.leaderId, ...idsAtendentes]);
+  for (const canon of plano.ativos) keep.add(opts.idFor(canon));
+  for (const [id, ch] of [...os.characters.entries()]) {
+    if (ch.isPlayerControlled || ch.isLeader) continue;
+    if (keep.has(id)) continue;
+    if (ch.matrixEffect === 'despawn') continue;
+    os.removeAgent(id);
+  }
+
+  return { saindo: plano.saindo };
+}

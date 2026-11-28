@@ -1,0 +1,344 @@
+import { describe, expect, it } from 'vitest';
+import { TileType } from '@/app/(painel)/escritorio/office/types';
+import {
+  ATTENDANT_VENDAS_ID,
+  escolherAtendente,
+  chaveSaida,
+  criarMemoriaOcupacao,
+  planejarOcupacaoAutocenter,
+  syncAutocenterOccupancy,
+  type ClienteOcupacaoAutocenter,
+  type EscritorioOcupavel,
+  type MemoriaOcupacao,
+  type PersonagemOcupacao,
+} from './escritorio-occupancy-autocenter';
+
+const SEATS = ['seat-rec-2', 'seat-rec-1', 'seat-vnd-1', 'seat-fin-1', 'seat-out-1'];
+
+function cliente(p: Partial<ClienteOcupacaoAutocenter> & { slug: string }): ClienteOcupacaoAutocenter {
+  return {
+    zonaAutocenter: 'recepcao',
+    statusConversa: 'aberta',
+    ...p,
+    canonico: p.canonico ?? p.slug,
+  };
+}
+
+function baseEntrada(over: Partial<Parameters<typeof planejarOcupacaoAutocenter>[0]> = {}) {
+  const memoria = over.memoria ?? criarMemoriaOcupacao();
+  return {
+    now: 1_000,
+    clientes: [] as ClienteOcupacaoAutocenter[],
+    seatUids: SEATS,
+    postVendas: 'post-vnd',
+    postFinanceiro: 'post-fin',
+    temPorta: true,
+    noMapa: new Set<string>(),
+    assentoAtual: new Map<string, string | null>(),
+    naPorta: new Set<string>(),
+    ...over,
+    memoria,
+  };
+}
+
+describe('escolherAtendente', () => {
+  it('escolhe o login lexicográfico e cai em genérico se vazio', () => {
+    expect(escolherAtendente(['bia', 'ana', 'ana', '  '])).toBe('ana');
+    expect(escolherAtendente([null, undefined, ''])).toBeNull();
+  });
+});
+
+describe('planejarOcupacaoAutocenter', () => {
+  it('no load não spawna quem já está resolvida', () => {
+    const memoria = criarMemoriaOcupacao();
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        clientes: [
+          cliente({ slug: 'ja', statusConversa: 'resolvida', resolvedCut: 'c1', zonaAutocenter: 'vendas' }),
+          cliente({ slug: 'fila', zonaAutocenter: 'recepcao' }),
+        ],
+      }),
+    );
+    expect(plano.ignorarResolvida).toEqual(['ja']);
+    expect(plano.spawn.map((s) => s.canonico)).toEqual(['fila']);
+    expect(plano.iniciarSaida).toEqual([]);
+    expect(memoria.saidas.get(chaveSaida('ja', 'c1'))?.fase).toBe('concluida');
+    expect(plano.hostessSeatUid).toBe('seat-rec-1');
+    expect(plano.spawn[0]?.seatUid).toBe('seat-rec-2');
+  });
+
+  it('reserva a recepção da hostess e manda vendas pro assento da zona', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        clientes: [
+          cliente({ slug: 'v', zonaAutocenter: 'vendas', responsavel: 'bia' }),
+          cliente({ slug: 'r', zonaAutocenter: 'recepcao' }),
+        ],
+      }),
+    );
+    const por = Object.fromEntries([...plano.spawn].map((s) => [s.canonico, s.seatUid]));
+    expect(por.r).toBe('seat-rec-2');
+    expect(por.v).toBe('seat-vnd-1');
+    expect(plano.atendentes.find((a) => a.zona === 'vendas')).toMatchObject({
+      login: 'bia',
+      postUid: 'post-vnd',
+    });
+  });
+
+  it('zona sem responsável pede atendente genérico', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        clientes: [cliente({ slug: 'f', zonaAutocenter: 'financeiro' })],
+      }),
+    );
+    expect(plano.atendentes.find((a) => a.zona === 'financeiro')?.login).toBeNull();
+  });
+
+  it('agenda uma saída por (canonico, corte) e não repete', () => {
+    const memoria = criarMemoriaOcupacao();
+    memoria.carregada = true;
+    const noMapa = new Set(['ana']);
+    const primeira = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        now: 5_000,
+        noMapa,
+        clientes: [cliente({ slug: 'ana', statusConversa: 'resolvida', resolvedCut: 'cut-a', zonaAutocenter: 'vendas' })],
+      }),
+    );
+    expect(primeira.iniciarSaida).toEqual([{ canonico: 'ana', resolvedCut: 'cut-a', since: 5_000 }]);
+    const segunda = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        now: 6_000,
+        noMapa,
+        clientes: [cliente({ slug: 'ana', statusConversa: 'resolvida', resolvedCut: 'cut-a', zonaAutocenter: 'vendas' })],
+      }),
+    );
+    expect(segunda.iniciarSaida).toEqual([]);
+    expect(segunda.saindo).toEqual(['ana']);
+    expect([...memoria.saidas.keys()]).toEqual([chaveSaida('ana', 'cut-a')]);
+  });
+
+  it('remove ao chegar na porta e no timeout', () => {
+    const memoria = criarMemoriaOcupacao();
+    memoria.carregada = true;
+    memoria.saidas.set(chaveSaida('ana', 'cut-a'), {
+      canonico: 'ana',
+      resolvedCut: 'cut-a',
+      since: 0,
+      fase: 'andando',
+    });
+    const naPorta = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        now: 4_000,
+        noMapa: new Set(['ana']),
+        naPorta: new Set(['ana']),
+        clientes: [cliente({ slug: 'ana', statusConversa: 'resolvida', resolvedCut: 'cut-a' })],
+      }),
+    );
+    expect(naPorta.remover).toEqual([{ canonico: 'ana', motivo: 'porta' }]);
+
+    const memoria2 = criarMemoriaOcupacao();
+    memoria2.carregada = true;
+    memoria2.saidas.set(chaveSaida('bob', 'cut-b'), {
+      canonico: 'bob',
+      resolvedCut: 'cut-b',
+      since: 0,
+      fase: 'andando',
+    });
+    const timeout = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria: memoria2,
+        now: 15_000,
+        noMapa: new Set(['bob']),
+        temPorta: false,
+        clientes: [cliente({ slug: 'bob', statusConversa: 'resolvida', resolvedCut: 'cut-b' })],
+      }),
+    );
+    expect(timeout.remover).toEqual([{ canonico: 'bob', motivo: 'timeout' }]);
+  });
+
+  it('reabrir cancela a saída e devolve o assento', () => {
+    const memoria = criarMemoriaOcupacao();
+    memoria.carregada = true;
+    memoria.saidas.set(chaveSaida('ana', 'cut-a'), {
+      canonico: 'ana',
+      resolvedCut: 'cut-a',
+      since: 0,
+      fase: 'andando',
+    });
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        now: 8_000,
+        noMapa: new Set(['ana']),
+        assentoAtual: new Map([['ana', null]]),
+        clientes: [cliente({ slug: 'ana', statusConversa: 'aberta', zonaAutocenter: 'financeiro' })],
+      }),
+    );
+    expect(plano.cancelarSaida).toEqual(['ana']);
+    expect(plano.iniciarSaida).toEqual([]);
+    expect(memoria.saidas.size).toBe(0);
+    expect(plano.manter).toEqual([{ canonico: 'ana', seatUid: 'seat-fin-1', zona: 'financeiro' }]);
+  });
+});
+
+function mapaChao(n = 6): TileType[][] {
+  return Array.from({ length: n }, () => Array.from({ length: n }, () => TileType.FLOOR_1));
+}
+
+function personagem(p: Partial<PersonagemOcupacao> & { id: number }): PersonagemOcupacao {
+  return {
+    seatId: null,
+    tileCol: 1,
+    tileRow: 1,
+    x: 0,
+    y: 0,
+    dir: 0,
+    path: [],
+    moveProgress: 0,
+    state: 'idle',
+    isActive: false,
+    isLeader: false,
+    isPlayerControlled: false,
+    pathLock: null,
+    matrixEffect: null,
+    matrixEffectTimer: 0,
+    palette: 0,
+    ...p,
+  };
+}
+
+function escritorioFake(): EscritorioOcupavel & { added: number[] } {
+  const seats = new Map(
+    [
+      ['seat-rec-1', 1, 1],
+      ['seat-vnd-1', 3, 1],
+    ].map(([uid, col, row]) => [
+      uid as string,
+      { uid: uid as string, assigned: false, seatCol: col as number, seatRow: row as number, facingDir: 0 },
+    ]),
+  );
+  const characters = new Map<number, PersonagemOcupacao>();
+  characters.set(-9999, personagem({ id: -9999, isLeader: true, tileCol: 0, tileRow: 0 }));
+  const added: number[] = [];
+  const os: EscritorioOcupavel & { added: number[] } = {
+    seats,
+    characters,
+    tileMap: mapaChao(),
+    blockedTiles: new Set(),
+    added,
+    getLayout: () => ({
+      furniture: [
+        { uid: 'door-exit', col: 5, row: 5 },
+        { uid: 'post-vnd', col: 2, row: 2 },
+        { uid: 'seat-rec-1', col: 1, row: 1 },
+        { uid: 'seat-vnd-1', col: 3, row: 1 },
+      ],
+    }),
+    addAgent(id, palette, _hue, seatId, _skip, folderName) {
+      if (characters.has(id)) return;
+      added.push(id);
+      const seat = seatId ? seats.get(seatId) : undefined;
+      if (seat && !seat.assigned) seat.assigned = true;
+      characters.set(
+        id,
+        personagem({
+          id,
+          palette: palette ?? 0,
+          seatId: seat ? (seatId ?? null) : null,
+          tileCol: seat?.seatCol ?? 1,
+          tileRow: seat?.seatRow ?? 1,
+          folderName,
+          isActive: true,
+          state: 'type',
+        }),
+      );
+    },
+    removeAgent(id) {
+      const ch = characters.get(id);
+      if (!ch || ch.matrixEffect === 'despawn') return;
+      ch.matrixEffect = 'despawn';
+      if (ch.seatId) {
+        const seat = seats.get(ch.seatId);
+        if (seat) seat.assigned = false;
+      }
+    },
+  };
+  return os;
+}
+
+describe('syncAutocenterOccupancy', () => {
+  it('spawna aberto, segura resolvida no load, fixa hostess e atendente', () => {
+    const os = escritorioFake();
+    const memoria: MemoriaOcupacao = criarMemoriaOcupacao();
+    syncAutocenterOccupancy(
+      os,
+      [
+        cliente({ slug: 'fila', zonaAutocenter: 'recepcao' }),
+        cliente({
+          slug: 'feita',
+          statusConversa: 'resolvida',
+          resolvedCut: 'c0',
+          zonaAutocenter: 'vendas',
+        }),
+        cliente({ slug: 'venda', zonaAutocenter: 'vendas', responsavel: 'bia' }),
+        cliente({ slug: 'venda-2', zonaAutocenter: 'vendas', responsavel: 'ana' }),
+      ],
+      memoria,
+      {
+        now: 10,
+        leaderId: -9999,
+        idFor: (c) => (c === 'fila' ? 1 : c === 'venda' ? 2 : c === 'venda-2' ? 3 : 4),
+        paletteFor: () => 3,
+      },
+    );
+    expect(os.added.sort((a, b) => a - b)).toEqual([ATTENDANT_VENDAS_ID, 1, 2, 3]);
+    expect(os.characters.has(4)).toBe(false);
+    expect(os.characters.get(-9999)?.seatId).toBe('seat-rec-1');
+    expect(os.characters.get(ATTENDANT_VENDAS_ID)?.folderName).toBe('ana');
+    expect(os.seats.get('seat-rec-1')?.assigned).toBe(true);
+  });
+
+  it('solta o assento, trava o caminho e não reagenda a mesma saída', () => {
+    const os = escritorioFake();
+    const memoria = criarMemoriaOcupacao();
+    memoria.carregada = true;
+    const opts = {
+      now: 100,
+      leaderId: -9999,
+      idFor: () => 7,
+      paletteFor: () => 1,
+    };
+    syncAutocenterOccupancy(
+      os,
+      [cliente({ slug: 'ana', zonaAutocenter: 'vendas', responsavel: 'ana' })],
+      memoria,
+      opts,
+    );
+    const ch = os.characters.get(7)!;
+    expect(ch.seatId).toBe('seat-vnd-1');
+    syncAutocenterOccupancy(
+      os,
+      [cliente({ slug: 'ana', zonaAutocenter: 'vendas', statusConversa: 'resolvida', resolvedCut: 'cut-a' })],
+      memoria,
+      { ...opts, now: 200 },
+    );
+    expect(ch.pathLock).toBe('exit');
+    expect(ch.seatId).toBeNull();
+    expect(ch.path.length).toBeGreaterThan(0);
+    expect(ch.path[ch.path.length - 1]).toEqual({ col: 5, row: 5 });
+    const pathRef = ch.path;
+    syncAutocenterOccupancy(
+      os,
+      [cliente({ slug: 'ana', zonaAutocenter: 'vendas', statusConversa: 'resolvida', resolvedCut: 'cut-a' })],
+      memoria,
+      { ...opts, now: 500 },
+    );
+    expect(ch.path).toBe(pathRef);
+    expect(ch.pathLock).toBe('exit');
+  });
+});

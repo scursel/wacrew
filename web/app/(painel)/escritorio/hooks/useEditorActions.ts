@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
 import { LAYOUT_SAVE_DEBOUNCE_MS, ZOOM_MAX, ZOOM_MIN } from '../constants';
 import type { ExpandDirection } from '../office/editor/editorActions';
 import {
@@ -55,6 +56,10 @@ export interface EditorActions {
   handleRedo: () => void;
   handleReset: () => void;
   handleSave: () => void;
+  /** Grava o debounce pendente no tema atual (ler o ref na hora). */
+  flushPendingSave: () => void;
+  /** Limpa undo/redo/seleção sem gravar. */
+  discardEditorSession: () => void;
   handleZoomChange: (zoom: number) => void;
   handleEditorTileAction: (col: number, row: number) => void;
   handleEditorEraseAction: (col: number, row: number) => void;
@@ -65,6 +70,7 @@ export interface EditorActions {
 export function useEditorActions(
   getOfficeState: () => OfficeState,
   editorState: EditorState,
+  getTema: () => EscritorioTema,
 ): EditorActions {
   const [isEditMode, setIsEditMode] = useState(false);
   const [editorTick, setEditorTick] = useState(0);
@@ -86,9 +92,9 @@ export function useEditorActions(
   const saveLayout = useCallback((layout: OfficeLayout) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      vscode.postMessage({ type: 'saveLayout', layout });
+      vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
     }, LAYOUT_SAVE_DEBOUNCE_MS);
-  }, []);
+  }, [getTema]);
 
   // Apply a layout edit: push undo, clear redo, rebuild state, save, mark dirty
   const applyEdit = useCallback(
@@ -348,10 +354,29 @@ export function useEditorActions(
     const os = getOfficeState();
     const layout = os.getLayout();
     lastSavedLayoutRef.current = structuredClone(layout);
-    vscode.postMessage({ type: 'saveLayout', layout });
+    vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
     editorState.isDirty = false;
     setIsDirty(false);
-  }, [getOfficeState, editorState]);
+  }, [getOfficeState, editorState, getTema]);
+
+  const flushPendingSave = useCallback(() => {
+    if (!saveTimerRef.current) return;
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    const layout = getOfficeState().getLayout();
+    vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
+  }, [getOfficeState, getTema]);
+
+  const discardEditorSession = useCallback(() => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    wallColorEditActiveRef.current = false;
+    editorState.reset();
+    setIsDirty(false);
+    setEditorTick((n) => n + 1);
+  }, [editorState]);
 
   // Notify React that imperative editor selection changed (e.g., from OfficeCanvas mouseUp)
   const handleEditorSelectionChange = useCallback(() => {
@@ -620,6 +645,8 @@ export function useEditorActions(
     handleRedo,
     handleReset,
     handleSave,
+    flushPendingSave,
+    discardEditorSession,
     handleZoomChange,
     handleEditorTileAction,
     handleEditorEraseAction,

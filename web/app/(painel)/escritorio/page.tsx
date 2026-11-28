@@ -9,6 +9,7 @@ export default function EscritorioPage() {
   return (
     <EscritorioView
       clientesIniciais={estado.clientes}
+      clientesAutocenterIniciais={estado.clientesAutocenter}
       presencasIniciais={estado.presencas}
       autonomoInicial={estado.autonomo}
       notasIniciais={estado.notas}

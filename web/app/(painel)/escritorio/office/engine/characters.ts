@@ -68,6 +68,7 @@ export function createCharacter(
     tileCol: col,
     tileRow: row,
     path: [],
+    pathLock: null,
     moveProgress: 0,
     currentTool: null,
     palette,
@@ -118,6 +119,12 @@ export function updateCharacter(
 
   switch (ch.state) {
     case CharacterState.TYPE: {
+      if (ch.pathLock === 'exit') {
+        ch.state = ch.path.length > 0 ? CharacterState.WALK : CharacterState.IDLE;
+        ch.frame = 0;
+        ch.frameTimer = 0;
+        break;
+      }
       if (ch.frameTimer >= TYPE_FRAME_DURATION_SEC) {
         ch.frameTimer -= TYPE_FRAME_DURATION_SEC;
         ch.frame = (ch.frame + 1) % 2;
@@ -142,6 +149,13 @@ export function updateCharacter(
     case CharacterState.IDLE: {
       // No idle animation — static pose
       ch.frame = 0;
+      if (ch.pathLock === 'exit') {
+        if (ch.path.length > 0) {
+          ch.state = CharacterState.WALK;
+          ch.moveProgress = 0;
+        }
+        break;
+      }
       if (ch.seatTimer < 0) ch.seatTimer = 0; // clear turn-end sentinel
       // If became active, pathfind to seat
       if (ch.isActive) {
@@ -239,6 +253,13 @@ export function updateCharacter(
         const center = tileCenter(ch.tileCol, ch.tileRow);
         ch.x = center.x;
         ch.y = center.y;
+
+        if (ch.pathLock === 'exit') {
+          ch.state = CharacterState.IDLE;
+          ch.frame = 0;
+          ch.frameTimer = 0;
+          break;
+        }
 
         if (ch.isActive) {
           if (!ch.seatId) {

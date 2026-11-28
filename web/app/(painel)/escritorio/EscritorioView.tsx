@@ -1,10 +1,19 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClienteEscritorio, DmDisponivelEscritorio } from '@/lib/escritorio-estado';
 import { FreioPorChat, interpretarEventoMensagem } from '@/lib/escritorio-notificacao';
+import { criarMemoriaOcupacao, syncAutocenterOccupancy } from '@/lib/escritorio-occupancy-autocenter';
 import type { PresenceView } from '@/lib/presence';
+import {
+  CHAVE_TEMA_ESCRITORIO,
+  corpoSalvarLayout,
+  type EscritorioTema,
+  lerTemaArmazenado,
+  normalizarTemaCliente,
+  urlLayoutEscritorio,
+} from '@/lib/escritorio-tema-cliente';
 import { AMBIENT_STATIONS, type AmbientStation, getAmbientMusic } from './ambientMusic';
 import { AgentLabels, type AgentLabelMeta } from './components/AgentLabels';
 import { AreaLabelsOverlay } from './components/AreaLabelsOverlay';
@@ -40,13 +49,14 @@ import { OfficeCanvas } from './office/components/OfficeCanvas';
 import { type SubagentCharacter, ToolOverlay } from './office/components/ToolOverlay';
 import { EditorState } from './office/editor/editorState';
 import { EditorToolbar } from './office/editor/EditorToolbar';
-import { OfficeState, PLAYER_ID } from './office/engine/officeState';
+import { OfficeState, LEADER_ID, PLAYER_ID } from './office/engine/officeState';
 import { getCatalogEntry } from './office/layout/furnitureCatalog';
 import { findPath } from './office/layout/tileMap';
-import { CharacterState, EditTool, TILE_SIZE, type ToolActivity } from './office/types';
+import { CharacterState, EditTool, TILE_SIZE, type OfficeLayout, type ToolActivity } from './office/types';
 
 interface EscritorioViewProps {
   clientesIniciais: ClienteEscritorio[];
+  clientesAutocenterIniciais?: ClienteEscritorio[];
   presencasIniciais: Record<string, PresenceView>;
   autonomoInicial: Record<string, boolean>;
   notasIniciais: Record<string, string>;
@@ -57,6 +67,14 @@ type FiltroEscopo = 'em_dev' | 'todos';
 type FiltroStatus = 'todos' | 'urgentes' | 'aguardando' | 'em_dia';
 
 const TOTAL_MESAS_ESCRITORIO = 28;
+
+const ZONA_ROTULO: Record<string, string> = {
+  recepcao: 'Recepção',
+  vendas: 'Vendas',
+  financeiro: 'Financeiro',
+  outros: 'Outros',
+  saindo: 'Saindo',
+};
 
 /** Quanto tempo o balão de mensagem recém-chegada fica em destaque */
 const FLASH_BALAO_MS = 6_000;
@@ -87,13 +105,56 @@ function paletteForSlug(slug: string): number {
 
 const emptySubagents: SubagentCharacter[] = [];
 
+function soltarNpcsDoTema(os: OfficeState, proximo: EscritorioTema): void {
+  for (const [id, ch] of [...os.characters.entries()]) {
+    if (ch.isPlayerControlled) continue;
+    if (ch.isLeader) {
+      if (proximo !== 'autocenter') {
+        if (ch.seatId) {
+          const seat = os.seats.get(ch.seatId);
+          if (seat) seat.assigned = false;
+        }
+        ch.seatId = null;
+        ch.isActive = false;
+        ch.pathLock = null;
+        ch.path = [];
+        ch.state = CharacterState.IDLE;
+      }
+      continue;
+    }
+    if (ch.seatId) {
+      const seat = os.seats.get(ch.seatId);
+      if (seat) seat.assigned = false;
+    }
+    os.characters.delete(id);
+  }
+  if (os.selectedAgentId !== null && !os.characters.has(os.selectedAgentId)) {
+    os.selectedAgentId = null;
+    os.cameraFollowId = null;
+  }
+}
+
 export function EscritorioView({
   clientesIniciais,
+  clientesAutocenterIniciais = [],
   presencasIniciais,
   autonomoInicial,
   notasIniciais,
 }: EscritorioViewProps) {
   const [clientes, setClientes] = useState<ClienteEscritorio[]>(clientesIniciais);
+  const [clientesAutocenter, setClientesAutocenter] =
+    useState<ClienteEscritorio[]>(clientesAutocenterIniciais);
+  const [tema, setTema] = useState<EscritorioTema>('saas');
+  const [saindoCanonico, setSaindoCanonico] = useState<string[]>([]);
+  const temaRef = useRef<EscritorioTema>('saas');
+  const memoriaOcupacaoRef = useRef(criarMemoriaOcupacao());
+  const saindoKeyRef = useRef('');
+  const getTema = useCallback(() => temaRef.current, []);
+  useLayoutEffect(() => {
+    const salvo = lerTemaArmazenado(window.localStorage);
+    temaRef.current = salvo;
+    setTema((atual) => (atual === salvo ? atual : salvo));
+  }, []);
   const [presencas, setPresencas] = useState<Record<string, PresenceView>>(presencasIniciais);
   const [autonomo, setAutonomo] = useState<Record<string, boolean>>(autonomoInicial);
   const [notas, setNotas] = useState<Record<string, string>>(notasIniciais);
@@ -128,8 +189,8 @@ export function EscritorioView({
   const aoReceberMensagemRef = useRef<(payload: unknown) => void>(() => {});
   const clientesRef = useRef<ClienteEscritorio[]>(clientesIniciais);
   useEffect(() => {
-    clientesRef.current = clientes;
-  }, [clientes]);
+    clientesRef.current = tema === 'autocenter' ? clientesAutocenter : clientes;
+  }, [clientes, clientesAutocenter, tema]);
   useEffect(() => {
     const timers = flashTimersRef.current;
     return () => {
@@ -184,12 +245,10 @@ export function EscritorioView({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const editor = useEditorActions(getOfficeState, getEditorState());
+  const editor = useEditorActions(getOfficeState, getEditorState(), getTema);
 
-  const { layoutReady, loadingProgress, loadingStep, loadedAssets, reloadLayout } = useOfficeAssets(
-    getOfficeState,
-    editor.setLastSavedLayout,
-  );
+  const { layoutReady, loadingProgress, loadingStep, loadedAssets, reloadLayout, appliedTema } =
+    useOfficeAssets(getOfficeState, editor.setLastSavedLayout, getTema);
 
   useEditorKeyboard(
     editor.isEditMode,
@@ -213,12 +272,14 @@ export function EscritorioView({
       if (!res.ok) return;
       const data = (await res.json()) as {
         clientes?: ClienteEscritorio[];
+        clientesAutocenter?: ClienteEscritorio[];
         presencas?: Record<string, PresenceView>;
         autonomo?: Record<string, boolean>;
         notas?: Record<string, string>;
         dmsDisponiveis?: DmDisponivelEscritorio[];
       };
       if (Array.isArray(data.clientes)) setClientes(data.clientes);
+      if (Array.isArray(data.clientesAutocenter)) setClientesAutocenter(data.clientesAutocenter);
       if (data.presencas && Object.keys(data.presencas).length > 0) {
         setPresencas((prev) => ({ ...prev, ...data.presencas }));
       }
@@ -241,12 +302,14 @@ export function EscritorioView({
         if (!res.ok) return;
         const data = (await res.json()) as {
           clientes?: ClienteEscritorio[];
+          clientesAutocenter?: ClienteEscritorio[];
           presencas?: Record<string, PresenceView>;
           autonomo?: Record<string, boolean>;
           notas?: Record<string, string>;
           dmsDisponiveis?: DmDisponivelEscritorio[];
         };
         if (Array.isArray(data.clientes)) setClientes(data.clientes);
+        if (Array.isArray(data.clientesAutocenter)) setClientesAutocenter(data.clientesAutocenter);
         if (data.presencas) setPresencas(data.presencas);
         if (data.autonomo) setAutonomo(data.autonomo);
         if (data.notas) setNotas(data.notas);
@@ -403,9 +466,15 @@ export function EscritorioView({
   // Filtra e ordena clientes visíveis nas mesas do escritório
   const clientesVisiveis = useMemo(() => {
     const q = busca.trim().toLowerCase();
-    return clientes
+    const saindo = new Set(saindoCanonico);
+    const fonte = tema === 'autocenter' ? clientesAutocenter : clientes;
+    return fonte
       .filter((c) => {
-        if (escopo === 'em_dev' && !c.emDesenvolvimento) return false;
+        const chave = c.canonico || c.slug;
+        if (tema === 'autocenter') {
+          if (c.statusConversa === 'resolvida' && !saindo.has(chave)) return false;
+          if (c.visivelAutocenter === false && !saindo.has(chave)) return false;
+        } else if (escopo === 'em_dev' && !c.emDesenvolvimento) return false;
         if (
           statusFiltro === 'urgentes' &&
           !(c.aguardando && (c.band === 'hot' || c.band === 'warm'))
@@ -441,7 +510,7 @@ export function EscritorioView({
         }
         return b.msgsCliente30d - a.msgsCliente30d || a.nome.localeCompare(b.nome);
       });
-  }, [clientes, escopo, statusFiltro, busca]);
+  }, [clientes, clientesAutocenter, tema, escopo, statusFiltro, busca, saindoCanonico]);
 
   // Projetos fora de desenvolvimento ativo (mesas ficam vazias)
   const clientesPausados = useMemo(
@@ -591,7 +660,7 @@ export function EscritorioView({
     >();
 
     clientesVisiveis.forEach((c, idx) => {
-      const id = getIdForSlug(c.slug);
+      const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
       const palette = paletteForSlug(c.slug);
       const baiaIndex = idx + 1;
       ids.push(id);
@@ -648,12 +717,18 @@ export function EscritorioView({
           },
         ];
       } else {
+        const zona =
+          tema === 'autocenter'
+            ? (ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento')
+            : null;
         tools[id] = [
           {
             toolId: `ok-${c.slug}`,
-            status: c.msgsCliente30d > 0
-              ? `Baia #${baiaIndex} · Em dev (${c.msgsCliente30d} msgs/30d)`
-              : `Baia #${baiaIndex} · Em dev`,
+            status: zona
+              ? zona
+              : c.msgsCliente30d > 0
+                ? `Baia #${baiaIndex} · Em dev (${c.msgsCliente30d} msgs/30d)`
+                : `Baia #${baiaIndex} · Em dev`,
             done: true,
           },
         ];
@@ -661,10 +736,12 @@ export function EscritorioView({
     });
 
     // Inclui também projetos pausados no mapa idToCliente caso o operador abra a ficha deles
-    for (const c of clientesPausados) {
-      const id = getIdForSlug(c.slug);
-      if (!byId.has(id)) {
-        byId.set(id, { cliente: c, palette: paletteForSlug(c.slug), baiaIndex: 0 });
+    if (tema !== 'autocenter') {
+      for (const c of clientesPausados) {
+        const id = getIdForSlug(c.slug);
+        if (!byId.has(id)) {
+          byId.set(id, { cliente: c, palette: paletteForSlug(c.slug), baiaIndex: 0 });
+        }
       }
     }
 
@@ -674,11 +751,11 @@ export function EscritorioView({
       agentTools: tools,
       idToCliente: byId,
     };
-  }, [clientesVisiveis, clientesPausados, presencas, getIdForSlug]);
+  }, [clientesVisiveis, clientesPausados, presencas, getIdForSlug, tema]);
 
   // Aplica adições/remoções e mantém TODOS os NPCs sentados em suas respectivas mesas!
   useEffect(() => {
-    if (!layoutReady) return;
+    if (!layoutReady || tema !== 'saas') return;
     const os = getOfficeState();
     const targetSet = new Set(activeAgentIds);
 
@@ -784,11 +861,11 @@ export function EscritorioView({
         }
       }
     }
-  }, [layoutReady, activeAgentIds, idToCliente, presencas, getOfficeState]);
+  }, [layoutReady, tema, activeAgentIds, idToCliente, presencas, getOfficeState]);
 
   // Pausa periódica para Café & Lounge de personagens 'Em dia'
   useEffect(() => {
-    if (!layoutReady || aba !== 'mapa') return;
+    if (!layoutReady || aba !== 'mapa' || tema !== 'saas') return;
     const interval = setInterval(() => {
       const os = getOfficeState();
       // Candidatos: personagens 'em dia' (não aguardando, sem presença ativa) que estejam sentados na mesa
@@ -857,13 +934,59 @@ export function EscritorioView({
     }, 24000);
 
     return () => clearInterval(interval);
-  }, [layoutReady, aba, activeAgentIds, idToCliente, presencas, getOfficeState]);
+  }, [layoutReady, aba, tema, activeAgentIds, idToCliente, presencas, getOfficeState]);
+
+  const autocenterFonteRef = useRef(clientesAutocenter);
+  autocenterFonteRef.current = clientesAutocenter;
+  const presencasAoVivoRef = useRef(presencas);
+  presencasAoVivoRef.current = presencas;
+
+  useEffect(() => {
+    if (tema !== 'autocenter' || appliedTema !== 'autocenter' || !layoutReady) return;
+    const tick = () => {
+      const os = getOfficeState();
+      const fonte = autocenterFonteRef.current;
+      const { saindo } = syncAutocenterOccupancy(os, fonte, memoriaOcupacaoRef.current, {
+        now: Date.now(),
+        leaderId: LEADER_ID,
+        idFor: (canonico) => getIdForSlug(canonico),
+        paletteFor: paletteForSlug,
+      });
+      const chave = [...saindo].sort().join('\0');
+      if (chave !== saindoKeyRef.current) {
+        saindoKeyRef.current = chave;
+        setSaindoCanonico(saindo);
+      }
+      const pres = presencasAoVivoRef.current;
+      for (const c of fonte) {
+        if (c.statusConversa === 'resolvida') continue;
+        const id = getIdForSlug(c.canonico || c.slug);
+        const ch = os.characters.get(id);
+        if (!ch || ch.pathLock === 'exit' || ch.matrixEffect === 'despawn') continue;
+        const p = pres[c.slug];
+        const typing = p?.status === 'typing' || p?.status === 'recording';
+        if (typing) {
+          os.setAgentTool(id, 'Write');
+          os.clearPermissionBubble(id);
+        } else if (c.aguardando || (c.dmsAguardando ?? 0) > 0) {
+          os.setAgentTool(id, 'Write');
+          os.showPermissionBubble(id);
+        } else {
+          os.setAgentTool(id, 'Read');
+          os.clearPermissionBubble(id);
+        }
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 400);
+    return () => clearInterval(timer);
+  }, [tema, appliedTema, layoutReady, getOfficeState, getIdForSlug]);
 
   // Balões de fala com preview da última mensagem dos clientes
   const chatBubbles = useMemo<Record<number, ChatBubbleInfo>>(() => {
     const result: Record<number, ChatBubbleInfo> = {};
     for (const c of clientesVisiveis) {
-      const id = getIdForSlug(c.slug);
+      const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
       const pres = presencas[c.slug];
       const dmPendente = (c.contatosVinculados ?? []).find((ct) => ct.aguardando);
       const temMensagemSemResposta = c.aguardando || Boolean(dmPendente);
@@ -895,7 +1018,7 @@ export function EscritorioView({
       };
     }
     return result;
-  }, [clientesVisiveis, presencas, getIdForSlug, flashes]);
+  }, [clientesVisiveis, presencas, getIdForSlug, flashes, tema]);
 
   const handleSelectAgent = useCallback(
     (id: number | null) => {
@@ -983,20 +1106,44 @@ export function EscritorioView({
   }, [somAtivo]);
 
   const handleResetDefaultMap = useCallback(async () => {
+    const temaPedido = temaRef.current;
     try {
-      const res = await fetch('/api/escritorio/layout', {
+      const res = await fetch(urlLayoutEscritorio(temaPedido), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reset: true }),
+        body: JSON.stringify(corpoSalvarLayout(temaPedido, { reset: true })),
       });
-      if (res.ok) {
-        const data = await res.json();
-        await reloadLayout(data.layout);
-      }
+      if (!res.ok) return;
+      const data = (await res.json()) as { layout?: OfficeLayout; tema?: string };
+      if (temaRef.current !== temaPedido) return;
+      if (data.layout) await reloadLayout(data.layout);
     } catch {
       // ignore
     }
   }, [reloadLayout]);
+
+  const trocarTema = useCallback(
+    (next: EscritorioTema) => {
+      const alvo = normalizarTemaCliente(next);
+      if (alvo === temaRef.current) return;
+      editor.flushPendingSave();
+      temaRef.current = alvo;
+      try {
+        localStorage.setItem(CHAVE_TEMA_ESCRITORIO, alvo);
+      } catch {
+        // storage indisponível
+      }
+      setTema(alvo);
+      editor.discardEditorSession();
+      memoriaOcupacaoRef.current = criarMemoriaOcupacao();
+      saindoKeyRef.current = '';
+      setSaindoCanonico([]);
+      soltarNpcsDoTema(getOfficeState(), alvo);
+      setSelectedAgentId(null);
+      void reloadLayout();
+    },
+    [editor, getOfficeState, reloadLayout],
+  );
 
   const officeState = getOfficeState();
   const editorState = getEditorState();
@@ -1144,11 +1291,46 @@ export function EscritorioView({
             </button>
           </div>
 
+          <div
+            role="tablist"
+            aria-label="Tema do escritório"
+            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tema === 'saas'}
+              onClick={() => trocarTema('saas')}
+              className={`inline-flex h-full items-center rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
+                tema === 'saas'
+                  ? 'border border-line bg-surface text-fg shadow-xs'
+                  : 'text-fg-dim hover:text-fg'
+              }`}
+            >
+              SaaS
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tema === 'autocenter'}
+              onClick={() => trocarTema('autocenter')}
+              className={`inline-flex h-full items-center rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
+                tema === 'autocenter'
+                  ? 'border border-line bg-surface text-fg shadow-xs'
+                  : 'text-fg-dim hover:text-fg'
+              }`}
+            >
+              Autocenter
+            </button>
+          </div>
+
           {/* 2. Escopo: Em Dev vs Todos */}
           <div
             role="group"
             aria-label="Escopo de projetos nas mesas"
-            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
+            className={`inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5 ${
+              tema === 'autocenter' ? 'hidden' : ''
+            }`}
           >
             <button
               type="button"
@@ -1548,7 +1730,7 @@ export function EscritorioView({
         {aba === 'organograma' ? (
           <OrganogramaClientesView
             itens={clientesVisiveis.map((c) => ({
-              id: getIdForSlug(c.slug),
+              id: getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug),
               palette: paletteForSlug(c.slug),
               cliente: c,
               autonomo: autonomo[c.slug],
@@ -1613,7 +1795,7 @@ export function EscritorioView({
 
                 <div className="flex-1 divide-y divide-line overflow-y-auto">
                   {clientesVisiveis.map((c, idx) => {
-                    const id = getIdForSlug(c.slug);
+                    const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
                     const palette = paletteForSlug(c.slug);
                     const selecionado = selectedAgentId === id;
                     const m = agentMeta[id];
@@ -1967,6 +2149,7 @@ export function EscritorioView({
                     panRef={editor.panRef}
                     faseIluminacao={faseIluminacao}
                     natalAtivo={natalAtivo}
+                    temaRef={temaRef}
                   />
 
                   <AreaLabelsOverlay
