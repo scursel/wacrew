@@ -12,6 +12,13 @@ import { unlockAudio } from '../../notificationSound';
 import { vscode } from '../../vscodeApi';
 import { canPlaceFurniture, getWallPlacementRow } from '../editor/editorActions';
 import type { EditorState } from '../editor/editorState';
+import {
+  criarEstadoAmbient,
+  snapshotAmbient,
+  tickAmbientAutocenter,
+  type EstadoAmbientAutocenter,
+  type SnapshotAmbientAutocenter,
+} from '@/lib/escritorio-ambient-autocenter';
 import { startGameLoop } from '../engine/gameLoop';
 import type { OfficeState } from '../engine/officeState';
 import type {
@@ -102,6 +109,13 @@ export function OfficeCanvas({
   faseIluminacaoRef.current = faseIluminacao;
   const natalAtivoRef = useRef(natalAtivo);
   natalAtivoRef.current = natalAtivo;
+  const ambientEstadoRef = useRef<EstadoAmbientAutocenter | null>(null);
+  const ambientSnapRef = useRef<SnapshotAmbientAutocenter | null>(null);
+
+  useEffect(() => {
+    ambientEstadoRef.current = null;
+    ambientSnapRef.current = null;
+  }, [officeState.layout]);
 
   // Clamp pan so the map edge (including surrounding exterior world) can be explored smoothly
   const clampPan = useCallback(
@@ -151,6 +165,24 @@ export function OfficeCanvas({
     const stop = startGameLoop(canvas, {
       update: (dt) => {
         officeState.update(dt);
+        if (temaRef.current === 'autocenter') {
+          if (!ambientEstadoRef.current) {
+            ambientEstadoRef.current = criarEstadoAmbient(
+              officeState.getLayout(),
+              performance.now(),
+            );
+          }
+          const amb = ambientEstadoRef.current;
+          if (amb) {
+            tickAmbientAutocenter(amb, dt, performance.now());
+            ambientSnapRef.current = snapshotAmbient(amb);
+          } else {
+            ambientSnapRef.current = null;
+          }
+        } else {
+          ambientEstadoRef.current = null;
+          ambientSnapRef.current = null;
+        }
       },
       render: (ctx) => {
         // Canvas dimensions are in device pixels
@@ -279,6 +311,9 @@ export function OfficeCanvas({
           characters: officeState.characters,
         };
 
+        const ambientSnap =
+          temaRef.current === 'autocenter' ? ambientSnapRef.current : null;
+
         const { offsetX, offsetY } = renderFrame(
           ctx,
           w,
@@ -296,6 +331,7 @@ export function OfficeCanvas({
           officeState.getLayout().rows,
           faseIluminacaoRef.current,
           natalAtivoRef.current,
+          ambientSnap,
         );
         offsetRef.current = { x: offsetX, y: offsetY };
 
@@ -309,7 +345,7 @@ export function OfficeCanvas({
       stop();
       observer.disconnect();
     };
-  }, [officeState, resizeCanvas, isEditMode, editorState, _editorTick, zoom, panRef]);
+  }, [officeState, resizeCanvas, isEditMode, editorState, _editorTick, zoom, panRef, temaRef]);
 
   // Convert CSS mouse coords to world (sprite pixel) coords
   const screenToWorld = useCallback(

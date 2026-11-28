@@ -50,6 +50,8 @@ import type {
 import { CharacterState, TILE_SIZE, TileType } from '../types';
 import { getWallInstances, hasWallSprites, wallColorToHex } from '../wallTiles';
 import { renderAiofficeArchitecture } from './aiofficeArchitecture';
+import type { SnapshotAmbientAutocenter } from '@/lib/escritorio-ambient-autocenter';
+import { drawablesAmbientAutocenter } from './ambientAutocenterDraw';
 import { getCharacterSprite, offsetPuloPx } from './characters';
 import { renderMatrixEffect } from './matrixEffect';
 import { renderWorldAtmosphereAndTraffic, renderWorldScenery } from './worldScenery';
@@ -116,11 +118,13 @@ export function renderScene(
   zoom: number,
   selectedAgentId: number | null,
   hoveredAgentId: number | null,
+  ambient?: SnapshotAmbientAutocenter | null,
 ): void {
   const drawables: ZDrawable[] = [];
 
   // Furniture
   for (const f of furniture) {
+    if (ambient && f.uid === 'ofc-car-bay') continue;
     const cached = getCachedSprite(f.sprite, zoom);
     const fx = offsetX + f.x * zoom;
     const fy = offsetY + f.y * zoom;
@@ -192,6 +196,12 @@ export function renderScene(
         c.drawImage(cached, drawX, drawY);
       },
     });
+  }
+
+  if (ambient) {
+    for (const d of drawablesAmbientAutocenter(ambient, offsetX, offsetY, zoom)) {
+      drawables.push(d);
+    }
   }
 
   // Sort by Y (lower = in front = drawn later)
@@ -702,6 +712,7 @@ export function renderFrame(
   layoutRows?: number,
   faseIluminacao?: 'dia' | 'tarde' | 'noite',
   natalAtivo?: boolean,
+  ambientAutocenter?: SnapshotAmbientAutocenter | null,
 ): { offsetX: number; offsetY: number } {
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -758,7 +769,7 @@ export function renderFrame(
   // Draw furniture + characters (z-sorted)
   const selectedId = selection?.selectedAgentId ?? null;
   const hoveredId = selection?.hoveredAgentId ?? null;
-  renderScene(ctx, allFurniture, characters, offsetX, offsetY, zoom, selectedId, hoveredId);
+  renderScene(ctx, allFurniture, characters, offsetX, offsetY, zoom, selectedId, hoveredId, ambientAutocenter);
 
   // 2D Shaders: God-Rays (diagonal sunbeams), cloud shadows, warm lamp halos & pollen/fireflies
   renderWorldAtmosphereAndTraffic(

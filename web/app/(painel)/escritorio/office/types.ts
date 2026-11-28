@@ -72,6 +72,8 @@ export interface FurnitureInstance {
   y: number;
   /** Y value used for depth sorting (typically bottom edge) */
   zY: number;
+  /** Placed uid (layout); opcional em instâncias legadas. */
+  uid?: string;
 }
 
 export interface ToolActivity {

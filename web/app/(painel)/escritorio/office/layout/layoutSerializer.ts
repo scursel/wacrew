@@ -91,7 +91,7 @@ export function layoutToFurnitureInstances(furniture: PlacedFurniture[]): Furnit
       );
     }
 
-    instances.push({ sprite, x, y, zY });
+    instances.push({ sprite, x, y, zY, uid: item.uid });
   }
   return instances;
 }
