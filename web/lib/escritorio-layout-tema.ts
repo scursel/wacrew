@@ -41,15 +41,19 @@ export async function lerLayoutSalvoOuFixture(
   tema: EscritorioTema,
   cwd = process.cwd(),
 ): Promise<OfficeLayout> {
+  const fallbackRaw = await readFile(fixtureLayoutPath(tema, cwd), 'utf8');
+  const fallback = JSON.parse(fallbackRaw) as OfficeLayout;
   try {
     const raw = await readFile(layoutPersistidoPath(tema), 'utf8');
     const parsed = JSON.parse(raw) as unknown;
-    if (isLayoutModerno(parsed)) return parsed;
+    if (!isLayoutModerno(parsed)) return fallback;
+    // Fixture mais novo (ex.: Autocenter V5) substitui layout persistido obsoleto
+    const salvo = parsed as OfficeLayout;
+    if ((fallback.version ?? 0) > (salvo.version ?? 0)) return fallback;
+    return salvo;
   } catch {
-    // fallback
+    return fallback;
   }
-  const fallback = await readFile(fixtureLayoutPath(tema, cwd), 'utf8');
-  return JSON.parse(fallback) as OfficeLayout;
 }
 
 export async function lerAssentosSalvos(tema: EscritorioTema): Promise<Record<string, unknown>> {

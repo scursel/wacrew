@@ -8,20 +8,20 @@ import { TileType, type OfficeLayout, type PlacedFurniture } from '@/app/(painel
 
 export type EscritorioTema = 'saas' | 'autocenter';
 
-/** Bbox da oficina no fixture Autocenter (espelha o gerador). */
-export const AUTOCENTER_OFICINA_RECT = { c0: 31, r0: 10, w: 18, h: 24 } as const;
+/** Bbox da oficina no fixture Autocenter V5 (espelha o gerador). */
+export const AUTOCENTER_OFICINA_RECT = { c0: 26, r0: 13, w: 23, h: 21 } as const;
 
 export type ZonaAutocenterBbox = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
 
-/** Bboxes das salas de atendimento (espelha `gerar-escritorio-autocenter.cjs`). */
+/** Bboxes das salas de atendimento (espelha `gerar-escritorio-autocenter.cjs` V5). */
 export const AUTOCENTER_ZONA_BBOX: Record<
   ZonaAutocenterBbox,
   { c0: number; r0: number; w: number; h: number }
 > = {
-  recepcao: { c0: 1, r0: 2, w: 15, h: 8 },
-  vendas: { c0: 16, r0: 11, w: 14, h: 9 },
-  financeiro: { c0: 16, r0: 21, w: 14, h: 9 },
-  outros: { c0: 1, r0: 11, w: 15, h: 19 },
+  recepcao: { c0: 1, r0: 2, w: 48, h: 7 },
+  vendas: { c0: 1, r0: 13, w: 22, h: 10 },
+  financeiro: { c0: 12, r0: 25, w: 11, h: 9 },
+  outros: { c0: 1, r0: 25, w: 10, h: 9 },
 };
 
 export function tileNaOficina(col: number, row: number): boolean {

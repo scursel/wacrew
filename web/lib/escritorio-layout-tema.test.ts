@@ -155,6 +155,21 @@ describe('persistência por tema', () => {
     expect((saas as { tag?: string }).tag).toBe('saas-fixture');
     expect((ac as { tag?: string }).tag).toBe('autocenter-fixture');
   });
+
+  it('fixture com version maior substitui layout persistido antigo', async () => {
+    vi.resetModules();
+    await writeFile(
+      join(tmp, 'public', 'assets', 'autocenter-layout.json'),
+      JSON.stringify({ version: 5, cols: 50, rows: 36, tiles: [], furniture: [], tag: 'fixture-v5' }),
+    );
+    await writeFile(
+      join(tmp, '.escritorio-layout-autocenter.json'),
+      JSON.stringify({ version: 4, cols: 50, rows: 36, tiles: [], furniture: [], tag: 'salvo-v4' }),
+    );
+    const { lerLayoutSalvoOuFixture: ler } = await import('./escritorio-layout-tema');
+    const ac = await ler('autocenter', tmp);
+    expect((ac as { tag?: string }).tag).toBe('fixture-v5');
+  });
 });
 
 describe('salvarLayoutEscritorio validação', () => {
