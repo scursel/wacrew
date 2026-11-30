@@ -17,6 +17,7 @@ describe('areaZonesParaTema', () => {
     expect(zonas.map((z) => z.id)).toEqual([
       'ac-recepcao',
       'ac-vendas',
+      'ac-pecas',
       'ac-financeiro',
       'ac-outros',
       'ac-oficina',

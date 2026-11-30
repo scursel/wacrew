@@ -16,14 +16,15 @@ export const AREA_ZONES_SAAS: AreaZoneLabel[] = [
   { id: 'praca-sul', label: '🌳 Alameda & Parque Sul', col: 25, row: 38.5, color: '#86efac' },
 ];
 
-/** Salas do layout Autocenter V5 (50×36) — alinhado a `gerar-escritorio-autocenter.cjs`. */
+/** Salas do layout Autocenter V6 (50×36). */
 export const AREA_ZONES_AUTOCENTER: AreaZoneLabel[] = [
-  { id: 'ac-recepcao', label: '🛎️ Recepção', col: 24, row: 5, color: '#fde68a' },
-  { id: 'ac-vendas', label: '🤝 Vendas', col: 11, row: 17, color: '#93c5fd' },
-  { id: 'ac-financeiro', label: '💳 Financeiro', col: 17, row: 29, color: '#a7f3d0' },
-  { id: 'ac-outros', label: '📋 Outros', col: 5, row: 29, color: '#fcd34d' },
-  { id: 'ac-oficina', label: '🔧 Oficina (restrita)', col: 37, row: 23, color: '#fca5a5' },
-  { id: 'ac-saida', label: '🚪 Entrada / Saída', col: 21, row: 33.5, color: '#e2e8f0' },
+  { id: 'ac-recepcao', label: '🛎️ Recepção', col: 6, row: 0.8, color: '#fde68a' },
+  { id: 'ac-vendas', label: '🤝 Vendas', col: 25.5, row: 0.8, color: '#93c5fd' },
+  { id: 'ac-pecas', label: 'Peças', col: 40.5, row: 0.8, color: '#93c5fd' },
+  { id: 'ac-financeiro', label: '💳 Financeiro', col: 7.7, row: 12.7, color: '#a7f3d0' },
+  { id: 'ac-outros', label: '📋 Outros', col: 19.3, row: 18.7, color: '#fcd34d' },
+  { id: 'ac-oficina', label: '🔧 Oficina (restrita)', col: 35.5, row: 12.7, color: '#fca5a5' },
+  { id: 'ac-saida', label: '🚪 Entrada / Saída', col: 25, row: 32.5, color: '#e2e8f0' },
 ];
 
 export function areaZonesParaTema(tema: EscritorioTema): AreaZoneLabel[] {

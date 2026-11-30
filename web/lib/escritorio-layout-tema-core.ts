@@ -8,25 +8,32 @@ import { TileType, type OfficeLayout, type PlacedFurniture } from '@/app/(painel
 
 export type EscritorioTema = 'saas' | 'autocenter';
 
-/** Bbox da oficina no fixture Autocenter V5 (espelha o gerador). */
-export const AUTOCENTER_OFICINA_RECT = { c0: 26, r0: 13, w: 23, h: 21 } as const;
+/** Ala leste da oficina, com a pista do carro ambiente. */
+export const AUTOCENTER_OFICINA_RECT = { c0: 28, r0: 12, w: 21, h: 23 } as const;
+
+/** As duas alas do gerador V6, incluindo as soleiras restritas. */
+const OFICINA_RECTS = [
+  AUTOCENTER_OFICINA_RECT,
+  { c0: 1, r0: 23, w: 21, h: 12 },
+] as const;
 
 export type ZonaAutocenterBbox = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
 
-/** Bboxes das salas de atendimento (espelha `gerar-escritorio-autocenter.cjs` V5). */
+/** Bboxes de atendimento V6. Peças compartilha Vendas e Outros ocupa um nicho no Financeiro. */
 export const AUTOCENTER_ZONA_BBOX: Record<
   ZonaAutocenterBbox,
   { c0: number; r0: number; w: number; h: number }
 > = {
-  recepcao: { c0: 1, r0: 2, w: 48, h: 7 },
-  vendas: { c0: 1, r0: 13, w: 22, h: 10 },
-  financeiro: { c0: 12, r0: 25, w: 11, h: 9 },
-  outros: { c0: 1, r0: 25, w: 10, h: 9 },
+  recepcao: { c0: 1, r0: 2, w: 18, h: 7 },
+  vendas: { c0: 20, r0: 2, w: 29, h: 7 },
+  financeiro: { c0: 1, r0: 14, w: 16, h: 9 },
+  outros: { c0: 17, r0: 14, w: 5, h: 9 },
 };
 
 export function tileNaOficina(col: number, row: number): boolean {
-  const { c0, r0, w, h } = AUTOCENTER_OFICINA_RECT;
-  return col >= c0 && col < c0 + w && row >= r0 && row < r0 + h;
+  return OFICINA_RECTS.some(({ c0, r0, w, h }) => (
+    col >= c0 && col < c0 + w && row >= r0 && row < r0 + h
+  ));
 }
 
 export function normalizarTemaEscritorio(raw: string | null | undefined): EscritorioTema {
@@ -48,11 +55,12 @@ export function ancoraTile(item: PlacedFurniture): { col: number; row: number } 
 }
 
 export function tilesNaOficina(): Array<{ col: number; row: number }> {
-  const { c0, r0, w, h } = AUTOCENTER_OFICINA_RECT;
   const out: Array<{ col: number; row: number }> = [];
-  for (let r = r0; r < r0 + h; r++) {
-    for (let c = c0; c < c0 + w; c++) {
-      out.push({ col: c, row: r });
+  for (const { c0, r0, w, h } of OFICINA_RECTS) {
+    for (let r = r0; r < r0 + h; r++) {
+      for (let c = c0; c < c0 + w; c++) {
+        out.push({ col: c, row: r });
+      }
     }
   }
   return out;
