@@ -9,7 +9,13 @@ import {
   layoutToTileMap,
 } from '@/app/(painel)/escritorio/office/layout/layoutSerializer';
 import { isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
-import { AUTOCENTER_OFICINA_RECT, tileNaOficina, fixtureLayoutPath, validarFixtureAutocenter } from './escritorio-layout-tema';
+import {
+  AUTOCENTER_OFICINA_RECT,
+  tileNaOficina,
+  fixtureLayoutPath,
+  validarFixtureAutocenter,
+} from './escritorio-layout-tema';
+import { layoutPareceAutocenter, tilesNaOficina } from './escritorio-layout-tema-core';
 
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -29,6 +35,9 @@ describe('validarFixtureAutocenter', () => {
     validarFixtureAutocenter(layout);
     const tileMap = layoutToTileMap(layout);
     const blocked = getBlockedTiles(layout.furniture);
+    if (layoutPareceAutocenter(layout)) {
+      for (const t of tilesNaOficina()) blocked.add(`${t.col},${t.row}`);
+    }
     const start = { col: 8, row: 7 };
     const visitados = new Set<string>([`${start.col},${start.row}`]);
     const fila = [start];
@@ -145,6 +154,38 @@ describe('persistência por tema', () => {
     const ac = await ler('autocenter', cwd);
     expect((saas as { tag?: string }).tag).toBe('saas-fixture');
     expect((ac as { tag?: string }).tag).toBe('autocenter-fixture');
+  });
+});
+
+describe('salvarLayoutEscritorio validação', () => {
+  let tmp: string;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    tmp = await mkdtemp(join(tmpdir(), 'wac-esc-layout-val-'));
+    await mkdir(join(tmp, 'public', 'assets'), { recursive: true });
+    process.env.WAC_DATA_DIR = tmp;
+  });
+
+  afterEach(async () => {
+    delete process.env.WAC_DATA_DIR;
+    vi.resetModules();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  it('recusa layout não-moderno e Autocenter no arquivo SaaS', async () => {
+    const { salvarLayoutEscritorio: salvar } = await import('./escritorio-layout-tema');
+    await expect(salvar('saas', { layout: { version: 1, cols: 10, rows: 10, tiles: [], furniture: [] } })).rejects.toThrow(
+      /moderno/i,
+    );
+    const autocenterStub = {
+      version: 4,
+      cols: 50,
+      rows: 36,
+      tiles: new Array(50 * 36).fill(1),
+      furniture: [{ uid: 'door-exit', type: 'ANCHOR_VOID', col: 1, row: 1 }],
+    };
+    await expect(salvar('saas', { layout: autocenterStub })).rejects.toThrow(/Autocenter/i);
   });
 });
 

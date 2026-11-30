@@ -6,6 +6,7 @@ import type { OfficeLayout } from '@/app/(painel)/escritorio/office/types';
 import {
   fixtureLayoutFileName,
   isLayoutModerno,
+  layoutTemAncorasAutocenter,
   normalizarTemaEscritorio,
   type EscritorioTema,
 } from './escritorio-layout-tema-core';
@@ -72,7 +73,13 @@ export async function salvarLayoutEscritorio(
   tema: EscritorioTema,
   body: SalvarLayoutBody,
 ): Promise<{ ok: true }> {
-  if (body.layout && typeof body.layout === 'object') {
+  if (body.layout != null) {
+    if (!isLayoutModerno(body.layout)) {
+      throw new Error('layout deve ser moderno (50×36, version ≥ 4)');
+    }
+    if (tema === 'saas' && layoutTemAncorasAutocenter(body.layout)) {
+      throw new Error('layout Autocenter não pode ser salvo no tema SaaS');
+    }
     await writeJsonAtomic(layoutPersistidoPath(tema), body.layout);
   }
   if (tema === 'saas' && body.seats && typeof body.seats === 'object') {

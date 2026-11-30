@@ -193,6 +193,70 @@ describe('montarClientesAutocenter', () => {
     });
   });
 
+  it('exclui arquivada e conversa antiga sem gatilho na janela', () => {
+    const velho = grupo('velho', 'Velho', '2026-01-01T12:00:00.000Z');
+    const arquivado = { ...grupo('arq'), archived: true };
+    const out = montar({ groups: [velho, arquivado] });
+    expect(out.some((x) => x.slug === 'velho')).toBe(false);
+    expect(out.some((x) => x.slug === 'arq')).toBe(false);
+  });
+
+  it('mantém esperando, atividade recente e atribuição tocada ≤ 7 dias', () => {
+    const recente = grupo('recente', 'Recente', '2026-11-27T12:00:00.000Z');
+    const caixa: CaixaEntrada = {
+      ...caixaVazia,
+      itens: [
+        {
+          grupo: 'fila',
+          nome: 'Fila',
+          esperando: '2026-11-28T10:00:00.000Z',
+          ultima: { quando: '2026-06-01T00:00:00.000Z', preview: 'oi' },
+          do_cliente_desde: 1,
+        },
+      ],
+    };
+    const ctxAttr: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        antigo: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-25T10:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({
+      groups: [recente, grupo('fila', 'Fila', '2026-01-01T00:00:00.000Z'), grupo('antigo')],
+      caixa,
+      ctx: ctxAttr,
+    });
+    expect(out.map((c) => c.slug).sort()).toEqual(['antigo', 'fila', 'recente']);
+  });
+
+  it('resolução no irmão LID contamina o representante telefone', () => {
+    const tel = 'dm-5511999999999';
+    const lid = 'dm-1234@lid';
+    const triage: TriageState = {
+      ...triageVazio,
+      resolved: { [lid]: '2026-11-28T11:00:00.000Z' },
+    };
+    const out = montar({
+      groups: [
+        grupo(tel, 'Carla tel', '2026-11-28T10:00:00.000Z'),
+        grupo(lid, 'Carla lid', '2026-11-28T09:00:00.000Z'),
+      ],
+      triage,
+      canonicoDe: (s) => (s === lid ? tel : s),
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      statusConversa: 'resolvida',
+      resolvido: true,
+      zonaAutocenter: 'saindo',
+    });
+  });
+
   it('deduplica irmãos DM pelo slug canônico', () => {
     const tel = 'dm-5511999999999';
     const lid = 'dm-1234@lid';

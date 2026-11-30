@@ -59,6 +59,16 @@ export function tilesNaOficina(): Array<{ col: number; row: number }> {
 }
 
 /** Valida fixture Autocenter: âncoras, assentos e oficina bloqueada. */
+export function layoutPareceAutocenter(layout: OfficeLayout): boolean {
+  return layout.furniture.some((f) => f.uid === 'door-exit');
+}
+
+export function layoutTemAncorasAutocenter(layout: OfficeLayout): boolean {
+  return layout.furniture.some(
+    (f) => f.uid === 'door-exit' || f.uid.startsWith('seat-rec-'),
+  );
+}
+
 export function validarFixtureAutocenter(layout: OfficeLayout): void {
   if (layout.cols !== 50 || layout.rows !== 36 || (layout.version ?? 0) < 4) {
     throw new Error('fixture autocenter deve ser 50×36 version ≥ 4');
@@ -67,6 +77,7 @@ export function validarFixtureAutocenter(layout: OfficeLayout): void {
   const byUid = new Map(layout.furniture.map((f) => [f.uid, f]));
   const requiredUidPatterns = [
     /^seat-rec-/,
+    /^post-rec$/,
     /^seat-vnd-/,
     /^post-vnd$/,
     /^seat-fin-/,
@@ -83,6 +94,11 @@ export function validarFixtureAutocenter(layout: OfficeLayout): void {
 
   const tileMap = layoutToTileMap(layout);
   const blocked = getBlockedTiles(layout.furniture);
+  if (layoutPareceAutocenter(layout)) {
+    for (const t of tilesNaOficina()) {
+      blocked.add(`${t.col},${t.row}`);
+    }
+  }
 
   for (const seat of layoutToSeats(layout.furniture).values()) {
     const blockedSeatReach = new Set(blocked);

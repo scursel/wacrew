@@ -60,6 +60,8 @@ export interface EditorActions {
   flushPendingSave: () => void;
   /** Limpa undo/redo/seleção sem gravar. */
   discardEditorSession: () => void;
+  /** Sai do modo edição (tema / sessão). */
+  exitEditMode: () => void;
   handleZoomChange: (zoom: number) => void;
   handleEditorTileAction: (col: number, row: number) => void;
   handleEditorEraseAction: (col: number, row: number) => void;
@@ -90,9 +92,10 @@ export function useEditorActions(
 
   // Debounced layout save
   const saveLayout = useCallback((layout: OfficeLayout) => {
+    const temaNoAgendamento = getTema();
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
+      vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoAgendamento });
     }, LAYOUT_SAVE_DEBOUNCE_MS);
   }, [getTema]);
 
@@ -346,6 +349,7 @@ export function useEditorActions(
   }, [editorState, applyEdit]);
 
   const handleSave = useCallback(() => {
+    const temaNoSave = getTema();
     // Flush any pending debounced save immediately
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
@@ -354,18 +358,29 @@ export function useEditorActions(
     const os = getOfficeState();
     const layout = os.getLayout();
     lastSavedLayoutRef.current = structuredClone(layout);
-    vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
+    vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoSave });
     editorState.isDirty = false;
     setIsDirty(false);
   }, [getOfficeState, editorState, getTema]);
 
   const flushPendingSave = useCallback(() => {
     if (!saveTimerRef.current) return;
+    const temaNoFlush = getTema();
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     const layout = getOfficeState().getLayout();
-    vscode.postMessage({ type: 'saveLayout', layout, tema: getTema() });
+    vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoFlush });
   }, [getOfficeState, getTema]);
+
+  const exitEditMode = useCallback(() => {
+    setIsEditMode(false);
+    editorState.isEditMode = false;
+    editorState.clearSelection();
+    editorState.clearGhost();
+    editorState.clearDrag();
+    wallColorEditActiveRef.current = false;
+    setEditorTick((n) => n + 1);
+  }, [editorState]);
 
   const discardEditorSession = useCallback(() => {
     if (saveTimerRef.current) {
@@ -646,6 +661,7 @@ export function useEditorActions(
     handleReset,
     handleSave,
     flushPendingSave,
+    exitEditMode,
     discardEditorSession,
     handleZoomChange,
     handleEditorTileAction,

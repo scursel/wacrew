@@ -32,6 +32,10 @@ export async function POST(req: Request) {
       reset?: boolean;
     };
 
+    if (body.layout != null && body.tema == null && url.searchParams.get('tema') == null) {
+      return NextResponse.json({ error: 'tema é obrigatório ao salvar layout' }, { status: 400 });
+    }
+
     const tema = normalizarTemaEscritorio(body.tema ?? url.searchParams.get('tema'));
 
     if (body.reset) {

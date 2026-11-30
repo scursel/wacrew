@@ -1144,6 +1144,7 @@ export function EscritorioView({
       const alvo = normalizarTemaCliente(next);
       if (alvo === temaRef.current) return;
       editor.flushPendingSave();
+      editor.exitEditMode();
       temaRef.current = alvo;
       try {
         localStorage.setItem(CHAVE_TEMA_ESCRITORIO, alvo);
@@ -1168,6 +1169,11 @@ export function EscritorioView({
   const selectedEntry = selectedAgentId !== null ? idToCliente.get(selectedAgentId) : undefined;
 
   // Calcula contadores rápidos do topo (sincronizados com o alerta vermelho imediato de sem-resposta)
+  const capacidadeAssentosAutocenter = useMemo(() => {
+    if (tema !== 'autocenter' || !layoutReady) return 14;
+    return [...getOfficeState().seats.keys()].filter((uid) => uid.startsWith('seat-')).length;
+  }, [tema, layoutReady, getOfficeState, editor.editorTick]);
+
   const contadores = useMemo(
     () =>
       computeContadoresEscritorio({
@@ -1177,9 +1183,18 @@ export function EscritorioView({
         clientesAutocenter,
         saindoCanonico,
         clientesVisiveisCount: clientesVisiveis.length,
-        totalMesas: TOTAL_MESAS_ESCRITORIO,
+        totalMesas:
+          tema === 'autocenter' ? capacidadeAssentosAutocenter : TOTAL_MESAS_ESCRITORIO,
       }),
-    [tema, escopo, clientes, clientesAutocenter, saindoCanonico, clientesVisiveis.length],
+    [
+      tema,
+      escopo,
+      clientes,
+      clientesAutocenter,
+      saindoCanonico,
+      clientesVisiveis.length,
+      capacidadeAssentosAutocenter,
+    ],
   );
 
   // Verifica cor do móvel selecionado para o EditorToolbar
@@ -1495,11 +1510,16 @@ export function EscritorioView({
           {/* Capacidade das mesas */}
           <span
             className="hidden h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-medium tabular-nums text-fg 2xl:inline-flex"
-            title="Capacidade das baias individuais no escritório"
+            title={
+              tema === 'autocenter'
+                ? 'Clientes no piso de atendimento (assentos + fila)'
+                : 'Capacidade das baias individuais no escritório'
+            }
           >
             <span aria-hidden="true">🪑</span>
             <strong className="font-mono text-fg">{contadores.mesasOcupadas}</strong>/
-            {TOTAL_MESAS_ESCRITORIO} mesas
+            {tema === 'autocenter' ? capacidadeAssentosAutocenter : TOTAL_MESAS_ESCRITORIO}
+            {tema === 'autocenter' ? ' assentos' : ' mesas'}
           </span>
         </div>
 
@@ -1790,16 +1810,24 @@ export function EscritorioView({
             {/* Mini-Roster Lateral de Clientes no Escritório */}
             {mostrarRoster && (
               <aside
-                aria-label="Lista de projetos e clientes nas mesas"
+                aria-label={
+                  tema === 'autocenter'
+                    ? 'Lista de clientes no atendimento'
+                    : 'Lista de projetos e clientes nas mesas'
+                }
                 className="flex h-full w-72 shrink-0 flex-col border-r border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-76 max-md:shadow-2xl"
               >
                 <div className="flex items-center justify-between border-b border-line bg-surface-2 px-3 py-2.5">
                   <div>
                     <span className="text-[11px] font-bold tracking-wider uppercase text-fg">
-                      🪑 Nas Mesas ({clientesVisiveis.length}/{TOTAL_MESAS_ESCRITORIO})
+                      {tema === 'autocenter'
+                        ? `🪑 No piso (${clientesVisiveis.length}/${capacidadeAssentosAutocenter})`
+                        : `🪑 Nas Mesas (${clientesVisiveis.length}/${TOTAL_MESAS_ESCRITORIO})`}
                     </span>
                     <div className="text-[11px] font-medium tabular-nums text-fg-dim">
-                      {contadores.mesasVazias} baias vazias no escritório
+                      {tema === 'autocenter'
+                        ? `${contadores.mesasVazias} assentos livres`
+                        : `${contadores.mesasVazias} baias vazias no escritório`}
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
@@ -1863,7 +1891,11 @@ export function EscritorioView({
                           role="button"
                           tabIndex={0}
                           aria-pressed={selecionado}
-                          aria-label={`${c.nome}, Baia #${baiaNum}, ${
+                          aria-label={`${c.nome}, ${
+                            tema === 'autocenter'
+                              ? ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento'
+                              : `Baia #${baiaNum}`
+                          }, ${
                             c.aguardando
                               ? `aguardando resposta ${c.waitingLabel ?? 'pendente'}`
                               : dmsPendentes > 0
@@ -1908,7 +1940,9 @@ export function EscritorioView({
                             </div>
                             <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] font-medium text-fg-dim">
                               <span className="truncate">
-                                Baia #{baiaNum} ·{' '}
+                                {tema === 'autocenter'
+                                  ? `${ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento'} · `
+                                  : `Baia #${baiaNum} · `}
                                 {c.aguardando && c.waitingLabel
                                   ? `Sem resposta (${c.waitingLabel})`
                                   : dmsPendentes > 0
@@ -2426,9 +2460,15 @@ export function EscritorioView({
             autonomo={autonomo[selectedEntry.cliente.slug]}
             notaInicial={notas[selectedEntry.cliente.slug] ?? ''}
             seatLabel={
-              selectedEntry.baiaIndex > 0
-                ? `Baia #${selectedEntry.baiaIndex} · Sentado em sua mesa de desenvolvimento`
-                : 'Fora de desenvolvimento · Mesa vazia'
+              tema === 'autocenter'
+                ? `${ZONA_ROTULO[selectedEntry.cliente.zonaAutocenter ?? ''] ?? 'Atendimento'}${
+                    selectedEntry.cliente.responsavelNome
+                      ? ` · ${selectedEntry.cliente.responsavelNome}`
+                      : ''
+                  }`
+                : selectedEntry.baiaIndex > 0
+                  ? `Baia #${selectedEntry.baiaIndex} · Sentado em sua mesa de desenvolvimento`
+                  : 'Fora de desenvolvimento · Mesa vazia'
             }
             canalSelecionado={canalDrawerSelecionado}
             onSelectCanal={setCanalDrawerSelecionado}

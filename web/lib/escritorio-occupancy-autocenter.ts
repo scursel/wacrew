@@ -1,4 +1,4 @@
-import { TILE_SIZE } from '@/app/(painel)/escritorio/constants';
+import { TILE_SIZE, WALK_SPEED_PX_PER_SEC } from '@/app/(painel)/escritorio/constants';
 import { findPath, isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
 import { CharacterState, type TileType } from '@/app/(painel)/escritorio/office/types';
 import {
@@ -8,6 +8,11 @@ import {
 } from './escritorio-layout-tema-core';
 
 export const EXIT_TIMEOUT_MS = 15_000;
+
+export function timeoutSaidaMs(pathLen: number): number {
+  const walkMsPerTile = (TILE_SIZE / WALK_SPEED_PX_PER_SEC) * 1000;
+  return Math.max(EXIT_TIMEOUT_MS, pathLen * walkMsPerTile + 2000);
+}
 export const ATTENDANT_VENDAS_ID = -9001;
 export const ATTENDANT_FINANCEIRO_ID = -9002;
 
@@ -20,6 +25,7 @@ export interface ClienteOcupacaoAutocenter {
   statusConversa?: string | null;
   resolvedCut?: string | null;
   responsavel?: string | null;
+  responsavelNome?: string | null;
   nome?: string | null;
 }
 
@@ -28,6 +34,7 @@ export interface SaidaRegistro {
   resolvedCut: string;
   since: number;
   fase: 'andando' | 'concluida';
+  timeoutMs?: number;
 }
 
 export interface MemoriaOcupacao {
@@ -96,8 +103,13 @@ export interface PlanoOcupacao {
   cancelarSaida: string[];
   remover: Array<{ canonico: string; motivo: 'porta' | 'timeout' | 'load' }>;
   ignorarResolvida: string[];
-  hostessSeatUid: string | null;
-  atendentes: Array<{ zona: 'vendas' | 'financeiro'; login: string | null; postUid: string }>;
+  hostessPostUid: string | null;
+  atendentes: Array<{
+    zona: 'vendas' | 'financeiro';
+    login: string | null;
+    nome: string | null;
+    postUid: string;
+  }>;
   saindo: string[];
   ativos: string[];
 }
@@ -110,11 +122,13 @@ export interface EntradaPlano {
   seatUids: string[];
   postVendas: string | null;
   postFinanceiro: string | null;
+  postRec: string | null;
   temPorta: boolean;
   noMapa: Set<string>;
   assentoAtual: Map<string, string | null>;
   naPorta: Set<string>;
   tilesEspera: Record<ZonaAssento, Array<{ col: number; row: number }>>;
+  tileEsperaAtual: Map<string, { col: number; row: number }>;
 }
 
 export function tilesEsperaZona(
@@ -156,9 +170,9 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
   const memoria = entrada.memoria;
   const clientes = dedupe(entrada.clientes);
   const rec = assentosDaZona(entrada.seatUids, 'recepcao');
-  const hostessSeatUid = rec[0] ?? null;
+  const hostessPostUid = entrada.postRec;
   const pools: Record<ZonaAssento, string[]> = {
-    recepcao: hostessSeatUid ? rec.slice(1) : [...rec],
+    recepcao: [...rec],
     vendas: assentosDaZona(entrada.seatUids, 'vendas'),
     financeiro: assentosDaZona(entrada.seatUids, 'financeiro'),
     outros: assentosDaZona(entrada.seatUids, 'outros'),
@@ -171,7 +185,7 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     cancelarSaida: [],
     remover: [],
     ignorarResolvida: [],
-    hostessSeatUid,
+    hostessPostUid,
     atendentes: [],
     saindo: [],
     ativos: [],
@@ -222,7 +236,8 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
 
     if (recSaida?.fase === 'andando') {
       const chegou = entrada.temPorta && entrada.naPorta.has(canonico);
-      const estourou = entrada.now - recSaida.since >= timeout;
+      const limite = recSaida.timeoutMs ?? timeout;
+      const estourou = entrada.now - recSaida.since >= limite;
       if (chegou) {
         recSaida.fase = 'concluida';
         plano.remover.push({ canonico, motivo: 'porta' });
@@ -249,7 +264,6 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
   }
 
   const taken = new Set<string>();
-  if (hostessSeatUid) taken.add(hostessSeatUid);
   const ordenados = [...querAssento].sort((a, b) =>
     a.canonico < b.canonico ? -1 : a.canonico > b.canonico ? 1 : 0,
   );
@@ -278,7 +292,13 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     let tileEspera: { col: number; row: number } | null = null;
     if (!seatUid) {
       const pool = entrada.tilesEspera[q.zona] ?? [];
-      if (pool.length > 0) {
+      const atual = entrada.tileEsperaAtual.get(q.canonico);
+      if (
+        atual &&
+        pool.some((t) => t.col === atual.col && t.row === atual.row)
+      ) {
+        tileEspera = atual;
+      } else if (pool.length > 0) {
         const idx = overflowIdx[q.zona]++;
         tileEspera = pool[idx % pool.length] ?? null;
       }
@@ -302,17 +322,30 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     if (c.responsavel?.trim()) lista.push(c.responsavel.trim());
     logins.set(zona, lista);
   }
+  const nomeDeLogin = (zona: ZonaAssento, login: string | null): string | null => {
+    if (!login) return null;
+    for (const c of clientes) {
+      if (corteDeCliente(c)) continue;
+      if (zonaAssento(c.zonaAutocenter) !== zona) continue;
+      if (c.responsavel?.trim() === login) return c.responsavelNome?.trim() || login;
+    }
+    return login;
+  };
   if (entrada.postVendas) {
+    const login = escolherAtendente(logins.get('vendas') ?? []);
     plano.atendentes.push({
       zona: 'vendas',
-      login: escolherAtendente(logins.get('vendas') ?? []),
+      login,
+      nome: nomeDeLogin('vendas', login),
       postUid: entrada.postVendas,
     });
   }
   if (entrada.postFinanceiro) {
+    const login = escolherAtendente(logins.get('financeiro') ?? []);
     plano.atendentes.push({
       zona: 'financeiro',
-      login: escolherAtendente(logins.get('financeiro') ?? []),
+      login,
+      nome: nomeDeLogin('financeiro', login),
       postUid: entrada.postFinanceiro,
     });
   }
@@ -413,12 +446,14 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
   const door = furniture.find((f) => f.uid === 'door-exit') ?? null;
   const postVendas = furniture.find((f) => f.uid === 'post-vnd')?.uid ?? null;
   const postFinanceiro = furniture.find((f) => f.uid === 'post-fin')?.uid ?? null;
+  const postRec = furniture.find((f) => f.uid === 'post-rec')?.uid ?? null;
 
   const idPorCanon = new Map<string, number>();
   for (const c of clientes) idPorCanon.set(canonicoDeCliente(c), opts.idFor(canonicoDeCliente(c)));
 
   const noMapa = new Set<string>();
   const assentoAtual = new Map<string, string | null>();
+  const tileEsperaAtual = new Map<string, { col: number; row: number }>();
   const naPorta = new Set<string>();
   for (const [id, ch] of os.characters) {
     if (ch.matrixEffect === 'despawn') continue;
@@ -426,6 +461,7 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     if (!canon) continue;
     noMapa.add(canon);
     assentoAtual.set(canon, ch.seatId);
+    if (!ch.seatId) tileEsperaAtual.set(canon, { col: ch.tileCol, row: ch.tileRow });
     if (
       door &&
       ch.pathLock === 'exit' &&
@@ -456,27 +492,31 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     seatUids: [...os.seats.keys()],
     postVendas,
     postFinanceiro,
+    postRec,
     temPorta: Boolean(door),
     noMapa,
     assentoAtual,
     naPorta,
     tilesEspera,
+    tileEsperaAtual,
   });
 
   for (const seat of os.seats.values()) seat.assigned = false;
 
+  const posts = new Map(furniture.map((f) => [f.uid, f]));
+
   const leader = os.characters.get(opts.leaderId);
-  if (plano.hostessSeatUid && leader && !leader.isPlayerControlled) {
-    const seat = os.seats.get(plano.hostessSeatUid);
-    if (seat) {
-      seat.assigned = true;
-      leader.seatId = seat.uid;
+  if (plano.hostessPostUid && leader && !leader.isPlayerControlled) {
+    const post = posts.get(plano.hostessPostUid);
+    if (post) {
+      leader.seatId = null;
       leader.isActive = true;
       leader.pathLock = null;
-      const noLugar =
-        leader.path.length === 0 && leader.tileCol === seat.seatCol && leader.tileRow === seat.seatRow;
-      if (!noLugar) {
-        snap(leader, seat.seatCol, seat.seatRow, seat.facingDir);
+      const destino = tilePerto(post.col, post.row, os.tileMap, os.blockedTiles);
+      if (leader.path.length === 0 && leader.tileCol === destino.col && leader.tileRow === destino.row) {
+        leader.state = CharacterState.TYPE;
+      } else if (leader.path.length === 0) {
+        snap(leader, destino.col, destino.row);
         leader.state = CharacterState.TYPE;
       }
     }
@@ -527,6 +567,8 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
           ch.state = CharacterState.IDLE;
           return;
         }
+        const fim = ch.path.at(-1);
+        if (fim && fim.col === dest.col && fim.row === dest.row && ch.path.length > 0) return;
         const path = findPath(ch.tileCol, ch.tileRow, dest.col, dest.row, os.tileMap, os.blockedTiles);
         if (path.length > 0) {
           ch.path = path;
@@ -590,6 +632,9 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
       ch.path = path;
       ch.moveProgress = 0;
       ch.state = path.length > 0 ? CharacterState.WALK : CharacterState.IDLE;
+      const key = chaveSaida(ex.canonico, ex.resolvedCut);
+      const reg = memoria.saidas.get(key);
+      if (reg) reg.timeoutMs = timeoutSaidaMs(path.length);
     } else {
       ch.path = [];
       ch.moveProgress = 0;
@@ -615,15 +660,15 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
     if (os.characters.has(id)) os.removeAgent(id);
   }
 
-  const posts = new Map(furniture.map((f) => [f.uid, f]));
   const idsAtendentes = new Set<number>();
   for (const at of plano.atendentes) {
     const id = at.zona === 'vendas' ? ATTENDANT_VENDAS_ID : ATTENDANT_FINANCEIRO_ID;
     idsAtendentes.add(id);
     const post = posts.get(at.postUid);
     if (!post) continue;
+    const rotulo = at.nome ?? at.login ?? 'Atendimento';
     if (!os.characters.has(id)) {
-      os.addAgent(id, at.zona === 'vendas' ? 1 : 2, 0, undefined, true, at.login ?? 'Atendimento');
+      os.addAgent(id, at.zona === 'vendas' ? 1 : 2, 0, undefined, true, rotulo);
     }
     const ch = os.characters.get(id);
     if (!ch || ch.matrixEffect === 'despawn') continue;
@@ -632,7 +677,7 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
       if (seat) seat.assigned = false;
       ch.seatId = null;
     }
-    ch.folderName = at.login ?? 'Atendimento';
+    ch.folderName = rotulo;
     ch.isActive = true;
     ch.pathLock = null;
     const destino = tilePerto(post.col, post.row, os.tileMap, os.blockedTiles);

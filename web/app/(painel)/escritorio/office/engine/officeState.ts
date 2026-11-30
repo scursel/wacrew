@@ -23,6 +23,7 @@ import {
   layoutToTileMap,
 } from '../layout/layoutSerializer';
 import { findPath, getWalkableTiles, isWalkable } from '../layout/tileMap';
+import { layoutPareceAutocenter, tilesNaOficina } from '@/lib/escritorio-layout-tema-core';
 import type {
   Character,
   FurnitureInstance,
@@ -156,6 +157,11 @@ export class OfficeState {
     this.tileMap = layoutToTileMap(layout);
     this.seats = layoutToSeats(layout.furniture);
     this.blockedTiles = getBlockedTiles(layout.furniture);
+    if (layoutPareceAutocenter(layout)) {
+      for (const t of tilesNaOficina()) {
+        this.blockedTiles.add(`${t.col},${t.row}`);
+      }
+    }
     this.rebuildFurnitureInstances();
     this.walkableTiles = getWalkableTiles(this.tileMap, this.blockedTiles);
 

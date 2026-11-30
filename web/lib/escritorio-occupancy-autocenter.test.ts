@@ -7,6 +7,7 @@ import {
   criarMemoriaOcupacao,
   planejarOcupacaoAutocenter,
   syncAutocenterOccupancy,
+  timeoutSaidaMs,
   type ClienteOcupacaoAutocenter,
   type EscritorioOcupavel,
   type MemoriaOcupacao,
@@ -32,7 +33,9 @@ function baseEntrada(over: Partial<Parameters<typeof planejarOcupacaoAutocenter>
     seatUids: SEATS,
     postVendas: 'post-vnd',
     postFinanceiro: 'post-fin',
+    postRec: 'post-rec',
     temPorta: true,
+    tileEsperaAtual: new Map<string, { col: number; row: number }>(),
     noMapa: new Set<string>(),
     assentoAtual: new Map<string, string | null>(),
     naPorta: new Set<string>(),
@@ -70,8 +73,8 @@ describe('planejarOcupacaoAutocenter', () => {
     expect(plano.spawn.map((s) => s.canonico)).toEqual(['fila']);
     expect(plano.iniciarSaida).toEqual([]);
     expect(memoria.saidas.get(chaveSaida('ja', 'c1'))?.fase).toBe('concluida');
-    expect(plano.hostessSeatUid).toBe('seat-rec-1');
-    expect(plano.spawn[0]?.seatUid).toBe('seat-rec-2');
+    expect(plano.hostessPostUid).toBe('post-rec');
+    expect(plano.spawn[0]?.seatUid).toBe('seat-rec-1');
   });
 
   it('overflow ganha tile de espera na zona (não null)', () => {
@@ -105,7 +108,7 @@ describe('planejarOcupacaoAutocenter', () => {
       }),
     );
     const por = Object.fromEntries([...plano.spawn].map((s) => [s.canonico, s.seatUid]));
-    expect(por.r).toBe('seat-rec-2');
+    expect(por.r).toBe('seat-rec-1');
     expect(por.v).toBe('seat-vnd-1');
     expect(plano.atendentes.find((a) => a.zona === 'vendas')).toMatchObject({
       login: 'bia',
@@ -264,6 +267,7 @@ function escritorioFake(): EscritorioOcupavel & { added: number[] } {
       furniture: [
         { uid: 'door-exit', col: 5, row: 5 },
         { uid: 'post-vnd', col: 2, row: 2 },
+        { uid: 'post-rec', col: 1, row: 0 },
         { uid: 'seat-rec-1', col: 1, row: 1 },
         { uid: 'seat-vnd-1', col: 3, row: 1 },
       ],
@@ -318,8 +322,18 @@ describe('syncAutocenterOccupancy', () => {
           resolvedCut: 'c0',
           zonaAutocenter: 'vendas',
         }),
-        cliente({ slug: 'venda', zonaAutocenter: 'vendas', responsavel: 'bia' }),
-        cliente({ slug: 'venda-2', zonaAutocenter: 'vendas', responsavel: 'ana' }),
+        cliente({
+          slug: 'venda',
+          zonaAutocenter: 'vendas',
+          responsavel: 'bia',
+          responsavelNome: 'Bia Vendas',
+        }),
+        cliente({
+          slug: 'venda-2',
+          zonaAutocenter: 'vendas',
+          responsavel: 'ana',
+          responsavelNome: 'Ana Vendas',
+        }),
       ],
       memoria,
       {
@@ -331,8 +345,8 @@ describe('syncAutocenterOccupancy', () => {
     );
     expect(os.added.sort((a, b) => a - b)).toEqual([ATTENDANT_VENDAS_ID, 1, 2, 3]);
     expect(os.characters.has(4)).toBe(false);
-    expect(os.characters.get(-9999)?.seatId).toBe('seat-rec-1');
-    expect(os.characters.get(ATTENDANT_VENDAS_ID)?.folderName).toBe('ana');
+    expect(os.characters.get(-9999)?.seatId).toBeNull();
+    expect(os.characters.get(ATTENDANT_VENDAS_ID)?.folderName).toBe('Ana Vendas');
     expect(os.seats.get('seat-rec-1')?.assigned).toBe(true);
   });
 
@@ -373,5 +387,50 @@ describe('syncAutocenterOccupancy', () => {
     );
     expect(ch.path).toBe(pathRef);
     expect(ch.pathLock).toBe('exit');
+  });
+
+  it('timeout de saída cresce com o caminho', () => {
+    expect(timeoutSaidaMs(10)).toBeGreaterThanOrEqual(15_000);
+    expect(timeoutSaidaMs(50)).toBeGreaterThan(timeoutSaidaMs(10));
+  });
+
+  it('em espera não zera moveProgress indo ao mesmo destino', () => {
+    const os = escritorioFake();
+    os.tileMap = mapaChao(8);
+    const memoria = criarMemoriaOcupacao();
+    const id = 42;
+    syncAutocenterOccupancy(
+      os,
+      [cliente({ slug: 'wait', canonico: 'wait', zonaAutocenter: 'vendas' })],
+      memoria,
+      {
+        now: 1,
+        leaderId: -9999,
+        idFor: () => id,
+        paletteFor: () => 1,
+      },
+    );
+    const ch = os.characters.get(id)!;
+    ch.seatId = null;
+    ch.path = [
+      { col: 1, row: 1 },
+      { col: 2, row: 2 },
+    ];
+    ch.moveProgress = 0.4;
+    syncAutocenterOccupancy(
+      os,
+      [
+        cliente({ slug: 'wait', canonico: 'wait', zonaAutocenter: 'vendas' }),
+        cliente({ slug: 'outro', canonico: 'outro', zonaAutocenter: 'vendas' }),
+      ],
+      memoria,
+      {
+        now: 2,
+        leaderId: -9999,
+        idFor: (c) => (c === 'wait' ? id : 43),
+        paletteFor: () => 1,
+      },
+    );
+    expect(ch.moveProgress).toBe(0.4);
   });
 });

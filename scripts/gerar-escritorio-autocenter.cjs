@@ -44,8 +44,12 @@ function fillRect(c0, r0, w, h, t, color = null) {
 fillRect(1, 2, 48, 33, MARBLE);
 fillRect(1, 2, 30, 8, TILE_CHECK);
 fillRect(1, 11, 30, 23, WOOD);
-// Oficina: perímetro inteiro em WALL (sem anel walkable; decoração fica só visual)
-fillRect(31, 10, 18, 24, WALL);
+// Oficina: piso interno; selagem final em rebuildFromLayout (blockedTiles)
+fillRect(32, 11, 17, 22, TILE_CHECK);
+fillRect(31, 10, 18, 1, WALL);
+fillRect(31, 33, 18, 1, WALL);
+fillRect(31, 10, 1, 24, WALL);
+fillRect(48, 10, 1, 24, WALL);
 
 fillRect(0, 0, 1, ROWS, WALL);
 fillRect(COLS - 1, 0, 1, ROWS, WALL);
@@ -70,6 +74,7 @@ function addAnchor(uid, col, row) {
 // === Recepção (cols 1–15, rows 2–9) ===
 addWall('rec-sign', 'AIO_WHITEBOARD', 2, 2);
 addFloor('rec-desk-main', 'AIO_RECEPTION_DESK', 8, 6);
+addFloor('post-rec', 'AIO_CHAIR_BACK_BLACK', 8, 5);
 for (let i = 1; i <= 4; i++) {
   addFloor(`seat-rec-${i}`, 'AIO_CHAIR_FRONT_BLACK', 2 + i * 2, 7);
 }
@@ -118,9 +123,6 @@ addFloor('ofc-car-bay', 'AC_CAR_SIDE', 38, 28);
 addAnchor('lane-wp-1', 36, 28);
 addAnchor('lane-wp-2', 40, 30);
 addAnchor('lane-wp-3', 44, 28);
-
-// Repete o bloqueio da oficina por último (nada sobrescreve depois)
-fillRect(31, 10, 18, 24, WALL);
 
 const layout = {
   version: 4,

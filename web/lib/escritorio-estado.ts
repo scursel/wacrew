@@ -507,6 +507,49 @@ function groupSummaryMinimo(slug: string, nome: string, base?: GroupSummary): Gr
   };
 }
 
+const JANELA_ATIVIDADE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function dentroDaJanela(iso: string | null | undefined, agora: number): boolean {
+  if (!iso) return false;
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return false;
+  return agora - t <= JANELA_ATIVIDADE_MS;
+}
+
+/** Funde `resolved`/`status` dos slugs irmãos no slug representante (DM telefone × LID). */
+function triageDoCanonico(
+  repSlug: string,
+  canonico: string,
+  triage: TriageState,
+  canonicoDe: (s: string) => string,
+  slugs: string[],
+): TriageState {
+  const irmãos = slugs.filter((s) => canonicoDe(s) === canonico);
+  let bestResolved: string | undefined;
+  for (const s of irmãos) {
+    const r = triage.resolved[s];
+    if (r && (!bestResolved || r.localeCompare(bestResolved) > 0)) bestResolved = r;
+  }
+  let bestStatus: string | undefined;
+  let bestStatusOrdem = '';
+  for (const s of irmãos) {
+    const st = triage.status[s];
+    if (!st) continue;
+    const ordem = triage.resolved[s] ?? `~${s}`;
+    if (ordem.localeCompare(bestStatusOrdem) > 0) {
+      bestStatusOrdem = ordem;
+      bestStatus = st;
+    }
+  }
+  if (!bestStatus && bestResolved) bestStatus = 'resolvida';
+  if (bestResolved === undefined && bestStatus === undefined) return triage;
+  return {
+    ...triage,
+    resolved: bestResolved !== undefined ? { ...triage.resolved, [repSlug]: bestResolved } : triage.resolved,
+    status: bestStatus !== undefined ? { ...triage.status, [repSlug]: bestStatus } : triage.status,
+  };
+}
+
 /** Monta o universo de atendimento do Autocenter (dedupe por slug canônico). */
 export function montarClientesAutocenter(
   links: LinksMap,
@@ -565,16 +608,26 @@ export function montarClientesAutocenter(
 
     const caixaItem = caixaBySlug.get(slug);
     const summary = summaryBySlug.get(slug);
-    const temAtribuicao = Boolean(ctx.atribuicoes[canonico]);
     const fixadoMesa = fixadosSet.has(slug);
 
-    if (!temAtribuicao && !caixaItem && !summary?.lastTimestamp && !fixadoMesa) {
-      continue;
-    }
+    if (summary?.archived === true) continue;
+
+    const attr = ctx.atribuicoes[canonico];
+    const esperando = caixaItem?.esperando != null;
+    const ultima =
+      summary?.lastTimestamp ?? caixaItem?.ultima?.quando ?? null;
+    const naJanela =
+      fixadoMesa ||
+      esperando ||
+      dentroDaJanela(ultima, agora) ||
+      dentroDaJanela(attr?.desde, agora);
+
+    if (!naJanela) continue;
 
     const base = construirClienteEscritorio(slug, ctxMontagem);
     const g = summary ? summary : groupSummaryMinimo(slug, base.nome, summary);
-    const conv = paraConversa(g, ctx, canonico, triage, agora);
+    const triageCanon = triageDoCanonico(slug, canonico, triage, canonicoDe, [...allSlugs]);
+    const conv = paraConversa(g, ctx, canonico, triageCanon, agora);
     const zonaAutocenter = zonaDeAtribuicao(
       {
         responsavel: conv.responsavel,
@@ -594,7 +647,7 @@ export function montarClientesAutocenter(
       statusConversa: conv.status,
       resolvedCut:
         conv.status === 'resolvida'
-          ? (triage.resolved[slug] ?? triage.resolved[canonico] ?? 'status')
+          ? (triageCanon.resolved[slug] ?? triageCanon.resolved[canonico] ?? 'status')
           : null,
       resolvido: conv.status === 'resolvida',
       zonaAutocenter,
