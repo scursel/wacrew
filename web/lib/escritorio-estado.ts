@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { type CaixaEntrada, caixaDeEntrada } from './caixa-de-entrada';
 import { contextoAtribuicao, paraConversa, type ContextoAtribuicao } from './caixa-dados';
+import type { StatusConversa } from './caixa';
 import { type ClienteLinha, ordenarCards, primeiraLinha, rotuloTempo, tipoDoSlug } from './clientes';
 import { cloudEnabled, cloudJson } from './cloud';
 import { CONTRATO_PADRAO } from './contratos';
@@ -530,7 +531,7 @@ function triageDoCanonico(
     const r = triage.resolved[s];
     if (r && (!bestResolved || r.localeCompare(bestResolved) > 0)) bestResolved = r;
   }
-  let bestStatus: string | undefined;
+  let bestStatus: StatusConversa | undefined;
   let bestStatusOrdem = '';
   for (const s of irmãos) {
     const st = triage.status[s];
