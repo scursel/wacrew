@@ -713,6 +713,7 @@ export function renderFrame(
   faseIluminacao?: 'dia' | 'tarde' | 'noite',
   natalAtivo?: boolean,
   ambientAutocenter?: SnapshotAmbientAutocenter | null,
+  isAutocenter = false,
 ): { offsetX: number; offsetY: number } {
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -742,7 +743,16 @@ export function renderFrame(
   // Draw seamless AIOffice multi-room architecture (marble, wood, bistro tiles, fringed rugs, 3D walls & plaques)
   const useAiofficeArch = cols === 50 && rows === 36;
   if (useAiofficeArch) {
-    renderAiofficeArchitecture(ctx, cols, rows, offsetX, offsetY, zoom);
+    renderAiofficeArchitecture(
+      ctx,
+      cols,
+      rows,
+      offsetX,
+      offsetY,
+      zoom,
+      isAutocenter ? tileMap : undefined,
+      isAutocenter ? tileColors : undefined,
+    );
   } else {
     renderTileGrid(ctx, tileMap, offsetX, offsetY, zoom, tileColors, layoutCols);
   }

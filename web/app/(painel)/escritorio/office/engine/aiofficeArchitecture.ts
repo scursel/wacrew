@@ -1,4 +1,4 @@
-import { TILE_SIZE } from '../types';
+import { TILE_SIZE, TileType, type FloorColor } from '../types';
 
 // ── Color & Hash Utilities (ported from AIOffice art/core/color.ts) ──
 
@@ -176,7 +176,8 @@ class SurfaceBuf {
 
 // ── AIOffice Floor Tile Renderers (Seamless 16×16 tiles) ──
 
-export type AioFloorKind = 'marble' | 'wood' | 'tile_check' | 'tile_white' | 'concrete' | 'carpet';
+export type AioFloorKind =
+  | 'marble' | 'wood' | 'tile_check' | 'tile_mono' | 'tile_white' | 'tile_office' | 'concrete' | 'carpet';
 
 function drawFloorTile(
   b: SurfaceBuf,
@@ -279,34 +280,53 @@ function drawFloorTile(
       }
       break;
     }
-    case 'tile_white': {
-      // Azulejo claro de lavabo (8x8px por ladrilho)
-      const base = '#eef4f8';
-      const grout = '#cfdbe4';
+    case 'tile_mono': {
+      const col = ((tx + ty) & 1) === 0 ? '#e6e2d9' : '#41444b';
+      b.rect(ox, oy, T, T, col);
+      b.hline(ox, ox + T - 1, oy, shade(col, 0.035));
+      b.vline(ox, oy + 1, oy + T - 1, shade(col, 0.035));
+      break;
+    }
+    case 'tile_white':
+    case 'tile_office': {
+      const cells = kind === 'tile_office' ? 1 : 2;
+      const size = T / cells;
+      const base = kind === 'tile_office' ? '#e4eef5' : '#eef4f8';
+      const grout = kind === 'tile_office' ? '#a7bdcb' : '#cfdbe4';
       const hi = '#f9fcfe';
-      for (let sy = 0; sy < 2; sy++) {
-        for (let sx = 0; sx < 2; sx++) {
+      for (let sy = 0; sy < cells; sy++) {
+        for (let sx = 0; sx < cells; sx++) {
           const v =
-            (hash2d(tx * 2 + sx, ty * 2 + sy, seed) - 0.5) * 0.03;
+            (hash2d(tx * cells + sx, ty * cells + sy, seed) - 0.5) * 0.03;
           const col = shade(base, v);
-          const x0 = ox + sx * 8;
-          const y0 = oy + sy * 8;
-          b.rect(x0, y0, 8, 8, col);
-          b.hline(x0, x0 + 6, y0, hi);
-          b.vline(x0, y0, y0 + 6, hi);
-          b.hline(x0, x0 + 7, y0 + 7, grout);
-          b.vline(x0 + 7, y0, y0 + 7, grout);
+          const x0 = ox + sx * size;
+          const y0 = oy + sy * size;
+          b.rect(x0, y0, size, size, col);
+          b.hline(x0, x0 + size - 2, y0, hi);
+          b.vline(x0, y0, y0 + size - 2, hi);
+          b.hline(x0, x0 + size - 1, y0 + size - 1, grout);
+          b.vline(x0 + size - 1, y0, y0 + size - 1, grout);
         }
       }
       break;
     }
     case 'concrete': {
-      const base = '#dbd9d2';
+      const base = tint ?? '#dbd9d2';
       const sh = (hash2d(tx, ty, seed) - 0.5) * 0.025;
       const col = shade(base, sh);
+      b.rect(ox, oy, T, T, col);
+      if (tint) {
+        // Concreto contínuo. Algumas manchas quebram a superfície sem marcar a grade.
+        if (hash2d(tx, ty, seed + 1) < 0.14) {
+          const x = Math.floor(hash2d(tx, ty, seed + 2) * 10);
+          const y = Math.floor(hash2d(tx, ty, seed + 3) * 11);
+          b.rect(ox + x, oy + y, 5, 2, shade(col, -0.035));
+          b.hline(ox + x + 1, ox + x + 3, oy + y + 2, shade(col, -0.025));
+        }
+        break;
+      }
       const seam = shade(base, -0.06);
       const hi = shade(base, 0.04);
-      b.rect(ox, oy, T, T, col);
       b.hline(ox, ox + T - 1, oy, hi);
       b.vline(ox, oy, oy + T - 1, hi);
       b.hline(ox, ox + T - 1, oy + T - 1, seam);
@@ -315,7 +335,7 @@ function drawFloorTile(
     }
     case 'carpet': {
       const c1 = tint ?? '#7c92ab';
-      const c2 = shade(c1, -0.05);
+      const c2 = shade(c1, tint ? -0.018 : -0.05);
       const isAlt = ((tx + ty) & 1) === 1;
       const base = isAlt ? c2 : c1;
       const l = shade(base, 0.03);
@@ -792,12 +812,145 @@ const WALL_CAPS: AioWallCapRect[] = [
   { col: 26.5, row: 31, wTiles: 0.5, hTiles: 4 },
 ];
 
+const AUTOCENTER_FLOORS: Partial<Record<TileType, AioFloorKind>> = {
+  [TileType.FLOOR_1]: 'marble',
+  [TileType.FLOOR_2]: 'wood',
+  [TileType.FLOOR_3]: 'carpet',
+  [TileType.FLOOR_4]: 'concrete',
+  [TileType.FLOOR_5]: 'tile_mono',
+  [TileType.FLOOR_6]: 'tile_office',
+  [TileType.FLOOR_7]: 'concrete',
+};
+
+function tintDaPlanta(color: FloorColor): string {
+  return toHex(...hslToRgb(color.h, clamp01(color.s / 100), clamp01((100 + color.b) / 200)));
+}
+
+const SERVICE_THRESHOLD_WIDTH = 3;
+
+function drawServiceThreshold(buf: SurfaceBuf, x: number, y: number, vertical: boolean): void {
+  const length = TILE_SIZE;
+  const thickness = SERVICE_THRESHOLD_WIDTH;
+  buf.rect(x, y, vertical ? thickness : length, vertical ? length : thickness, '#41454b');
+  for (let along = 0; along < length; along++) {
+    for (let across = 0; across < thickness; across++) {
+      if ((along + across) % 8 < 4) {
+        buf.set(x + (vertical ? across : along), y + (vertical ? along : across), '#dcb05c');
+      }
+    }
+  }
+}
+
+function paintAutocenter(
+  buf: SurfaceBuf,
+  tileMap: TileType[][],
+  tileColors: Array<FloorColor | null> | undefined,
+  cols: number,
+): void {
+  const T = TILE_SIZE;
+  for (const [row, tiles] of tileMap.entries()) {
+    for (const [col, tile] of tiles.entries()) {
+      const kind = AUTOCENTER_FLOORS[tile];
+      if (!kind) continue;
+      const color = tileColors?.[row * cols + col];
+      const x = col * T;
+      const y = row * T;
+      drawFloorTile(buf, x, y, kind, col, row, 610, color ? tintDaPlanta(color) : undefined);
+
+      if (tile === TileType.FLOOR_7) {
+        const above = tileMap[row - 1]?.[col];
+        if (above === TileType.FLOOR_4 || above === TileType.FLOOR_6) {
+          drawServiceThreshold(buf, x, y, false);
+        }
+        if (tiles[col - 1] === TileType.FLOOR_4) drawServiceThreshold(buf, x, y, true);
+        if (tiles[col + 1] === TileType.FLOOR_4) {
+          drawServiceThreshold(buf, x + T - SERVICE_THRESHOLD_WIDTH, y, true);
+        }
+      }
+    }
+  }
+
+  // O tapete acompanha a abertura no perímetro sul.
+  const entrada = tileMap.at(-1) ?? [];
+  const inicio = entrada.findIndex((tile) => AUTOCENTER_FLOORS[tile] !== undefined);
+  if (inicio >= 0) {
+    let fim = inicio + 1;
+    while (fim < entrada.length && AUTOCENTER_FLOORS[entrada[fim]]) fim++;
+    drawRug(buf, inicio * T + 2, (tileMap.length - 2) * T - 3, (fim - inicio) * T - 4, 17, '#a9584e', 611);
+  }
+
+  for (const [row, tiles] of tileMap.entries()) {
+    const previousRow = tileMap[row - 1];
+    const nextRow = tileMap[row + 1];
+    for (const [col, tile] of tiles.entries()) {
+      if (tile !== TileType.WALL) continue;
+      const x = col * T;
+      const y = row * T;
+      const above = previousRow?.[col];
+      const below = nextRow?.[col];
+      const horizontal =
+        (tiles[col - 1] === TileType.WALL && previousRow?.[col - 1] === TileType.WALL) ||
+        (tiles[col + 1] === TileType.WALL && previousRow?.[col + 1] === TileType.WALL);
+
+      if (above === TileType.WALL && AUTOCENTER_FLOORS[below] && horizontal) {
+        const oficina = below === TileType.FLOOR_7;
+        const financeiro = below === TileType.FLOOR_6;
+        drawWallFaceSpan(buf, {
+          col,
+          row: row - 1,
+          wTiles: 1,
+          base: oficina ? '#bac3cc' : financeiro ? '#ebf0f4' : '#ebe5d9',
+          trim: oficina ? '#59768f' : financeiro ? '#8da7be' : '#ae845e',
+          pattern: 'plain',
+        });
+      } else {
+        buf.rect(x, y, T, T, '#363c4f');
+        if (above !== TileType.WALL) buf.hline(x, x + T - 1, y, '#485068');
+        if (below !== TileType.WALL) {
+          buf.hline(x, x + T - 1, y + T - 1, '#272b3b');
+          buf.hline(x, x + T - 1, y + T, '#1e223430');
+        }
+        if (tiles[col - 1] !== TileType.WALL) buf.vline(x, y, y + T - 1, '#485068');
+        if (tiles[col + 1] !== TileType.WALL) buf.vline(x + T - 1, y, y + T - 1, '#272b3b');
+      }
+    }
+  }
+}
+
+function paintSaas(buf: SurfaceBuf, cols: number, rows: number): void {
+  for (const z of FLOOR_ZONES) {
+    for (let ty = z.row; ty < z.row + z.hTiles; ty++) {
+      for (let tx = z.col; tx < z.col + z.wTiles; tx++) {
+        if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) continue;
+        drawFloorTile(buf, tx * TILE_SIZE, ty * TILE_SIZE, z.kind, tx, ty, z.seed, z.tint);
+      }
+    }
+  }
+
+  for (const rug of RUG_ZONES) {
+    drawRug(
+      buf,
+      Math.round(rug.col * TILE_SIZE),
+      Math.round(rug.row * TILE_SIZE),
+      Math.round(rug.wTiles * TILE_SIZE),
+      Math.round(rug.hTiles * TILE_SIZE),
+      rug.color,
+      rug.seed,
+    );
+  }
+
+  for (const span of NORTH_WALL_SPANS) drawWallFaceSpan(buf, span);
+  for (const cap of WALL_CAPS) drawWallCap(buf, cap);
+}
+
 // ── Cached Offscreen Canvas of the Entire Building Architecture ──
 
 let cachedArchCanvas: HTMLCanvasElement | null = null;
 let cachedArchZoom = 0;
 let cachedArchCols = 0;
 let cachedArchRows = 0;
+let cachedAutocenterTiles: TileType[][] | undefined;
+let cachedAutocenterColors: Array<FloorColor | null> | undefined;
 
 export function renderAiofficeArchitecture(
   ctx: CanvasRenderingContext2D,
@@ -806,6 +959,8 @@ export function renderAiofficeArchitecture(
   offsetX: number,
   offsetY: number,
   zoom: number,
+  autocenterTiles?: TileType[][],
+  autocenterColors?: Array<FloorColor | null>,
 ): void {
   if (typeof document === 'undefined') return;
 
@@ -813,53 +968,16 @@ export function renderAiofficeArchitecture(
     !cachedArchCanvas ||
     cachedArchZoom !== zoom ||
     cachedArchCols !== cols ||
-    cachedArchRows !== rows
+    cachedArchRows !== rows ||
+    cachedAutocenterTiles !== autocenterTiles ||
+    cachedAutocenterColors !== autocenterColors
   ) {
     const w1x = cols * TILE_SIZE;
     const h1x = rows * TILE_SIZE;
     const buf = new SurfaceBuf(w1x, h1x);
 
-    // 1. Paint all seamless floor zones
-    for (const z of FLOOR_ZONES) {
-      for (let ty = z.row; ty < z.row + z.hTiles; ty++) {
-        for (let tx = z.col; tx < z.col + z.wTiles; tx++) {
-          if (tx < 0 || ty < 0 || tx >= cols || ty >= rows) continue;
-          drawFloorTile(
-            buf,
-            tx * TILE_SIZE,
-            ty * TILE_SIZE,
-            z.kind,
-            tx,
-            ty,
-            z.seed,
-            z.tint,
-          );
-        }
-      }
-    }
-
-    // 2. Paint all woven fringed rugs
-    for (const rug of RUG_ZONES) {
-      drawRug(
-        buf,
-        Math.round(rug.col * TILE_SIZE),
-        Math.round(rug.row * TILE_SIZE),
-        Math.round(rug.wTiles * TILE_SIZE),
-        Math.round(rug.hTiles * TILE_SIZE),
-        rug.color,
-        rug.seed,
-      );
-    }
-
-    // 3. Paint all 3D North Wall Faces (2 tiles tall with cap, pattern, baseboard & doorway trims)
-    for (const span of NORTH_WALL_SPANS) {
-      drawWallFaceSpan(buf, span);
-    }
-
-    // 4. Paint all Wall Caps & Room Dividers
-    for (const cap of WALL_CAPS) {
-      drawWallCap(buf, cap);
-    }
+    if (autocenterTiles) paintAutocenter(buf, autocenterTiles, autocenterColors, cols);
+    else paintSaas(buf, cols, rows);
 
     // Transfer 1x PixelBuf to a 1x canvas, then scale crisp to zoom canvas
     const c1x = document.createElement('canvas');
@@ -876,8 +994,8 @@ export function renderAiofficeArchitecture(
     zCtx.imageSmoothingEnabled = false;
     zCtx.drawImage(c1x, 0, 0, cZoom.width, cZoom.height);
 
-    // 5. Render crisp AIOffice-style Room Plaques mounted on North Walls
-    for (const span of NORTH_WALL_SPANS) {
+    // O loft tem placas embutidas. Autocenter usa a camada de rótulos de salas.
+    for (const span of autocenterTiles ? [] : NORTH_WALL_SPANS) {
       if (!span.plaque) continue;
       const px = Math.round((span.col + span.plaque.colOffset) * TILE_SIZE * zoom);
       const py = Math.round((span.row * TILE_SIZE + 6) * zoom);
@@ -910,6 +1028,8 @@ export function renderAiofficeArchitecture(
     cachedArchZoom = zoom;
     cachedArchCols = cols;
     cachedArchRows = rows;
+    cachedAutocenterTiles = autocenterTiles;
+    cachedAutocenterColors = autocenterColors;
   }
 
   ctx.drawImage(cachedArchCanvas, Math.round(offsetX), Math.round(offsetY));

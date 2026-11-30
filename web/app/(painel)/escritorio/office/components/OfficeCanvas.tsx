@@ -19,6 +19,7 @@ import {
   type EstadoAmbientAutocenter,
   type SnapshotAmbientAutocenter,
 } from '@/lib/escritorio-ambient-autocenter';
+import { layoutPareceAutocenter } from '@/lib/escritorio-layout-tema-core';
 import { startGameLoop } from '../engine/gameLoop';
 import type { OfficeState } from '../engine/officeState';
 import type {
@@ -313,6 +314,7 @@ export function OfficeCanvas({
 
         const ambientSnap =
           temaRef.current === 'autocenter' ? ambientSnapRef.current : null;
+        const layout = officeState.getLayout();
 
         const { offsetX, offsetY } = renderFrame(
           ctx,
@@ -326,12 +328,13 @@ export function OfficeCanvas({
           panRef.current.y,
           selectionRender,
           editorRender,
-          officeState.getLayout().tileColors,
-          officeState.getLayout().cols,
-          officeState.getLayout().rows,
+          layout.tileColors,
+          layout.cols,
+          layout.rows,
           faseIluminacaoRef.current,
           natalAtivoRef.current,
           ambientSnap,
+          layoutPareceAutocenter(layout),
         );
         offsetRef.current = { x: offsetX, y: offsetY };
 

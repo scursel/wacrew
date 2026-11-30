@@ -1170,9 +1170,9 @@ export function EscritorioView({
 
   // Calcula contadores rápidos do topo (sincronizados com o alerta vermelho imediato de sem-resposta)
   const capacidadeAssentosAutocenter = useMemo(() => {
-    if (tema !== 'autocenter' || !layoutReady) return 14;
+    if (appliedTema !== 'autocenter' || !layoutReady) return 14;
     return [...getOfficeState().seats.keys()].filter((uid) => uid.startsWith('seat-')).length;
-  }, [tema, layoutReady, getOfficeState, editor.editorTick]);
+  }, [appliedTema, layoutReady, getOfficeState, editor.editorTick]);
 
   const contadores = useMemo(
     () =>
@@ -2227,7 +2227,7 @@ export function EscritorioView({
                     zoom={editor.zoom}
                     panRef={editor.panRef}
                     visible={mostrarAreas && !editor.isEditMode}
-                    tema={tema}
+                    tema={appliedTema}
                   />
 
                   <AgentLabels

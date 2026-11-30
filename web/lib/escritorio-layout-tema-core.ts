@@ -11,23 +11,26 @@ export type EscritorioTema = 'saas' | 'autocenter';
 /** Ala leste da oficina, com a pista do carro ambiente. */
 export const AUTOCENTER_OFICINA_RECT = { c0: 28, r0: 12, w: 21, h: 23 } as const;
 
-/** As duas alas do gerador V6, incluindo as soleiras restritas. */
+/** Alas e soleiras de serviço. O vestíbulo ao sul do Financeiro é público. */
 const OFICINA_RECTS = [
   AUTOCENTER_OFICINA_RECT,
-  { c0: 1, r0: 23, w: 21, h: 12 },
+  { c0: 1, r0: 25, w: 21, h: 10 },
+  { c0: 22, r0: 29, w: 1, h: 2 },
+  { c0: 27, r0: 18, w: 1, h: 2 },
+  { c0: 27, r0: 29, w: 1, h: 2 },
 ] as const;
 
 export type ZonaAutocenterBbox = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
 
-/** Bboxes de atendimento V6. Peças compartilha Vendas e Outros ocupa um nicho no Financeiro. */
+/** Bboxes de atendimento. Peças compartilha Vendas e Outros ocupa um nicho no Financeiro. */
 export const AUTOCENTER_ZONA_BBOX: Record<
   ZonaAutocenterBbox,
   { c0: number; r0: number; w: number; h: number }
 > = {
   recepcao: { c0: 1, r0: 2, w: 18, h: 7 },
   vendas: { c0: 20, r0: 2, w: 29, h: 7 },
-  financeiro: { c0: 1, r0: 14, w: 16, h: 9 },
-  outros: { c0: 17, r0: 14, w: 5, h: 9 },
+  financeiro: { c0: 1, r0: 14, w: 17, h: 9 },
+  outros: { c0: 18, r0: 18, w: 4, h: 5 },
 };
 
 export function tileNaOficina(col: number, row: number): boolean {

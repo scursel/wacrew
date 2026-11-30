@@ -4,9 +4,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { OfficeState } from '@/app/(painel)/escritorio/office/engine/officeState';
 import { buildDynamicCatalog } from '@/app/(painel)/escritorio/office/layout/furnitureCatalog';
-import { getBlockedTiles } from '@/app/(painel)/escritorio/office/layout/layoutSerializer';
+import { getBlockedTiles, layoutToTileMap } from '@/app/(painel)/escritorio/office/layout/layoutSerializer';
 import { findPath, isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
-import type { OfficeLayout } from '@/app/(painel)/escritorio/office/types';
+import { TileType, type OfficeLayout } from '@/app/(painel)/escritorio/office/types';
 import { extrairWaypoints } from './escritorio-ambient-autocenter';
 import { mergeOfficeSpriteCatalog } from './escritorio-sprite-merge';
 
@@ -44,6 +44,20 @@ describe('autocenter layout vs sprite merge', () => {
       if (!ids.has(t)) missing.push(t);
     }
     expect(missing, missing.join(', ')).toEqual([]);
+  });
+
+  it('mantém os móveis de piso dentro das salas e dos corredores', () => {
+    const tileMap = layoutToTileMap(layout);
+    const wallTypes = new Set(
+      merged.catalog.filter((entry) => entry.canPlaceOnWalls).map((entry) => entry.id),
+    );
+    const floorFurniture = layout.furniture.filter((item) => !wallTypes.has(item.type));
+    const noObstacles = new Set<string>();
+
+    for (const tile of getBlockedTiles(floorFurniture)) {
+      const [col, row] = tile.split(',').map(Number);
+      expect(isWalkable(col, row, tileMap, noObstacles), tile).toBe(true);
+    }
   });
 
   it('mantém rota da entrada sul até os assentos e restringe as duas alas da oficina', () => {
@@ -91,5 +105,23 @@ describe('autocenter layout vs sprite merge', () => {
         }
       }
     }
+  });
+
+  it('mantém o corredor sul livre e bloqueia as soleiras de serviço', () => {
+    const office = new OfficeState();
+    office.rebuildFromLayout(layout);
+    const { tileMap, blockedTiles } = office;
+
+    for (let row = 10; row < layout.rows; row++) {
+      for (const col of [23, 24, 25, 26]) {
+        expect(isWalkable(col, row, tileMap, blockedTiles), `${col},${row}`).toBe(true);
+      }
+    }
+    for (const [col, row] of [[22, 29], [22, 30], [27, 18], [27, 19], [27, 29], [27, 30]]) {
+      expect(tileMap[row][col], `${col},${row}`).toBe(TileType.FLOOR_7);
+      expect(isWalkable(col, row, tileMap, blockedTiles), `${col},${row}`).toBe(false);
+    }
+    expect(isWalkable(22, 18, tileMap, blockedTiles)).toBe(true);
+    expect(isWalkable(11, 24, tileMap, blockedTiles)).toBe(true);
   });
 });
