@@ -52,6 +52,18 @@ describe('janelaDaConversa', () => {
     expect(l.chamadas).toEqual([{ slug: 'dm-tel', before: 'T1' }]);
   });
 
+  it('empate de segundo: não descarta mensagem de outro irmão no mesmo timestamp da âncora', async () => {
+    const mesmoTs = dia(3);
+    const l = leitor({
+      'dm-tel': [m('T1', dia(1)), m('T3', mesmoTs), m('T5', dia(5))],
+      'dm-lid': [m('L3', mesmoTs), m('L4', dia(4))],
+    });
+    const res = await janelaDaConversa(['dm-tel', 'dm-lid'], { limit: 10, before: 'L4' }, l);
+    expect(res.map((x) => x.id)).toEqual(['T1', 'T3', 'L3']);
+    const resEmpate = await janelaDaConversa(['dm-tel', 'dm-lid'], { limit: 10, before: 'T3' }, l);
+    expect(resEmpate.map((x) => x.id)).toEqual(['T1', 'L3']);
+  });
+
   it('âncora que não existe em nenhum irmão → fim da paginação', async () => {
     const l = leitor({ 'dm-tel': tel, 'dm-lid': lid });
     expect(await janelaDaConversa(['dm-tel', 'dm-lid'], { limit: 10, before: 'X' }, l)).toEqual([]);

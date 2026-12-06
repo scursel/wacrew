@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { slugValido } from "@/lib/api-v1";
 import { readGroupMessages } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
@@ -8,7 +9,6 @@ import { ultimoAtendimento } from "@/lib/ultimo-atendimento";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SAFE = /^[A-Za-z0-9._-]+$/;
 // Janela padrão do chat: o suficiente pra contexto sem serializar o histórico
 // inteiro (grupo grande = dezenas de MB por request; o poll roda a cada 3s).
 const DEFAULT_LIMIT = 150;
@@ -17,7 +17,7 @@ const MAX_LIMIT = 500;
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const slug = url.searchParams.get("slug");
-  if (!slug || !SAFE.test(slug)) {
+  if (!slug || !slugValido(slug)) {
     return NextResponse.json({ error: "slug inválido" }, { status: 400 });
   }
   const before = url.searchParams.get("before") ?? undefined;
@@ -28,7 +28,10 @@ export async function GET(req: Request) {
   // all=1 devolve o histórico inteiro (consumidor: o MCP em modo remoto, que
   // precisa da mesma visão que teria lendo o disco). O painel segue paginando.
   if (url.searchParams.get("all") === "1") {
-    const listas = await Promise.all(irmaos.map((s) => readGroupMessages(s, { before })));
+    if (before) {
+      return NextResponse.json(await janelaDaConversa(irmaos, { limit: Number.MAX_SAFE_INTEGER, before }));
+    }
+    const listas = await Promise.all(irmaos.map((s) => readGroupMessages(s, { irmaos })));
     return NextResponse.json(fundirMensagens(listas));
   }
   const rawLimit = Number(url.searchParams.get("limit"));
