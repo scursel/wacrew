@@ -88,27 +88,40 @@ export interface GroupVerdict {
  */
 export type MensagemAvaliavel = Pick<
   MessageView,
-  'sender' | 'senderName' | 'timestamp' | 'text' | 'type' | 'fromMe'
+  'sender' | 'senderName' | 'timestamp' | 'text' | 'type' | 'fromMe' | 'deleted'
 > & { transcript?: string | null };
+
+/**
+ * O que conta para "cliente aguardando": só o que a IA de classificação lê
+ * (mesmo filtro de `historicoDaConversa`). Ligação perdida, mensagem apagada
+ * e texto vazio não podem abrir uma espera — senão a fila enxerga uma data
+ * que o classificador ignora e reclassifica a conversa a cada poll.
+ */
+function contaPraEspera(m: MensagemAvaliavel): boolean {
+  if (m.deleted || m.type === "call") return false;
+  if (m.type === "text" && !m.text?.trim()) return false;
+  return true;
+}
 
 export function evaluateGroup(
   messages: MensagemAvaliavel[],
   contacts: Contacts,
 ): GroupVerdict | null {
-  if (messages.length === 0) return null;
+  const validas = messages.filter(contaPraEspera);
+  if (validas.length === 0) return null;
 
   // Índice da última mensagem sua — tudo depois dela está "sem resposta".
   let lastMine = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.fromMe) {
+  for (let i = validas.length - 1; i >= 0; i--) {
+    if (validas[i]?.fromMe) {
       lastMine = i;
       break;
     }
   }
 
-  const last = messages[messages.length - 1];
+  const last = validas[validas.length - 1];
   if (!last) return null;
-  const lastIsMine = lastMine === messages.length - 1;
+  const lastIsMine = lastMine === validas.length - 1;
 
   // 1) Cliente aguardando: última mensagem é de cliente e não respondi depois.
   if (!lastIsMine && roleOf(contacts, numberFromJid(last.sender)) === "client") {
@@ -116,8 +129,8 @@ export function evaluateGroup(
     // Caminha de trás para frente a partir de lastMine+1 até encontrar uma
     // mensagem que não seja de cliente (ou chegar ao início).
     let waitingSince = last.timestamp; // fallback = última msg
-    for (let i = lastMine + 1; i < messages.length; i++) {
-      const m = messages[i];
+    for (let i = lastMine + 1; i < validas.length; i++) {
+      const m = validas[i];
       if (!m || m.fromMe) break; // deveria ser impossível aqui, mas garante
       // Só conta mensagens de cliente como "início da espera"
       if (roleOf(contacts, numberFromJid(m.sender)) === "client") {
@@ -136,8 +149,8 @@ export function evaluateGroup(
 
   // 2) Você foi mencionado e não respondeu: procura a menção mais recente
   //    que esteja depois da sua última mensagem.
-  for (let i = messages.length - 1; i > lastMine; i--) {
-    const m = messages[i];
+  for (let i = validas.length - 1; i > lastMine; i--) {
+    const m = validas[i];
     if (!m || m.fromMe) continue;
     if (m.text && mentionsMe(m.text, contacts.ownIds)) {
       return {

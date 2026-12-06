@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { casaBusca, normalizarBusca } from './busca';
+import { casaBusca, casaMensagemBusca, normalizarBusca } from './busca';
 
 describe('normalizarBusca', () => {
   it('tira acento e caixa', () => {
@@ -29,5 +29,21 @@ describe('casaBusca', () => {
 
   it('não casa o que não está lá', () => {
     expect(casaBusca('Rota Fit', 'lume')).toBe(false);
+  });
+});
+
+describe('casaMensagemBusca', () => {
+  it('encontra texto e transcrição ignorando acento e caixa', () => {
+    expect(casaMensagemBusca({ text: 'Reunião em Brasília' }, 'brasilia')).toBe(true);
+    expect(casaMensagemBusca({ text: '', transcript: 'Entrega em São Paulo' }, 'sao paulo')).toBe(true);
+  });
+
+  it('rejeita termo vazio ou só com espaços', () => {
+    expect(casaMensagemBusca({ text: 'Qualquer mensagem' }, '')).toBe(false);
+    expect(casaMensagemBusca({ text: 'Qualquer mensagem' }, '   ')).toBe(false);
+  });
+
+  it('não casa quando termo está ausente', () => {
+    expect(casaMensagemBusca({ text: 'Bom dia', transcript: null }, 'brasilia')).toBe(false);
   });
 });

@@ -40,6 +40,8 @@ export interface ResultadoPostura {
   alertas: string[];
   avaliado: boolean;
   erro?: string;
+  /** Aviso pro operador quando a postura está desligada (ex.: MCP remoto sem config). */
+  aviso?: string;
 }
 
 export interface OpcoesPostura {
@@ -120,8 +122,17 @@ Responda SÓ JSON:
  "cobranca":{"falhou":bool,"trecho":"a cobrança e o que o histórico mostra","sugestao":"a frase de posição e o fato com data/hora"}}
 Sem rascunho, use "risco" no lugar de "falhou".`;
 
+/** Quebra de linha no texto/nome do cliente não pode imitar cabeçalho de bloco ou outro remetente. */
+const umaLinha = (t: string) => t.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, " / ");
+
 export function montarPedido(historico: LinhaHistorico[], baloes: string[] | undefined, modelo: string) {
-  const conversa = historico.map((l) => `[${l.hora}] ${l.quem === "eu" ? "EU" : l.quem === "cliente" ? `CLIENTE (${l.nome})` : `EQUIPE (${l.nome})`}: ${l.texto}`).join("\n");
+  const conversa = historico
+    .map((l) => {
+      const nome = umaLinha(l.nome.trim() || "?");
+      const quem = l.quem === "eu" ? "EU" : l.quem === "cliente" ? `CLIENTE (${nome})` : `EQUIPE (${nome})`;
+      return `[${l.hora}] ${quem}: ${umaLinha(l.texto)}`;
+    })
+    .join("\n");
   const rascunho = baloes?.length ? `\n\nRASCUNHO DA PRÓXIMA RESPOSTA (ainda não enviado):\n${baloes.join("\n")}` : "\n\nSEM RASCUNHO: avalie o risco da próxima resposta.";
   return {
     model: modelo,
@@ -187,6 +198,9 @@ export async function avaliarPostura(o: OpcoesPostura): Promise<ResultadoPostura
       ...vazio,
       avaliado: false,
       erro: via === "9router" ? "9router sem chave: postura não avaliada" : `${AVISO_SEM_MODELO} (postura)`,
+      aviso:
+        "postura de resposta desligada: configure o modelo em Configurações › Modelos de IA, " +
+        "ou (MCP remoto) defina WAC_9ROUTER_BASE_URL/WAC_9ROUTER_KEY/WAC_9ROUTER_MODEL_POSTURA para a checagem rodar aqui.",
     };
   }
   const modelo = o.modelo ?? destino.modelo;

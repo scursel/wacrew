@@ -31,12 +31,43 @@ interface CacheEntry {
   text: string;
   meta: SuggestMeta;
   signature: string;
+  /** Quando a entrada foi gravada — o TTL começa aqui. */
+  em: number;
 }
 
 // Cache de PROCESSO (sem disco): chave = slug:messageId. Zera no restart — aceitável.
 // `signature` = assinatura do contexto (ids das msgs até o alvo + tamanho da memória);
 // se mudar (editou memória / chegou contexto novo antes do alvo), invalida e regenera.
+// LRU + TTL: o cache não vira memory leak em painéis que abrem muitos chats.
+const CACHE_MAX = 128;
+const CACHE_TTL_MS = 10 * 60_000;
 const CACHE = new Map<string, CacheEntry>();
+
+function cacheGet(key: string, signature: string): CacheEntry | null {
+  const e = CACHE.get(key);
+  if (!e) return null;
+  if (Date.now() - e.em >= CACHE_TTL_MS) {
+    CACHE.delete(key);
+    return null;
+  }
+  if (e.signature !== signature) {
+    CACHE.delete(key);
+    return null;
+  }
+  // Recência: acessar move pro fim da fila (LRU).
+  CACHE.delete(key);
+  CACHE.set(key, e);
+  return e;
+}
+
+function cacheSet(key: string, entry: Omit<CacheEntry, "em">): void {
+  CACHE.delete(key);
+  CACHE.set(key, { ...entry, em: Date.now() });
+  if (CACHE.size > CACHE_MAX) {
+    const maisVelho = CACHE.keys().next().value;
+    if (maisVelho) CACHE.delete(maisVelho);
+  }
+}
 
 function frame(data: string): Uint8Array {
   return new TextEncoder().encode(`data: ${data}\n\n`);
@@ -118,8 +149,8 @@ export async function POST(req: Request) {
     .map((m) => m.id)
     .join(",")}`;
 
-  const cached = CACHE.get(cacheKey);
-  if (!refresh && cached && cached.signature === signature) {
+  const cached = cacheGet(cacheKey, signature);
+  if (!refresh && cached) {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(frame(JSON.stringify({ meta: cached.meta })));
@@ -206,7 +237,7 @@ export async function POST(req: Request) {
         // Guarda no cache de processo o corpo limpo (sem marcador).
         const cleanBody = raw.replace(MEM_MARKER, "").trim();
         if (cleanBody) {
-          CACHE.set(cacheKey, {
+          cacheSet(cacheKey, {
             text: cleanBody,
             meta: { groundedInMemory: grounded },
             signature,
@@ -216,7 +247,6 @@ export async function POST(req: Request) {
         controller.enqueue(frame("[DONE]"));
       } catch (err) {
         if ((err as Error)?.name === "AbortError") {
-          controller.close();
           return;
         }
         const message = err instanceof Error ? err.message : "falha na sugestão";

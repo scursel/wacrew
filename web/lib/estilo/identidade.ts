@@ -7,6 +7,7 @@
 import type { Contacts } from "../contacts";
 import { nameOf, roleOf, numberFromJid } from "../contacts";
 import type { MessageView } from "../data";
+import { revisarMencoesIa } from "./revisao-identidade";
 
 /** Fronteira de palavra que entende acento (o `\b` do JS só conhece ASCII). */
 const I = "(?<![\\p{L}\\d])";
@@ -136,13 +137,23 @@ export function pedeAval(texto: string): string[] {
   return trechos;
 }
 
-const PERGUNTA_IA = new RegExp(`${I}(?:ia|i\\.a\\.?|intelig[êe]ncia artificial|bot|rob[ôo]|chat ?gpt|gpt|autom[áa]tic[oa]|automatizad[oa])${F}`, "iu");
-const SOBRE_A_CONVERSA =
-  /(comigo|com (?:vc|voc[êe])|me respondendo|(?:vc|voc[êe]) [ée]|[ée] (?:vc|voc[êe])|[ée] humano|[ée] gente|[ée] (?:uma )?pessoa|de verdade|(?:isso|aqui|esse n[úu]mero|essa (?:conversa|resposta|mensagem)) [ée]|^\s*[ée] (?:um |uma )?(?:bot|ia|rob)|(?:t[áa]|est[áa]|[ée]) (?:falando|respondendo|conversando|escrevendo))/iu;
+const SINAL_IA = "(?:ia|i\\.a\\.?|intelig[êe]ncia artificial|chatbot|bot|rob[ôo]|assistente virtual|chat ?gpt|gpt|autom[áa]tic[oa]|automatizad[oa])";
+const PERGUNTA_IA = new RegExp(`${I}${SINAL_IA}${F}`, "iu");
+const SOBRE_A_CONVERSA = [
+  /comigo|com (?:vc|voc[êe])|me (?:respondendo|responder)|(?:vc|voc[êe]) [ée]|[ée] (?:vc|voc[êe])|[ée] humano|[ée] gente|[ée] (?:uma )?pessoa|de verdade/iu,
+  /(?:isso|aqui|esse n[úu]mero|essa conversa) [ée]|(?:essa|sua) (?:resposta|mensagem)|responder (?:aqui|neste chat|no (?:grupo|whatsapp))/iu,
+  /(?:t[áaôo]|est[áa]|estou|[ée]) (?:falando|respondendo|conversando|escrevendo)|foi (?:escrit[oa]|gerad[oa]|respondid[oa])|parece /iu,
+];
+const PERGUNTA_CURTA = new RegExp(`^\\s*(?:[ée] )?${ART}${SINAL_IA}(?:\\s+n[ée])?\\s*[?!.]*\\s*$`, "iu");
+const SUSPEITA_DIRETA = [
+  new RegExp(`^\\s*(?:vc|voc[êe])\\s+[ée]\\s+${ART}${SINAL_IA}(?:\\s+(?:n[ée]|kk+|mesmo))?\\s*(?:[?!.,]|$)`, "iu"),
+  new RegExp(`^\\s*(?:(?:vc|voc[êe])\\s+)?(?:t[áa]|est[áa])\\s+(?:falando|conversando)\\s+comigo\\s+(?:por|via|usando)\\s+${ART}${SINAL_IA}${F}`, "iu"),
+  new RegExp(`^\\s*[ée]\\s+(?:vc|voc[êe])\\s+mesmo\\s+ou\\s+[ée]\\s+${ART}${SINAL_IA}${F}`, "iu"),
+];
 
-/** A mensagem do contato pergunta (ou insinua) se quem responde é IA. */
+/** Sinais de que a menção pode se referir a quem está respondendo neste chat. */
 export function perguntaSeEhIa(texto: string): boolean {
-  return PERGUNTA_IA.test(texto) && SOBRE_A_CONVERSA.test(texto);
+  return PERGUNTA_IA.test(texto) && (PERGUNTA_CURTA.test(texto) || SOBRE_A_CONVERSA.some((re) => re.test(texto)));
 }
 
 /** Depois que o operador responde na mão, a conversa é dele por este tempo. */
@@ -158,13 +169,20 @@ export function ehManual(m: MessageView): boolean {
 export interface Trava {
   regra: "operador_assumiu" | "perguntou_ia";
   motivo: string;
+  mensagem_id?: string;
+  revisao_identidade?: "suspeita" | "inconclusiva";
 }
 
 /**
  * Motivo para o modo autônomo NÃO enviar agora, ou null. Vale para qualquer
  * tipo de mensagem (áudio do operador conta como resposta na mão).
  */
-export function travaAutonoma(msgs: MessageView[], contatos: Contacts, agora: Date): Trava | null {
+export async function travaAutonoma(
+  msgs: MessageView[],
+  contatos: Contacts,
+  agora: Date,
+  revisar = revisarMencoesIa,
+): Promise<Trava | null> {
   const ordem = [...msgs].filter((m) => !m.deleted).sort((a, b) => (a.timestamp < b.timestamp ? -1 : 1));
   const t = (m: MessageView) => new Date(m.timestamp).getTime();
   const ultimaManual = [...ordem].reverse().find(ehManual);
@@ -176,23 +194,34 @@ export function travaAutonoma(msgs: MessageView[], contatos: Contacts, agora: Da
     };
   }
   const desde = ultimaManual ? t(ultimaManual) : -Infinity;
-  const pergunta = [...ordem]
-    .reverse()
-    .find(
-      (m) =>
-        !m.fromMe &&
-        t(m) > desde &&
-        agora.getTime() - t(m) < JANELA_PERGUNTA_IA_MS &&
-        roleOf(contatos, numberFromJid(m.sender)) !== "me" &&
-        perguntaSeEhIa(m.text ?? ""),
-    );
-  if (pergunta) {
-    return {
-      regra: "perguntou_ia",
-      motivo: `o contato perguntou se é IA ("${pergunta.text.trim().slice(0, 80)}"). Não responda isso nem nada mais: chame o operador e espere ele responder na mão`,
-    };
+  const candidatas: number[] = [];
+  for (let i = ordem.length - 1; i >= 0; i--) {
+    const m = ordem[i];
+    if (t(m) <= desde || agora.getTime() - t(m) >= JANELA_PERGUNTA_IA_MS) break;
+    if (m.fromMe || roleOf(contatos, numberFromJid(m.sender)) === "me") continue;
+    const texto = m.text || m.transcript || "";
+    if (SUSPEITA_DIRETA.some((re) => re.test(texto))) return travaDeIdentidade(m, "suspeita");
+    if (perguntaSeEhIa(texto)) candidatas.push(i);
   }
-  return null;
+  if (!candidatas.length) return null;
+
+  const vereditos = await revisar(ordem, candidatas);
+  const suspeita = vereditos.indexOf("suspeita");
+  if (suspeita !== -1) return travaDeIdentidade(ordem[candidatas[suspeita]], "suspeita");
+  const pendente = candidatas.find((_, i) => vereditos[i] !== "outro_assunto");
+  return pendente === undefined ? null : travaDeIdentidade(ordem[pendente], "inconclusiva");
+}
+
+function travaDeIdentidade(m: MessageView, revisao: "suspeita" | "inconclusiva"): Trava {
+  const trecho = (m.text || m.transcript || "").trim().slice(0, 80);
+  return {
+    regra: "perguntou_ia",
+    mensagem_id: m.id,
+    revisao_identidade: revisao,
+    motivo: revisao === "suspeita"
+      ? `o contato perguntou ou insinuou que o atendimento neste chat é automatizado ("${trecho}"). Pause o envio e chame o operador`
+      : `a revisão ainda não confirmou a que o contato se refere ("${trecho}"). Pause o envio. Se chegarem mensagens esclarecendo o assunto, chame preparar_resposta para reavaliar`,
+  };
 }
 
 /**

@@ -22,6 +22,10 @@ const BASE_OPENROUTER = 'https://openrouter.ai/api/v1';
 const N_HISTORICO = 30;
 const MAX_PARALELO = 3;
 const TIMEOUT_MS = 20_000;
+/** Teto de chamadas de IA por rodada: protege o 9router de rajadas em caixas lotadas. */
+export const MAX_POR_RODADA = 10;
+/** Depois de um erro de conta/limite/servidor, NÃO tenta mais nenhuma conversa por este tempo. */
+const CIRCUIT_BREAK_MS = 5 * 60_000;
 /**
  * Silêncio que separa um atendimento do outro. Mensagem depois de um intervalo assim é
  * assunto novo: o prompt a trata como pedido atual, e a conversa que a IA já classificou
@@ -47,6 +51,42 @@ const emCurso = new Set<string>();
 /** Falha (HTTP, timeout, JSON) não grava nada: espera este tempo antes de tentar a mesma conversa de novo. */
 const ESPERA_APOS_FALHA_MS = 15 * 60_000;
 const falhouEm = new Map<string, number>();
+/** Circuit breaker global: conta/limite/servidor parado não martela o 9router conversa a conversa. */
+let circuitoAbertoAte = 0;
+
+/** Zera o circuit breaker (exposto para teste e reinício explícito). */
+export function resetarCircuitoClassificacao(): void {
+  circuitoAbertoAte = 0;
+  emCurso.clear();
+  falhouEm.clear();
+}
+
+/** Erros que indicam que NENHUMA outra chamada vai funcionar agora. */
+function erroDeCircuito(status: number): boolean {
+  return status === 401 || status === 402 || status === 429 || status >= 500;
+}
+
+/** Poda o mapa de falhas antigas (nunca cresce sem limite com slugs que deixaram de existir). */
+function podarFalhas(agora: number): void {
+  for (const [slug, em] of falhouEm) {
+    if (agora - em >= ESPERA_APOS_FALHA_MS) falhouEm.delete(slug);
+  }
+}
+
+/** Maior timestamp ISO (válido) entre os informados; undefined se todos inválidos. */
+function maxIso(...vals: Array<string | undefined>): string | undefined {
+  let melhor: number | undefined;
+  let texto: string | undefined;
+  for (const v of vals) {
+    if (!v) continue;
+    const t = Date.parse(v);
+    if (Number.isFinite(t) && (melhor === undefined || t > melhor)) {
+      melhor = t;
+      texto = v;
+    }
+  }
+  return texto;
+}
 
 /** Uma mensagem por linha: quebra de linha do texto não pode imitar um cabeçalho de bloco nem outro remetente. */
 const umaLinha = (t: string) => t.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' / ');
@@ -130,13 +170,19 @@ async function lerJson(res: Response): Promise<unknown> {
   }
 }
 
-/** `slug` já está em `emCurso` (marcado por `classificarPendentes`); sai dele no fim. */
-async function classificarUm(slug: string, deps: Departamento[], destino: DestinoIA): Promise<void> {
+/** `slug` já está em `emCurso` (marcado por `classificarPendentes`); sai dele no fim. Devolve true quando abriu o circuit breaker global. */
+async function classificarUm(
+  slug: string,
+  deps: Departamento[],
+  destino: DestinoIA,
+  desde: string | undefined,
+): Promise<boolean> {
+  const agoraIso = new Date().toISOString();
   try {
     const historico = await historicoDo(slug);
     if (!historico.length) {
       await registrar(slug, { tipo: 'sugestao', departamento: null });
-      return;
+      return false;
     }
     const endpoint = `${destino.baseUrl}/chat/completions`;
     const res = await fetch(endpoint, {
@@ -147,7 +193,7 @@ async function classificarUm(slug: string, deps: Departamento[], destino: Destin
     });
     if (!res.ok) {
       falhouEm.set(slug, Date.now());
-      return;
+      return erroDeCircuito(res.status);
     }
     const json = await lerJson(res);
     const departamento = lerDepartamento(json, deps);
@@ -155,12 +201,26 @@ async function classificarUm(slug: string, deps: Departamento[], destino: Destin
     // é falha: não apaga a sugestão que já está lá e tenta de novo depois da espera.
     if (departamento === null && (json as { departamento?: unknown } | null)?.departamento !== null) {
       falhouEm.set(slug, Date.now());
-      return;
+      return false;
     }
-    await registrar(slug, { tipo: 'sugestao', departamento, viuAte: historico.at(-1)?.ts });
+    // A base do "já li até aqui" é o último item que a IA de fato leu; se o começo
+    // da espera (desde) ou o instante da resposta forem mais novos, vale o mais novo —
+    // resposta atrasada não pode deixar a fila reclassificando a cada poll.
+    const viuAte = maxIso(historico.at(-1)?.ts, desde, agoraIso) ?? agoraIso;
+    // Departamento deletado (ou trocado pra manual) enquanto a chamada estava em voo:
+    // não regrava o id que o operador acabou de tirar.
+    const antes = (await lerAtribuicoes())[slug];
+    if (antes?.origemDepartamento === 'manual') {
+      falhouEm.delete(slug);
+      return false;
+    }
+    await registrar(slug, { tipo: 'sugestao', departamento, viuAte });
+    falhouEm.delete(slug);
+    return false;
   } catch {
     // Falha da IA não bloqueia a fila: a conversa segue sem departamento e tenta de novo depois da espera.
     falhouEm.set(slug, Date.now());
+    return false;
   } finally {
     emCurso.delete(slug);
   }
@@ -190,6 +250,9 @@ export function precisaClassificar(a: Atribuicao | undefined, desde: string | un
 
 /** Classifica as conversas em espera sem departamento, ou com o da IA vencido por um atendimento novo. Não lança. */
 export async function classificarPendentes(pendentes: PendenteDepartamento[]): Promise<void> {
+  const agora = Date.now();
+  if (agora < circuitoAbertoAte) return;
+  podarFalhas(agora);
   // Só o modelo escolhido na tela de IA: sem escolha, a chave vem vazia e nada sai.
   const destino = await resolverIA('departamento', { baseUrl: BASE_OPENROUTER, chave: '', modelo: MODELO_PADRAO });
   if (!destino.chave.trim()) return;
@@ -207,14 +270,18 @@ export async function classificarPendentes(pendentes: PendenteDepartamento[]): P
   }
   const fila = [...desdeDe.keys()].filter((s) => {
     const falha = falhouEm.get(s);
-    if (falha !== undefined && Date.now() - falha < ESPERA_APOS_FALHA_MS) return false;
+    if (falha !== undefined && agora - falha < ESPERA_APOS_FALHA_MS) return false;
     return !emCurso.has(s) && precisaClassificar(atribuicoes[s], desdeDe.get(s));
-  });
+  }).slice(0, MAX_POR_RODADA);
   // Marca o lote inteiro de uma vez (sem await entre o filtro e a marca): outra montagem da fila
   // que chegue enquanto o 1º lote espera a IA não pega as mesmas conversas.
   for (const s of fila) emCurso.add(s);
   for (let i = 0; i < fila.length; i += MAX_PARALELO) {
-    await Promise.all(fila.slice(i, i + MAX_PARALELO).map((s) => classificarUm(s, deps, destino)));
+    const resultados = await Promise.all(fila.slice(i, i + MAX_PARALELO).map((s) => classificarUm(s, deps, destino, desdeDe.get(s))));
+    if (resultados.some(Boolean)) {
+      circuitoAbertoAte = Date.now() + CIRCUIT_BREAK_MS;
+      return;
+    }
   }
 }
 

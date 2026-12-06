@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { horaBRT } from './context';
@@ -65,20 +66,30 @@ async function ler(): Promise<SaudeIa> {
   }
 }
 
+/** Serializa leitura→mutação→escrita: chamadas concorrentes não colidem no tmp nem se sobrescrevem. */
+let fila: Promise<unknown> = Promise.resolve();
+function serializar<T>(fn: () => Promise<T>): Promise<T> {
+  const passo = fila.then(fn);
+  fila = passo.catch(() => {});
+  return passo;
+}
+
 /** Anota o resultado de uma chamada. Nunca lança: saúde não pode derrubar quem chamou. */
-export async function anotarSaude(servico: ServicoIa, erro: string | null): Promise<void> {
-  try {
-    const estado = await ler();
-    // Sucesso com o serviço já saudável não muda nada: evita escrever a cada chamada.
-    if (!erro && !estado[servico]?.falhasSeguidas && estado[servico]?.ultimoOk) return;
-    const novo = registrar(estado, servico, erro, new Date().toISOString());
-    await mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${arquivo()}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(novo, null, 2));
-    await rename(tmp, arquivo());
-  } catch {
-    // disco cheio ou sem permissão: segue sem registro
-  }
+export function anotarSaude(servico: ServicoIa, erro: string | null): Promise<void> {
+  return serializar(async () => {
+    try {
+      const estado = await ler();
+      // Sucesso com o serviço já saudável não muda nada: evita escrever a cada chamada.
+      if (!erro && !estado[servico]?.falhasSeguidas && estado[servico]?.ultimoOk) return;
+      const novo = registrar(estado, servico, erro, new Date().toISOString());
+      await mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${arquivo()}.${randomUUID()}.tmp`;
+      await writeFile(tmp, JSON.stringify(novo, null, 2));
+      await rename(tmp, arquivo());
+    } catch {
+      // disco cheio ou sem permissão: segue sem registro
+    }
+  });
 }
 
 export async function lerAvisosDeSaude(): Promise<string[]> {

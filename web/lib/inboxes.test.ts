@@ -56,4 +56,28 @@ describe("inboxes multi-chip", () => {
     expect(r).toEqual({ ok: true, status: "online" });
     fetchSpy.mockRestore();
   });
+
+  it("bloqueia metadata, link-local e a porta 4310 na URL do canal", async () => {
+    for (const url of [
+      "http://169.254.169.254/latest/meta-data",
+      "http://metadata.google.internal/",
+      "http://127.0.0.1:4310/reset-session",
+    ]) {
+      await expect(salvarInbox({ nome: "X", controlUrl: url, ativo: true }, dir)).rejects.toThrow();
+    }
+  });
+
+  it("trocar controlUrl sem novo controlToken não reaproveita o token antigo", async () => {
+    const criado = await salvarInbox(
+      { nome: "Chip A", controlUrl: "http://10.0.0.10:4201", controlToken: "segredo-antigo", ativo: true },
+      dir,
+    );
+    expect(criado.controlToken).toBe("segredo-antigo");
+
+    const editado = await salvarInbox(
+      { id: criado.id, nome: "Chip A", controlUrl: "http://10.0.0.20:4201", ativo: true },
+      dir,
+    );
+    expect(editado.controlToken).toBeUndefined();
+  });
 });

@@ -28,8 +28,10 @@ export function ehYoutube(url: string): boolean {
   return YOUTUBE.test(url ?? '');
 }
 
-export function modeloDoVideo(modelo?: string): string {
+export function modeloDoVideo(modelo?: string, via: '9router' | 'padrao' = 'padrao'): string {
   const m = (modelo || process.env.WAC_VIDEO_MODEL || MODELO_PADRAO).trim();
+  // Combos do 9router já são ids completos; o prefixo google/ é só pro fallback OpenRouter.
+  if (via === '9router') return m;
   return m.includes('/') ? m : `google/${m}`;
 }
 
@@ -93,7 +95,7 @@ async function duracaoPorFfprobe(arquivo: string): Promise<number | null> {
   try {
     const { stdout } = await pexec('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', arquivo,
-    ]);
+    ], { timeout: 30_000 });
     const s = Number.parseFloat(stdout.trim());
     return Number.isFinite(s) ? s : null;
   } catch {
@@ -102,8 +104,19 @@ async function duracaoPorFfprobe(arquivo: string): Promise<number | null> {
 }
 
 async function baixarComYtDlp(url: string, dir: string): Promise<string> {
+  // yt-dlp recebe a URL como último argumento, depois de `--` para impedir que
+  // uma URL iniciada por "-" (ou `file://`) vire flag CLI ou leia arquivo local.
+  let u: URL;
   try {
-    await pexec('yt-dlp', ['-q', '--no-playlist', '-f', 'best[height<=720]/best', '-o', join(dir, 'video.%(ext)s'), url], {
+    u = new URL(url);
+  } catch {
+    throw new Error('link inválido para baixar o vídeo');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new Error('só aceito link http(s) para baixar o vídeo');
+  }
+  try {
+    await pexec('yt-dlp', ['-q', '--no-playlist', '-f', 'best[height<=720]/best', '-o', join(dir, 'video.%(ext)s'), '--', url], {
       timeout: 300_000,
     });
   } catch (e) {
@@ -124,7 +137,7 @@ async function comprimirSePreciso(arquivo: string, dir: string, limite: number):
     await pexec('ffmpeg', [
       '-v', 'error', '-y', '-i', arquivo, '-vf', vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '32',
       '-c:a', 'aac', '-b:a', '48k', '-ac', '1', saida,
-    ]);
+    ], { timeout: 120_000 });
     if ((await stat(saida)).size <= limite) return saida;
   }
   throw new Error(`o vídeo continua acima de ${Math.round(limite / 1e6)} MB mesmo comprimido`);
@@ -168,7 +181,7 @@ export async function assistirVideo(o: AssistirOpcoes): Promise<AssistirResultad
     );
   }
   if (!o.url && !o.arquivo) throw new Error('informe url ou arquivo do vídeo');
-  const modelo = o.modelo ? modeloDoVideo(o.modelo) : destino.modelo;
+  const modelo = o.modelo ? modeloDoVideo(o.modelo, via) : destino.modelo;
   const endpoint = `${destino.baseUrl}/chat/completions`;
   const nome = via === '9router' ? '9router' : 'OpenRouter';
   const fetchFn = o.fetchFn ?? fetch;

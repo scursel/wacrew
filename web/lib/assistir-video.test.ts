@@ -43,6 +43,10 @@ describe('modeloDoVideo', () => {
     expect(modeloDoVideo('gemini-3.7-flash')).toBe('google/gemini-3.7-flash');
     expect(modeloDoVideo('google/gemini-3.6-flash')).toBe('google/gemini-3.6-flash');
   });
+  it('não prefixa google/ num combo do 9router', () => {
+    expect(modeloDoVideo('combo-leve', '9router')).toBe('combo-leve');
+    expect(modeloDoVideo('openai/gpt-4o', '9router')).toBe('openai/gpt-4o');
+  });
 });
 
 describe('montarPrompt e montarPedido', () => {

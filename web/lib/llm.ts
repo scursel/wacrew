@@ -104,11 +104,11 @@ async function* streamOpenAICompatible(
       "Content-Type": "application/json",
       Authorization: `Bearer ${p.apiKey}`,
       // Identificação opcional do app (rankings/atribuição no OpenRouter).
-      "HTTP-Referer": "https://github.com/sumioshi/whatsapp-automation",
+      "HTTP-Referer": "https://github.com/scursel/wacrew",
       "X-Title": "Signal Room Copiloto",
     },
     body: JSON.stringify(body),
-    signal,
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000),
   });
 
   if (!res.ok || !res.body) {
@@ -116,39 +116,60 @@ async function* streamOpenAICompatible(
     throw new Error(semChave(`9router ${res.status}: ${extractError(txt) || res.statusText}`, p.apiKey));
   }
 
+  // Inatividade: se o provedor ficar mudo por muito tempo, aborta o stream em vez
+  // de pendurar a conexão do copiloto indefinidamente.
+  const inactivity = new AbortController();
+  let inatividadeTimer: ReturnType<typeof setTimeout> | undefined;
+  const armarInatividade = () => {
+    if (inatividadeTimer) clearTimeout(inatividadeTimer);
+    inatividadeTimer = setTimeout(() => inactivity.abort(), 60_000);
+  };
+  armarInatividade();
   const reader = res.body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  inactivity.signal.addEventListener("abort", onAbort, { once: true });
   const decoder = new TextDecoder();
   let buffer = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let sep = buffer.indexOf("\n\n");
-    while (sep !== -1) {
-      const eventBlock = buffer.slice(0, sep);
-      buffer = buffer.slice(sep + 2);
-      for (const line of eventBlock.split("\n")) {
-        const t = line.trimStart();
-        // Comentários SSE do OpenRouter (": OPENROUTER PROCESSING") não começam com "data:".
-        if (!t.startsWith("data:")) continue;
-        const payload = t.slice(5).trim();
-        if (payload === "[DONE]") return;
-        let obj: {
-          error?: { message?: string };
-          choices?: { delta?: { content?: unknown } }[];
-        };
-        try {
-          obj = JSON.parse(payload);
-        } catch {
-          continue;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      armarInatividade();
+      buffer += decoder.decode(value, { stream: true });
+      let sep = buffer.indexOf("\n\n");
+      while (sep !== -1) {
+        const eventBlock = buffer.slice(0, sep);
+        buffer = buffer.slice(sep + 2);
+        for (const line of eventBlock.split("\n")) {
+          const t = line.trimStart();
+          // Comentários SSE do OpenRouter (": OPENROUTER PROCESSING") não começam com "data:".
+          if (!t.startsWith("data:")) continue;
+          const payload = t.slice(5).trim();
+          if (payload === "[DONE]") return;
+          let obj: {
+            error?: { message?: string };
+            choices?: { delta?: { content?: unknown } }[];
+          };
+          try {
+            obj = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+          // Erro mid-stream do OpenRouter vem como chunk com campo `error` no topo.
+          if (obj.error) throw new Error(obj.error.message || "erro no provedor");
+          const delta = textoDoDelta(obj.choices?.[0]?.delta?.content);
+          if (delta) yield delta;
         }
-        // Erro mid-stream do OpenRouter vem como chunk com campo `error` no topo.
-        if (obj.error) throw new Error(obj.error.message || "erro no provedor");
-        const delta = textoDoDelta(obj.choices?.[0]?.delta?.content);
-        if (delta) yield delta;
+        sep = buffer.indexOf("\n\n");
       }
-      sep = buffer.indexOf("\n\n");
     }
+  } finally {
+    if (inatividadeTimer) clearTimeout(inatividadeTimer);
+    inactivity.signal.removeEventListener("abort", onAbort);
+    // Cancela a leitura se ainda não terminou (ex.: AbortError do chamador).
+    await reader.cancel().catch(() => {});
   }
 }
 

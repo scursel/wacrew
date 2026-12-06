@@ -37,6 +37,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   escolha.destino = null;
   mock.msgs = [];
+  mod.resetarCircuitoClassificacao();
 });
 
 const deps = [
@@ -274,6 +275,46 @@ describe('classificarPendentes', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((await atrib.lerAtribuicoes())['grupo-so-9router']).toMatchObject({ departamento: 'financeiro' });
+  });
+
+  it('limita o lote por rodada (MAX_POR_RODADA) para não martelar o 9router', async () => {
+    escolha.destino = destino9r;
+    const fetchMock = respostaIA({ departamento: 'suporte' });
+    vi.stubGlobal('fetch', fetchMock);
+    mock.msgs = [{ id: '8', timestamp: '2026-11-25T10:00:00.000Z', fromMe: false, sender: '5511999@s.whatsapp.net', senderName: 'Fulano', type: 'text', text: 'oi' }];
+
+    await mod.classificarPendentes(Array.from({ length: 15 }, (_, i) => `lote-limite-${i}`));
+
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+  });
+
+  it('401/402/429/5xx abre o circuit breaker global e não tenta mais nenhuma conversa', async () => {
+    escolha.destino = destino9r;
+    const fetchMock = vi.fn(async () => new Response('limite', { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    mock.msgs = [{ id: '9', timestamp: '2026-11-25T10:00:00.000Z', fromMe: false, sender: '5511999@s.whatsapp.net', senderName: 'Fulano', type: 'text', text: 'oi' }];
+
+    await mod.classificarPendentes(['cb-1', 'cb-2', 'cb-3', 'cb-4']);
+    const primeiraRodada = fetchMock.mock.calls.length;
+    await mod.classificarPendentes(['cb-5', 'cb-6']);
+
+    expect(primeiraRodada).toBeGreaterThan(0);
+    expect(primeiraRodada).toBeLessThan(4);
+    expect(fetchMock.mock.calls.length).toBe(primeiraRodada);
+  });
+
+  it('grava viuAte no máx(última lida, desde, agora) e não reclassifica a cada poll', async () => {
+    escolha.destino = destino9r;
+    const fetchMock = respostaIA({ departamento: 'suporte' });
+    vi.stubGlobal('fetch', fetchMock);
+    mock.msgs = [{ id: '10', timestamp: '2026-11-25T10:00:00.000Z', fromMe: false, sender: '5511999@s.whatsapp.net', senderName: 'Fulano', type: 'text', text: 'oi' }];
+
+    await mod.classificarPendentes([{ slug: 'viu-ate', desde: '2026-11-25T10:00:00.000Z' }]);
+    const a = (await atrib.lerAtribuicoes())['viu-ate'];
+
+    expect(a?.iaViuAte).toBeTruthy();
+    // viuAte >= desde: a fila seguinte não considera atendimento novo.
+    expect(mod.precisaClassificar(a, '2026-11-25T10:00:00.000Z')).toBe(false);
   });
 
   it('duas montagens da fila ao mesmo tempo não classificam a mesma conversa duas vezes (nem além do 1º lote)', async () => {

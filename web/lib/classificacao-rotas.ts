@@ -21,6 +21,7 @@ export const CLASSIFICACAO: Record<string, 'dono' | 'atendimento' | 'publico'> =
   'api/agenda/estado/route.ts': 'dono',
   'api/agenda/eventos/route.ts': 'dono',
   'api/agent-seen/route.ts': 'dono',
+  'api/anti-flood/route.ts': 'dono',
   'api/atendimento/apagar/route.ts': 'atendimento',
   'api/atendimento/busca/route.ts': 'atendimento',
   'api/atendimento/copiloto/route.ts': 'atendimento',

@@ -27,13 +27,16 @@ import { z } from "zod";
 // Imports do painel entram por caminho RELATIVO, nunca pelo alias "@/": este
 // arquivo roda sob tsx (fora do Next), que não resolve os paths do tsconfig —
 // o alias passa no tsc e no next build e só quebra na hora de subir o MCP.
-import { comConta, contas } from "../lib/contas";
+import { comConta, contaAtiva, contas } from "../lib/contas";
+import { casaMensagemBusca, normalizarBusca } from "../lib/busca";
+import { ErroAntiFlood } from "../lib/anti-flood-feedback";
 import { compact } from "../lib/context";
 import { type MessageView } from "../lib/data";
 import { ensureLocalMedia } from "../lib/cloud-media";
 import { extractDocumentText } from "../lib/documents";
-import { DATA_DIR, safeDataPath } from "../lib/paths";
+import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
 import { marcarRajadas } from "../lib/rajada";
+import { alvoDaReacao, pastaDoChat } from "../lib/reagir-alvo";
 import { canonicalSlug, matchGrupo } from "../lib/resolve-grupo";
 import { slugify } from "../lib/slug";
 import { skillDeVoz } from "../lib/skill-voz";
@@ -66,6 +69,7 @@ import {
   dsSetAlert,
   dsSetAutonomo,
   dsCancelarEnvio,
+  dsLiberarAntiFlood,
   dsStatusEntrega,
   dsSetLatenciaMaxima,
   dsSend,
@@ -134,6 +138,7 @@ async function mensagensDaConversa(slug: string): Promise<{ msgs: MessageView[];
  */
 async function contextoDoChat(
   grupo: string,
+  verificarTrava = true,
 ): Promise<{
   slug: string;
   label: string;
@@ -148,26 +153,30 @@ async function contextoDoChat(
   const destino = await resolveDestino(grupo);
   const slug = destino.slug ?? slugify(grupo);
   const padrao = await carregarBaselinePadrao(DATA_DIR);
-  let ctx: ContextoEscrita;
-  let trava: Trava | null = null;
-  let historico: LinhaHistorico[] = [];
-  try {
-    const { msgs } = await mensagensDaConversa(slug);
-    const c = await contacts();
-    ctx = contextoDeEscrita(msgs, c, new Date(), baselineDoChat(slug, msgs, padrao));
-    trava = travaAutonoma(msgs, c, new Date());
-    historico = historicoDaConversa(msgs, c);
-  } catch {
-    ctx = contextoDeEscrita([], { names: new Map(), ownIds: new Set(), teamIds: new Set(), phones: new Map(), lids: new Set(), hasSidecar: false } as never, new Date(), padrao);
-  }
-  // Um único fetch de triagem serve modo E typos — evitar um 2º dsTriage() no
-  // handler de responder, que em modo remoto seria uma ida a mais pra nuvem.
+  // Um fetch de triagem serve modo, typos e latência.
   const t = await dsTriage().catch(() => ({
     autonomo: {} as Record<string, boolean>,
     typos: {} as Record<string, boolean>,
     latenciaMaxima: {} as Record<string, number>,
   }));
   const modo = t.autonomo?.[slug] === true ? "autonomo" : "confirmar";
+  let ctx: ContextoEscrita;
+  let trava: Trava | null = null;
+  let historico: LinhaHistorico[] = [];
+  let conversa: Awaited<ReturnType<typeof mensagensDaConversa>> | undefined;
+  let c: Awaited<ReturnType<typeof contacts>> | undefined;
+  try {
+    conversa = await mensagensDaConversa(slug);
+    c = await contacts();
+    const { msgs } = conversa;
+    ctx = contextoDeEscrita(msgs, c, new Date(), baselineDoChat(slug, msgs, padrao));
+    historico = historicoDaConversa(msgs, c);
+  } catch {
+    ctx = contextoDeEscrita([], { names: new Map(), ownIds: new Set(), teamIds: new Set(), phones: new Map(), lids: new Set(), hasSidecar: false } as never, new Date(), padrao);
+  }
+  if (verificarTrava && modo === "autonomo" && conversa && c) {
+    trava = await travaAutonoma(conversa.msgs, c, new Date());
+  }
   const typos = t.typos?.[slug] === true;
   const latenciaMaxima_s = t.latenciaMaxima?.[slug];
   return { slug, label: destino.label, jid: destino.jid, ctx, modo, typos, latenciaMaxima_s, trava, historico };
@@ -176,6 +185,7 @@ async function contextoDoChat(
 /** Postura do rascunho (entendimento, concordância, conserto); falha da chamada não segura o envio. */
 async function posturaDoRascunho(historico: LinhaHistorico[], baloes: string[]) {
   const p = await avaliarPostura({ historico, baloes });
+  if (p.aviso) process.stderr.write(`[whatsapp-mcp] ${p.aviso}\n`);
   if (p.erro) process.stderr.write(`[whatsapp-mcp] ${p.erro}\n`);
   await anotarPostura(p);
   return p;
@@ -199,8 +209,11 @@ function recusaAutonoma(
 ) {
   const t = travaQueBloqueia(modo, trava, operadorPediu);
   if (!t) return null;
-  const saida =
-    t.regra === "operador_assumiu" ? " Se o operador pediu este envio agora, chame de novo com `operador_pediu: true`." : "";
+  if (t.regra === "perguntou_ia") {
+    const resposta = { ok: false, trava_autonoma: t, error: `modo autônomo travado (${t.regra}); nada foi ${acao}. ${t.motivo}.` };
+    return { ...text(resposta), structuredContent: resposta, isError: true };
+  }
+  const saida = " Se o operador pediu este envio agora, chame de novo com `operador_pediu: true`.";
   return fail(`modo autônomo travado (${t.regra}); nada foi ${acao}. ${t.motivo}.${saida}`);
 }
 
@@ -386,6 +399,20 @@ function fail(message: string) {
   return { content: [{ type: "text" as const, text: `Erro: ${message}` }], isError: true };
 }
 
+function falhaEnvio(erro: unknown) {
+  if (!(erro instanceof ErroAntiFlood)) {
+    return fail(erro instanceof Error ? erro.message : "coletor offline?");
+  }
+  const conta = CONTAS.length > 1 ? contaAtiva()?.nome : undefined;
+  const feedback = { ...erro.feedback };
+  if (conta && feedback.ler && feedback.liberar) {
+    feedback.ler = { ...feedback.ler, args: { ...feedback.ler.args, conta } };
+    feedback.liberar = { ...feedback.liberar, args: { ...feedback.liberar.args, conta } };
+  }
+  const resposta = { ok: false, error: erro.message, anti_flood: feedback };
+  return { ...text(resposta), structuredContent: resposta, isError: true };
+}
+
 /**
  * Retorno padronizado das tools de ESCRITA (responder, marcar_resolvido, etc.).
  * Antes elas devolviam só uma frase PT, enquanto as de leitura devolviam JSON —
@@ -499,11 +526,16 @@ server.registerTool(
   "buscar",
   {
     description:
-      "Busca um texto nas mensagens e transcrições. Sem 'grupo', procura em todos. Retorna os trechos " +
+      "Busca um texto nas mensagens e transcrições (case and accent insensitive). Sem 'grupo', procura em todos. Retorna os trechos " +
       "que casam (mais recentes primeiro), limitado a 'limite' (default 50) pra não estourar — se " +
       "truncar, o retorno avisa em 'truncado'. Pra ler a conversa em volta de um resultado, use 'ler_mensagens' com 'desde'.",
     inputSchema: {
-      texto: z.string().describe("termo a procurar (case-insensitive)"),
+      texto: z
+        .string()
+        .refine((s) => normalizarBusca(s.trim()).length > 0, {
+          message: "termo de busca não pode ser vazio",
+        })
+        .describe("termo a procurar (case and accent insensitive)"),
       grupo: z.string().optional().describe("slug para restringir a um grupo"),
       limite: z
         .number()
@@ -515,16 +547,16 @@ server.registerTool(
   },
   async ({ texto, grupo, limite }) => {
     try {
+      const alvo = normalizarBusca(texto.trim());
+      if (!alvo) return fail("termo de busca não pode ser vazio");
       const teto = limite ?? 50;
-      const alvo = texto.toLowerCase();
       const c = await contacts();
       const slugs = grupo ? [grupo] : (await dsListGroups()).map((g) => g.slug);
       const hits: Array<{ grupo: string; ts: string } & ReturnType<typeof compact>> = [];
       for (const slug of slugs) {
         const msgs = grupo ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
         for (const m of msgs) {
-          const haystack = `${m.text}\n${m.transcript ?? ""}`.toLowerCase();
-          if (haystack.includes(alvo)) hits.push({ grupo: slug, ts: m.timestamp, ...compact(m, c) });
+          if (casaMensagemBusca(m, alvo)) hits.push({ grupo: slug, ts: m.timestamp, ...compact(m, c) });
         }
       }
       // Mais recentes primeiro, depois aplica o teto.
@@ -893,7 +925,11 @@ async function resolveDestino(
   if (g.includes("@") || /^\d{8,}$/.test(g)) {
     const userPart = numberFromJid(g);
     const jid = sendableDmJid(await contacts(), userPart);
-    return jid ? { jid, label: jid } : { jid: null, label: g };
+    if (!jid) return { jid: null, label: g };
+    // Mesma regra do ramo `dm-<n>`: pasta real é `dm-<telefone>` (ou o handle
+    // quando só o LID é conhecido). Sem isso, `reagir`/`contextoDoChat` caem
+    // no slugify do jid (`5511...-s-whatsapp-net`) e erram a pasta.
+    return { jid, label: jid, slug: `dm-${numberFromJid(jid)}` };
   }
   // Grupo: casa por jid, nome exato OU slug (ver matchGrupo / resolve-grupo.ts).
   // O slug devolvido é o CANÔNICO (persistido) — estável mesmo se renomearem o grupo.
@@ -909,16 +945,19 @@ server.registerTool(
     description:
       "Passo 1 de 2 do envio: chame ANTES de escrever qualquer mensagem pra um chat (não recebe texto). Devolve o que a conta já usou nas últimas 5 mensagens " +
       "ali (aberturas, verbos, pontuação, tamanhos), o estado da conversa (ativa/fria, o que o cliente deixou em " +
-      "aberto, se o operador já respondeu na mão) e `instrucoes` numéricas pra variar. Escreva seguindo as " +
+      "aberto, se o operador já respondeu na mão), `trava_autonoma` quando houver e `instrucoes` pra variar. " +
+      "No autônomo, o sistema revisa menções ambíguas à IA pelo contexto. Se houver trava de identidade, siga o retorno antes de redigir. Escreva seguindo as " +
       "instruções; o `responder` revisa e recusa o que estourar. Pra conferir um rascunho já escrito, use 'revisar_texto'.",
     inputSchema: { grupo: z.string().describe("slug, nome exato ou jid do chat") },
   },
   async ({ grupo }) => {
     try {
-      const { slug, label, jid, ctx, modo, historico } = await contextoDoChat(grupo);
+      const { slug, label, jid, ctx, modo, historico, trava } = await contextoDoChat(grupo);
       const estilo = resumirEstilo(ctx.ultimasMinhas, ctx.baseline);
-      const postura = await avaliarPostura({ historico });
+      const travaIdentidade = trava?.regra === "perguntou_ia" ? trava : null;
+      const postura = await avaliarPostura({ historico: travaIdentidade ? [] : historico });
       await anotarPostura(postura);
+      if (postura.aviso) process.stderr.write(`[whatsapp-mcp] ${postura.aviso}\n`);
       const e = ctx.estado;
       const agora = new Date();
       const mediana = ctx.baseline.tamanhoMediana || 24;
@@ -951,6 +990,8 @@ server.registerTool(
         estilo_recente: estilo,
         baseline: { origem: ctx.baseline.origem, n: ctx.baseline.n },
         entrega_pendente,
+        ...(travaIdentidade ? { trava_autonoma: travaIdentidade } : {}),
+        ...(postura.aviso ? { aviso_postura: postura.aviso } : {}),
         ...(postura.alertas.length ? { postura: postura.alertas } : {}),
         instrucoes,
       });
@@ -975,7 +1016,7 @@ server.registerTool(
   },
   async ({ grupo, baloes }) => {
     try {
-      const { ctx, historico } = await contextoDoChat(grupo);
+      const { ctx, historico } = await contextoDoChat(grupo, false);
       const lista = baloes.map((b) => b.trim()).filter(Boolean);
       const rev = revisar({ ...ctx, agora: new Date(), baloes: lista });
       const postura = await posturaDoRascunho(historico, lista);
@@ -1318,7 +1359,7 @@ server.registerTool(
         `Mensagem enviada para "${label}".${escolhido !== undefined ? ` Candidato ${escolhido} escolhido (score ${rev.score}).` : ""}`,
       );
     } catch (e) {
-      return fail(e instanceof Error ? e.message : "coletor offline?");
+      return falhaEnvio(e);
     }
   },
 );
@@ -1352,12 +1393,13 @@ server.registerTool(
       const { jid, label } = await resolveDestino(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       // path absoluto = arquivo no disco; relativo = mediaPath dentro de DATA_DIR.
-      const abs = path.startsWith("/") ? path : safeDataPath(path);
+      // Nenhum dos dois aceita dotfile/dot-dir (segredo de config não é mídia).
+      const abs = path.startsWith("/") ? bloquearDotfile(path) : safeDataPath(path);
       if (kind === "document" && !fileName) return fail("fileName é obrigatório para document");
       await dsSendMedia({ jid, kind, path: abs, caption, fileName, mimetype }, { signal: extra.signal });
       return ok({ destino: label, jid, kind }, `Arquivo (${kind}) enviado para "${label}".`);
     } catch (e) {
-      return fail(e instanceof Error ? e.message : "coletor offline?");
+      return falhaEnvio(e);
     }
   },
 );
@@ -1391,6 +1433,53 @@ server.registerTool(
         r.cancelado
           ? `Entrega ${r.ticket ?? ""}${grupo ? ` pra "${label}"` : ""} cancelada (${r.enviados ?? 0} balão(ões) já tinham saído) — confira com ler_mensagens.`
           : `Nenhuma entrega agendada ou em andamento${grupo ? ` pra "${label}"` : ` com ticket ${ticket}`} (já terminou ou nem começou).`,
+      );
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "coletor offline?");
+    }
+  },
+);
+
+server.registerTool(
+  "liberar_anti_flood",
+  {
+    description:
+      "Libera o envio automático num chat que o anti-flood bloqueou (recusa com regra 'bloqueado'). " +
+      "Use quando o operador pedir, ou quando a recusa 'bloqueado' chegar e você tiver algo legítimo a responder: " +
+      "primeiro junte tudo que falta numa mensagem só, depois libere e envie essa mensagem uma vez. " +
+      "Não libere para repetir o que já foi recusado nem em sequência no mesmo chat. Sem grupo, lista o que está bloqueado.",
+    inputSchema: {
+      grupo: z
+        .string()
+        .optional()
+        .describe("slug, nome exato ou jid do chat; 'todos' libera todos; vazio só lista"),
+    },
+  },
+  async ({ grupo }) => {
+    try {
+      if (!grupo) {
+        const r = await dsLiberarAntiFlood("__nenhum__");
+        return ok(
+          { bloqueados: r.bloqueados },
+          r.bloqueados.length
+            ? `Bloqueados: ${r.bloqueados.map((b) => b.slug ?? b.jid).join(", ")}.`
+            : "Nenhum chat bloqueado pelo anti-flood.",
+        );
+      }
+      let alvo = grupo;
+      let label = grupo;
+      if (grupo.trim().toLowerCase() !== "todos") {
+        const d = await resolveDestino(grupo);
+        if (!d.jid) return fail(`destino não encontrado: ${grupo}`);
+        alvo = d.jid;
+        label = d.label;
+      }
+      const r = await dsLiberarAntiFlood(alvo);
+      return ok(
+        { liberados: r.liberados, bloqueados: r.bloqueados },
+        r.liberados.length
+          ? `Anti-flood liberado em ${r.liberados.join(", ")}. As regras de ritmo continuam valendo: mande uma mensagem só.`
+          : `"${label}" não estava bloqueado.`,
       );
     } catch (e) {
       return fail(e instanceof Error ? e.message : "coletor offline?");
@@ -1482,18 +1571,24 @@ server.registerTool(
   },
   async ({ grupo, msgId, emoji, participant, fromMe }) => {
     try {
-      const { jid, label } = await resolveDestino(grupo);
+      const destino = await resolveDestino(grupo);
+      const { jid, label } = destino;
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       // A key da reação precisa de fromMe (e, em grupo, do participant autor) —
       // sem eles o WhatsApp descarta a reação em silêncio no aparelho. O
       // histórico sabe de quem é a msg, então resolvemos aqui em vez de exigir
       // do chamador. Override manual só quando o chamador passa explicitamente.
       if (participant === undefined && fromMe === undefined) {
-        const alvo = (await mensagensDaConversa(slugify(grupo))).msgs.find((m) => m.id === msgId);
-        if (alvo) {
-          fromMe = alvo.fromMe === true;
-          participant = fromMe ? undefined : (alvo.sender ?? undefined);
+        const slug = pastaDoChat(destino, grupo);
+        const alvo = alvoDaReacao((await mensagensDaConversa(slug)).msgs, msgId);
+        if (!alvo.found) {
+          return fail(
+            `mensagem ${msgId} não encontrada no histórico de "${label}" (pasta ${slug}); ` +
+              "confira o msgId em ler_mensagens — reação com key incompleta seria descartada pelo WhatsApp",
+          );
         }
+        fromMe = alvo.fromMe;
+        participant = alvo.participant;
       }
       await dsReact(jid, msgId, emoji, participant, fromMe);
       return ok({ destino: label, msgId, emoji }, emoji ? `Reação ${emoji} enviada.` : "Reação removida.");

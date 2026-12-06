@@ -8,7 +8,7 @@ export type FuncaoIA = 'copiloto' | 'rascunho' | 'postura' | 'departamento' | 'v
 
 export const FUNCOES_IA: FuncaoIA[] = ['copiloto', 'rascunho', 'postura', 'departamento', 'video', 'transcricao', 'orcamento'];
 
-export const URL_9ROUTER_PADRAO = 'http://100.115.118.6:20128/v1';
+export const URL_9ROUTER_PADRAO = 'http://localhost:20128/v1';
 
 export interface ConfigIA {
   baseUrl: string;

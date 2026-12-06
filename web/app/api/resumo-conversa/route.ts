@@ -32,9 +32,10 @@ export async function POST(req: Request) {
   const slug = typeof corpo.slug === "string" ? corpo.slug : "";
   if (!slugValido(slug)) return NextResponse.json({ error: "slug inválido" }, { status: 400 });
   try {
-    await resumirConversa(slug);
-    const { resumo, historico } = await lerHistoricoDaConversa(slug);
-    return NextResponse.json({ slug, resumo, historico });
+    const { canonico } = await resolverIrmaosDm(slug);
+    await resumirConversa(canonico);
+    const { resumo, historico } = await lerHistoricoDaConversa(canonico);
+    return NextResponse.json({ slug: canonico, resumo, historico });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "não resumiu" }, { status: 502 });
   }

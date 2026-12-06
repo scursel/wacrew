@@ -140,13 +140,18 @@ export async function classificarFotos(
 }
 
 let rodando = false;
+let ultimaRodada = 0;
+/** Não martela o 9router: a tela refresca a cada 15 s, mas a classificação roda no máximo 1x por minuto. */
+const COOLDOWN_MS = 60_000;
 
 /** Dispara uma rodada em segundo plano; se já tem uma rodando, não faz nada. */
 export function dispararClassificacao(candidatos: CandidatoVisao[]): void {
   // Desligado por padrão: manda fotos para um modelo externo. Liga com WAC_ORCAMENTO_VISAO=1.
   if (process.env.WAC_ORCAMENTO_VISAO !== '1') return;
   if (rodando || !candidatos.length) return;
+  if (Date.now() - ultimaRodada < COOLDOWN_MS) return;
   rodando = true;
+  ultimaRodada = Date.now();
   classificarFotos(candidatos)
     .catch((e) => console.warn(`[orcamento] ${e instanceof Error ? e.message : String(e)}`))
     .finally(() => {

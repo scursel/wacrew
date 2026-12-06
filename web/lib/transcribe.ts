@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { BATCH_LIMIT, selectBatch } from "./batch-select";
@@ -17,6 +18,8 @@ const MLX_BIN = process.env.WAC_MLX_WHISPER ?? "mlx_whisper";
 const SERVICE_URL = `http://127.0.0.1:${process.env.WAC_TRANSCRIBE_PORT ?? "4320"}`;
 const BASE_OPENROUTER = "https://openrouter.ai/api/v1";
 const OR_MODEL = process.env.TRANSCRIBE_OPENROUTER_MODEL ?? "elevenlabs/scribe-v2";
+/** STT em nuvem não aceita arquivo gigante: recusa antes de ler em RAM. */
+const LIMITE_STT_BYTES = 25 * 1024 * 1024;
 
 type Backend = "mlx" | "openrouter";
 
@@ -52,8 +55,16 @@ async function viaNuvem(absPath: string, language: string): Promise<string> {
     );
   }
 
-  const buf = await readFile(absPath);
   const format = (extname(absPath).slice(1) || "ogg").toLowerCase();
+  if (format === "mp4" || format === "gif") {
+    throw new Error(`transcrição (STT) aceita áudio, não vídeo bruto .${format}; use assistir_video para vídeo`);
+  }
+  const tamanho = (await stat(absPath)).size;
+  if (tamanho > LIMITE_STT_BYTES) {
+    throw new Error(`áudio acima do limite de ${Math.round(LIMITE_STT_BYTES / (1024 * 1024))} MB para transcrição`);
+  }
+
+  const buf = await readFile(absPath);
   const form = new FormData();
   form.append("file", new Blob([buf]), `audio.${format}`);
   form.append("model", destino.modelo);
@@ -89,6 +100,7 @@ async function viaService(absPath: string, model: string, language: string): Pro
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path: absPath, model, language }),
+    signal: AbortSignal.timeout(30_000),
   });
   const data = (await res.json()) as { text?: string; error?: string };
   if (!res.ok || typeof data.text !== "string") {
@@ -103,29 +115,44 @@ function viaCli(mediaAbsPath: string, model: string, language: string): Promise<
     const tmp = await mkdtemp(join(tmpdir(), "wac-tx-"));
     try {
       await new Promise<void>((resolve, reject) => {
-        const child = spawn(
-          MLX_BIN,
-          [
-            mediaAbsPath,
-            "--model", model,
-            "--language", language,
-            "--task", "transcribe",
-            "-f", "txt",
-            "-o", tmp,
-            "--output-name", "out",
-          ],
-          { env: { ...process.env, PATH: binPath() }, stdio: ["ignore", "ignore", "pipe"] },
-        );
         let stderr = "";
-        child.stderr.on("data", (c) => {
+        let child: ReturnType<typeof spawn>;
+        const timeout = setTimeout(() => {
+          child?.kill();
+          reject(new Error("mlx_whisper demorou demais (timeout)"));
+        }, 60_000);
+        try {
+          child = spawn(
+            MLX_BIN,
+            [
+              mediaAbsPath,
+              "--model", model,
+              "--language", language,
+              "--task", "transcribe",
+              "-f", "txt",
+              "-o", tmp,
+              "--output-name", "out",
+            ],
+            { env: { ...process.env, PATH: binPath() }, stdio: ["ignore", "ignore", "pipe"] },
+          );
+        } catch (err) {
+          clearTimeout(timeout);
+          reject(err);
+          return;
+        }
+        child.stderr?.on("data", (c) => {
           stderr += String(c);
         });
-        child.on("error", reject);
-        child.on("close", (code) =>
+        child.on("error", (err) => {
+          clearTimeout(timeout);
+          reject(err);
+        });
+        child.on("close", (code) => {
+          clearTimeout(timeout);
           code === 0
             ? resolve()
-            : reject(new Error(`mlx_whisper saiu com código ${code}: ${stderr.slice(-300)}`)),
-        );
+            : reject(new Error(`mlx_whisper saiu com código ${code}: ${stderr.slice(-300)}`));
+        });
       });
       return (await readFile(join(tmp, "out.txt"), "utf8")).trim();
     } finally {
@@ -200,21 +227,43 @@ export function mediaPathPorId(
 }
 
 /**
- * Transcreve uma mídia (ou devolve do cache) e grava o sidecar. Serializada.
+ * Transcreve uma mídia (ou devolve do cache) e grava o sidecar. A nuvem (STT)
+ * NÃO entra na fila serial do MLX: um timeout do 9router não pode travar as
+ * transcrições locais. O MLX continua serializado (o modelo morno é único).
  */
 export function transcribe(slug: string, mediaPath: string): Promise<string> {
-  return enqueue(async () => {
-    const sidecar = transcriptPathFor(slug, mediaPath);
-    const hit = await cached(sidecar);
-    if (hit !== null) return hit;
+  const sidecar = transcriptPathFor(slug, mediaPath);
+  return pickBackend() === "openrouter"
+    ? transcreverNuvem(slug, mediaPath, sidecar)
+    : enqueue(() => transcreverMlx(slug, mediaPath, sidecar));
+}
 
-    const { model, language } = await readSettings();
-    const text = await runTranscription(await ensureLocalMedia(mediaPath), model, language);
-    await mkdir(dirname(sidecar), { recursive: true });
-    await writeFile(sidecar, `${text}\n`, "utf8");
-    await publicarTranscricao(slug, mediaPath, text);
-    return text;
-  });
+async function transcreverNuvem(slug: string, mediaPath: string, sidecar: string): Promise<string> {
+  const hit = await cached(sidecar);
+  if (hit !== null) return hit;
+  const { language } = await readSettings();
+  const text = await runTranscription(await ensureLocalMedia(mediaPath), "", language);
+  await gravarSidecar(sidecar, text);
+  await publicarTranscricao(slug, mediaPath, text);
+  return text;
+}
+
+async function transcreverMlx(slug: string, mediaPath: string, sidecar: string): Promise<string> {
+  const hit = await cached(sidecar);
+  if (hit !== null) return hit;
+  const { model, language } = await readSettings();
+  const text = await runTranscription(await ensureLocalMedia(mediaPath), model, language);
+  await gravarSidecar(sidecar, text);
+  await publicarTranscricao(slug, mediaPath, text);
+  return text;
+}
+
+/** Sidecar em tmp + rename: leitor concorrente nunca vê arquivo pela metade. */
+async function gravarSidecar(sidecar: string, text: string): Promise<void> {
+  await mkdir(dirname(sidecar), { recursive: true });
+  const tmp = `${sidecar}.${randomUUID()}.tmp`;
+  await writeFile(tmp, `${text}\n`, "utf8");
+  await rename(tmp, sidecar);
 }
 
 export interface BatchResult {
@@ -225,6 +274,8 @@ export interface BatchResult {
   /** Mídias que já tinham transcrição local: não ocupam vaga do lote; em modo
    *  remoto o texto é (re)publicado na nuvem pra ela parar de listá-las. */
   emCache: string[];
+  /** Erros agregados dos itens que falharam (não engole mais em silêncio). */
+  erros: string[];
 }
 
 /**
@@ -261,12 +312,14 @@ export async function transcribeBatch(
   await Promise.allSettled(processar.filter((mp) => !locais.has(mp)).map((mp) => ensureLocalMedia(mp)));
 
   const textos: Array<[string, string]> = [];
+  const erros: string[] = [];
   for (const mp of processar) {
     try {
       textos.push([mp, await transcribe(slug, mp)]);
-    } catch {
-      // ignora falha de um item; segue os demais
+    } catch (e) {
+      // segue os demais, mas reporta o erro no final em vez de sumir com ele.
+      erros.push(`${mp}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  return { textos, restantes, emCache };
+  return { textos, restantes, emCache, erros };
 }

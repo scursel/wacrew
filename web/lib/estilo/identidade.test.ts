@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Contacts } from "../contacts";
 import type { MessageView } from "../data";
 import {
@@ -10,6 +10,7 @@ import {
   travaQueBloqueia,
   travaAutonoma,
 } from "./identidade";
+import { revisarMencoesIa } from "./revisao-identidade";
 
 const contatos: Contacts = {
   names: new Map([["5511000000001", "Fulano Silva"]]),
@@ -154,37 +155,93 @@ describe("perguntaSeEhIa", () => {
 });
 
 describe("travaAutonoma", () => {
-  it("trava quando o operador respondeu na mão há pouco (áudio conta)", () => {
+  it("trava quando o operador respondeu na mão há pouco (áudio conta)", async () => {
     const msgs = [msg({ de: "cliente", text: "tudo certo?", ts: T(20) }), msg({ de: "eu", type: "audio", origem: "celular", ts: T(35) })];
-    expect(travaAutonoma(msgs, contatos, agora)?.regra).toBe("operador_assumiu");
+    expect(await travaAutonoma(msgs, contatos, agora)).toMatchObject({ regra: "operador_assumiu" });
   });
 
-  it("envio de alguém da equipe pelo painel também conta como na mão", () => {
+  it("envio de alguém da equipe pelo painel também conta como na mão", async () => {
     const msgs = [msg({ de: "eu", text: "já vejo", origem: "coletor", ator: "painel", ts: T(38) })];
-    expect(travaAutonoma(msgs, contatos, agora)?.regra).toBe("operador_assumiu");
+    expect(await travaAutonoma(msgs, contatos, agora)).toMatchObject({ regra: "operador_assumiu" });
   });
 
-  it("não trava pelo que o próprio agente mandou", () => {
+  it("não trava pelo que o próprio agente mandou", async () => {
     const msgs = [msg({ de: "cliente", text: "oi", ts: T(30) }), msg({ de: "eu", text: "opa", origem: "coletor", ts: T(35) })];
-    expect(travaAutonoma(msgs, contatos, agora)).toBeNull();
+    expect(await travaAutonoma(msgs, contatos, agora)).toBeNull();
   });
 
-  it("trava quando o contato perguntou se é IA e o operador não respondeu depois", () => {
+  it("trava imediatamente uma pergunta direta de identidade", async () => {
     const msgs = [msg({ de: "eu", text: "pronto", origem: "coletor", ts: T(5) }), msg({ de: "cliente", text: "tá falando comigo por ia né", ts: T(10) })];
-    const t = travaAutonoma(msgs, contatos, agora);
-    expect(t?.regra).toBe("perguntou_ia");
-    // o aviso do alertar_chat depende do notificador local; o motivo não amarra o canal
+    const revisar = vi.fn<typeof revisarMencoesIa>();
+    const t = await travaAutonoma(msgs, contatos, agora, revisar);
+    expect(t).toMatchObject({ regra: "perguntou_ia", revisao_identidade: "suspeita", mensagem_id: msgs[1].id });
+    expect(revisar).not.toHaveBeenCalled();
     expect(t?.motivo).toMatch(/chame o operador/);
     expect(t?.motivo).not.toMatch(/alertar_chat/);
   });
 
-  it("libera depois que o operador respondeu na mão e a janela passou", () => {
+  it("libera depois que o operador respondeu na mão e a janela passou", async () => {
     const msgs = [
       msg({ de: "cliente", text: "tá falando comigo por ia né", ts: T(0) }),
       msg({ de: "eu", type: "audio", origem: "celular", ts: T(2) }),
       msg({ de: "cliente", text: "blz", ts: T(20) }),
     ];
-    expect(travaAutonoma(msgs, contatos, agora)).toBeNull();
+    expect(await travaAutonoma(msgs, contatos, agora)).toBeNull();
+  });
+
+  it("deixa seguir uma menção de trabalho sem chamar o modelo", async () => {
+    const revisar = vi.fn<typeof revisarMencoesIa>();
+    const msgs = [msg({ de: "cliente", text: "precisamos integrar inteligência artificial no site", ts: T(30) })];
+    expect(await travaAutonoma(msgs, contatos, agora, revisar)).toBeNull();
+    expect(revisar).not.toHaveBeenCalled();
+  });
+
+  it("usa a conversa recente para voltar sozinha quando o próprio contato esclarece a referência", async () => {
+    const anterior = msg({ de: "eu", text: "o formulário já está no ar", ts: T(29) });
+    const ambiguo = msg({ de: "cliente", text: "isso é um bot?", ts: T(30) });
+    const esclarecimento = msg({ de: "cliente", text: "tô falando do formulário do site", ts: T(31) });
+    const fetchFn = vi.fn<typeof fetch>(async (_url, init) => {
+      const corpo = JSON.parse(String(init?.body));
+      const [caso] = JSON.parse(corpo.messages[1].content);
+      expect(caso.alvo.texto).toBe(ambiguo.text);
+      expect(caso.contexto[0]).toMatchObject({ autor: "conta", momento: "antes", texto: anterior.text });
+      const confirmacao = caso.contexto.find((linha: { momento: string }) => linha.momento === "depois");
+      if (confirmacao) {
+        expect(confirmacao).toMatchObject({ autor: "contato", texto: esclarecimento.text });
+      }
+      return Response.json({ choices: [{ message: { content: JSON.stringify({
+        vereditos: [confirmacao ? "outro_assunto" : "inconclusiva"],
+      }) } }] });
+    });
+    const revisar: typeof revisarMencoesIa = (ordem, indices) => revisarMencoesIa(ordem, indices, { chave: "fixture", fetchFn });
+    expect(await travaAutonoma([anterior, ambiguo], contatos, agora, revisar)).toMatchObject({
+      regra: "perguntou_ia", revisao_identidade: "inconclusiva", mensagem_id: ambiguo.id,
+    });
+    expect(await travaAutonoma([anterior, ambiguo, esclarecimento], contatos, agora, revisar)).toBeNull();
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("continua travado se outra menção recente for sobre um assunto diferente", async () => {
+    const suspeita = msg({ de: "cliente", text: "essa resposta parece ter sido escrita pelo ChatGPT", ts: T(28) });
+    const tecnica = msg({ de: "cliente", text: "você é responsável pelo projeto de IA?", ts: T(30) });
+    const revisar = vi.fn<typeof revisarMencoesIa>().mockResolvedValue(["outro_assunto", "suspeita"]);
+    expect(await travaAutonoma([suspeita, tecnica], contatos, agora, revisar)).toMatchObject({
+      regra: "perguntou_ia", revisao_identidade: "suspeita", mensagem_id: suspeita.id,
+    });
+  });
+
+  it("mantém a revisão pendente quando não consegue uma conclusão válida", async () => {
+    const msgs = [msg({ de: "cliente", text: "isso é bot?", ts: T(30) })];
+    for (const resposta of [
+      new Response("", { status: 503 }),
+      Response.json({ choices: [{ message: { content: '{"vereditos":["destrave"]}' } }] }),
+    ]) {
+      const revisar: typeof revisarMencoesIa = (ordem, indices) =>
+        revisarMencoesIa(ordem, indices, { chave: "fixture", fetchFn: async () => resposta });
+      expect(await travaAutonoma(msgs, contatos, agora, revisar)).toMatchObject({
+        regra: "perguntou_ia", revisao_identidade: "inconclusiva",
+      });
+    }
   });
 });
 
