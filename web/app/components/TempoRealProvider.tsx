@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 export type TipoEventoTempoReal = "message" | "entrega" | "reaction" | "receipt" | "edit" | "delete" | "atribuicao";
 
@@ -55,15 +55,20 @@ export function ProvedorTempoReal({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const value: ContextoTempoReal = {
-    ativo,
-    assinar(fn) {
-      listenersRef.current.add(fn);
-      return () => {
-        listenersRef.current.delete(fn);
-      };
-    },
-  };
+  // Valor estável: sem isso, cada render do provedor trocava a referência e re-renderizava
+  // todos os consumidores (e reassinava o SSE em quem usa `assinar` nas dependências).
+  const value = useMemo<ContextoTempoReal>(
+    () => ({
+      ativo,
+      assinar(fn) {
+        listenersRef.current.add(fn);
+        return () => {
+          listenersRef.current.delete(fn);
+        };
+      },
+    }),
+    [ativo],
+  );
 
   return <TempoRealCtx.Provider value={value}>{children}</TempoRealCtx.Provider>;
 }
