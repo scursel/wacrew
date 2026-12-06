@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { env } from '../config/env.js';
 import type { MetaEnvio, OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
@@ -127,6 +127,20 @@ function parseOutboundMedia(
   // Sem isso, qualquer processo local que alcance :4310 exfiltraria arquivo arbitrário.
   if (!isWithin(path, allowedDirs)) return { error: 'path fora do diretório permitido' };
   if (!existsSync(path)) return { error: `arquivo não encontrado: ${path}` };
+  const dataDir = allowedDirs[0];
+  if (dataDir) {
+    const oculto = (root: string, target: string) => {
+      const rel = relative(root, target);
+      return rel !== '' && !rel.startsWith(`..${sep}`) && rel !== '..' &&
+        rel.split(sep).some((part) => part.startsWith('.'));
+    };
+    if (oculto(dataDir, resolve(path)) || oculto(realpathSync(dataDir), realpathSync(path))) {
+      return { error: 'arquivos ocultos do diretório de dados não são permitidos' };
+    }
+  }
+  if (!isWithin(realpathSync(path), allowedDirs.map((dir) => {
+    try { return realpathSync(dir); } catch { return dir; }
+  }))) return { error: 'path fora do diretório permitido' };
   switch (kind) {
     case 'image':
       return { media: { kind: 'image', path, caption } };
