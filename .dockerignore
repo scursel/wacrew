@@ -8,8 +8,13 @@ auth
 groups.config.json
 **/.env
 **/.env.local
+**/.env.*
 *.log
 .DS_Store
 scratchpad
 docs/superpowers
 .commandcode
+.worktrees/
+.orca/
+.mcp.json
+.memoria/

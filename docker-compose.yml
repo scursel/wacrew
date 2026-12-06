@@ -36,7 +36,7 @@ services:
     volumes:
       - wacrew-data:/data
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost:3000/login"]
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:3000/login && curl -fsS -o /dev/null http://127.0.0.1:4310/health"]
       interval: 30s
       timeout: 5s
       start_period: 60s

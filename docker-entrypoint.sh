@@ -16,8 +16,8 @@ if [ -n "$TS_AUTHKEY" ]; then
   tailscale --socket=/var/run/tailscale/tailscaled.sock up \
     --authkey="$TS_AUTHKEY" --hostname=wa-painel --accept-dns=false \
     || echo "[ts] AVISO: 'up' falhou (key inválida/expirada?)."
-  echo "[ts] expondo o painel (porta 8080) na tailnet via HTTPS..."
-  tailscale --socket=/var/run/tailscale/tailscaled.sock serve --bg 8080 \
+  echo "[ts] expondo o painel (porta ${PORT:-3000}) na tailnet via HTTPS..."
+  tailscale --socket=/var/run/tailscale/tailscaled.sock serve --bg "${PORT:-3000}" \
     || echo "[ts] AVISO: 'serve' falhou — habilite HTTPS Certificates + MagicDNS na tailnet."
   tailscale --socket=/var/run/tailscale/tailscaled.sock status 2>&1 | head -5 || true
 fi
