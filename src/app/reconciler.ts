@@ -204,7 +204,7 @@ export class Reconciler {
           const tail = await this.lerTail(dir.name);
           const lastJid = [...tail].reverse().find((record) => record.groupJid)?.groupJid;
           const lastPhone = lastJid?.endsWith('@lid')
-            ? this.deps.phoneOf(lastJid.split('@')[0] ?? '')
+            ? this.deps.phoneOf((lastJid.split('@')[0] ?? '').split(':')[0] ?? '')
             : null;
           const jid = lastPhone
             ? `${lastPhone}@s.whatsapp.net`

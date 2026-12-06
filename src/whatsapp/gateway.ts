@@ -60,6 +60,7 @@ import type {
   ReceiptStatus,
 } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
+import { RecusaEnvio } from '../humano/fila-core.js';
 import type { Passo } from '../humano/plano.js';
 import { dormir as dormirAbortavel } from '../humano/tempo.js';
 import { baileysLogger, logger } from '../logger.js';
@@ -80,6 +81,7 @@ import {
   toMillis,
 } from './mapper.js';
 import { MIME_BY_EXT } from './mime.js';
+import { lerOndas } from './ondas.js';
 
 type ConnectionUpdate = BaileysEventMap['connection.update'];
 type MessagesUpsert = BaileysEventMap['messages.upsert'];
@@ -118,7 +120,7 @@ const MAX_SEEN_IDS = 50_000;
 /** Reenvio é pedido segundos ou minutos depois do envio: guardar o recente basta. */
 const MAX_ENVIADAS_RECENTES = 1000;
 /** Mensagens recebidas lembradas por chat (pra citar no envio). */
-const MAX_RECEBIDAS_POR_CHAT = 50;
+const MAX_RECEBIDAS_POR_CHAT = 400;
 /** Reconexão: backoff exponencial com teto. */
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30_000;
@@ -456,9 +458,13 @@ export class BaileysGateway implements WhatsAppGateway {
 
   private resolveQuoted(jid: string, quotedId?: string): WAMessage | undefined {
     if (!quotedId) return undefined;
-    const recente = this.recebidasRecentes.get(jid)?.find((m) => m.key.id === quotedId);
-    if (recente) return recente;
-    return { key: { remoteJid: jid, id: quotedId } } as WAMessage;
+    const alvo = isDirectJid(jid) ? this.canonicalSlug(jid) : jid;
+    for (const [chat, mensagens] of this.recebidasRecentes) {
+      if ((isDirectJid(chat) ? this.canonicalSlug(chat) : chat) !== alvo) continue;
+      const recente = mensagens.find((m) => m.key.id === quotedId);
+      if (recente) return recente;
+    }
+    throw new RecusaEnvio('A mensagem a citar não está no histórico recente deste chat.');
   }
 
   async sendText(
@@ -510,9 +516,10 @@ export class BaileysGateway implements WhatsAppGateway {
     }
     const oggPath = await toOggOpus(media.path);
     try {
+      const ondas = await lerOndas(oggPath);
       const sent = await this.sock.sendMessage(
         jid,
-        toMessageContent({ ...media, path: oggPath }),
+        { ...toMessageContent({ ...media, path: oggPath }), ...ondas },
         opts,
       );
       this.echoSent(jid, sent, meta);
@@ -923,7 +930,7 @@ export class BaileysGateway implements WhatsAppGateway {
     if (jid.endsWith('@lid')) {
       const phone = alt?.endsWith('@s.whatsapp.net')
         ? alt.split('@')[0]?.split(':')[0]
-        : this.contacts.phoneOf(jid.split('@')[0] ?? '');
+        : this.contacts.phoneOf((jid.split('@')[0] ?? '').split(':')[0] ?? '');
       if (phone) return `dm-${phone}`;
     }
     return resolveConversation(jid, this.groups.get(jid) ?? jid, null).conversationSlug;

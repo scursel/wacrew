@@ -92,36 +92,26 @@ export class ContactStore {
     const name = obs.name?.trim() || undefined;
     if (!lid && !phone) return;
 
-    // Acha uma chave canônica já existente por qualquer alias.
-    const existingKey =
-      (phone && this.aliasToKey.get(phone)) || (lid && this.aliasToKey.get(lid)) || undefined;
-    // Preferimos o telefone como chave canônica; senão o LID.
-    const key = existingKey ?? phone ?? (lid as string);
-
+    const phoneKey = phone ? this.aliasToKey.get(phone) : undefined;
+    const lidKey = lid ? this.aliasToKey.get(lid) : undefined;
+    const key = phoneKey ?? lidKey ?? phone ?? (lid as string);
     const entry: ContactEntry = this.people.get(key) ?? {};
-    if (phone) entry.phone = phone;
-    if (lid) entry.lid = lid;
-    // Nome adota quando não havia nenhum, ou quando o novo é "significativo"
-    // (pushName/notify real) e o atual era só um número/placeholder.
-    if (name && (!entry.name || (isMeaningfulName(name) && !isMeaningfulName(entry.name)))) {
-      entry.name = name;
-    }
-    this.people.set(key, entry);
-
-    // (Re)vincula aliases para a chave canônica.
-    if (phone) this.aliasToKey.set(phone, key);
-    if (lid) this.aliasToKey.set(lid, key);
-    // Se a chave canônica migrou (ex.: descobrimos o telefone de um LID antes só-LID),
-    // reaponta a entrada antiga.
-    if (existingKey && existingKey !== key) {
-      const old = this.people.get(existingKey);
+    if (lidKey && lidKey !== key) {
+      const old = this.people.get(lidKey);
       if (old) {
-        if (old.phone && !entry.phone) entry.phone = old.phone;
-        if (old.lid && !entry.lid) entry.lid = old.lid;
-        if (old.name && !entry.name) entry.name = old.name;
-        this.people.delete(existingKey);
+        if (!entry.name || (old.name && isMeaningfulName(old.name) && !isMeaningfulName(entry.name))) entry.name = old.name;
+        entry.phone ??= old.phone;
+        entry.lid ??= old.lid;
+        this.people.delete(lidKey);
+        for (const [alias, value] of this.aliasToKey) if (value === lidKey) this.aliasToKey.set(alias, key);
       }
     }
+    if (phone) entry.phone = phone;
+    if (lid) entry.lid = lid;
+    if (name && (!entry.name || (isMeaningfulName(name) && !isMeaningfulName(entry.name)))) entry.name = name;
+    this.people.set(key, entry);
+    if (entry.phone) this.aliasToKey.set(entry.phone, key);
+    if (entry.lid) this.aliasToKey.set(entry.lid, key);
     this.scheduleFlush();
   }
 
