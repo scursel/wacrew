@@ -28,13 +28,25 @@ export function AreaLabelsOverlay({
   useEffect(() => {
     if (!visible) return;
     let rafId = 0;
-    const tick = () => {
-      setTick((n) => n + 1);
+    let lastSig = '';
+    let lastCheck = 0;
+    const tick = (now: number) => {
+      if (now - lastCheck >= 50) {
+        lastCheck = now;
+        const el = containerRef.current;
+        const w = el ? el.clientWidth : 0;
+        const h = el ? el.clientHeight : 0;
+        const sig = `${Math.round(panRef.current.x)},${Math.round(panRef.current.y)},${w},${h}`;
+        if (sig !== lastSig) {
+          lastSig = sig;
+          setTick((n) => n + 1);
+        }
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [visible]);
+  }, [visible, containerRef, panRef]);
 
   if (!visible) return null;
   const el = containerRef.current;

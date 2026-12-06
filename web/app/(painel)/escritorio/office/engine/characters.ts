@@ -114,6 +114,7 @@ export function updateCharacter(
   seats: Map<string, Seat>,
   tileMap: TileTypeVal[][],
   blockedTiles: Set<string>,
+  noTypeWithoutSeat = false,
 ): void {
   ch.frameTimer += dt;
 
@@ -160,6 +161,7 @@ export function updateCharacter(
       // If became active, pathfind to seat
       if (ch.isActive) {
         if (!ch.seatId) {
+          if (noTypeWithoutSeat) break;
           // No seat assigned — type in place
           ch.state = CharacterState.TYPE;
           ch.frame = 0;

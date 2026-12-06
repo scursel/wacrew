@@ -8,6 +8,7 @@ import {
   isLayoutModerno,
   layoutTemAncorasAutocenter,
   normalizarTemaEscritorio,
+  validarFixtureAutocenter,
   type EscritorioTema,
 } from './escritorio-layout-tema-core';
 
@@ -83,6 +84,9 @@ export async function salvarLayoutEscritorio(
     }
     if (tema === 'saas' && layoutTemAncorasAutocenter(body.layout)) {
       throw new Error('layout Autocenter não pode ser salvo no tema SaaS');
+    }
+    if (tema === 'autocenter') {
+      validarFixtureAutocenter(body.layout);
     }
     await writeJsonAtomic(layoutPersistidoPath(tema), body.layout);
   }

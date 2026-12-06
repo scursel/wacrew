@@ -119,9 +119,12 @@ describe('persistência por tema', () => {
       join(tmp, '.escritorio-assentos.json'),
       JSON.stringify({ 'chair-ws-1': { assigned: true } }),
     );
-    const { salvarLayoutEscritorio: salvar } = await import('./escritorio-layout-tema');
+    const { lerLayoutSalvoOuFixture: ler, salvarLayoutEscritorio: salvar } = await import(
+      './escritorio-layout-tema'
+    );
+    const acBase = await ler('autocenter', webRoot);
     await salvar('autocenter', {
-      layout: { ...layoutPatch, tag: 'ac-save' },
+      layout: { ...acBase, tag: 'ac-save' },
       seats: { hacked: true },
     });
     const rawLayout = await readFile(join(tmp, '.escritorio-layout-autocenter.json'), 'utf8');
@@ -132,6 +135,7 @@ describe('persistência por tema', () => {
     const { lerAssentosSalvos: lerSeatsAc } = await import('./escritorio-layout-tema');
     const seatsAutocenter = await lerSeatsAc('autocenter');
     expect(seatsAutocenter).toEqual({});
+    await expect(salvar('autocenter', { layout: layoutPatch })).rejects.toThrow(/âncora/);
   });
 
   it('reset por tema repõe fixture correto', async () => {

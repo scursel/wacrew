@@ -168,7 +168,7 @@ function main() {
       footprintH: 2,
       isDesk: false,
       backgroundTiles: 1,
-      canPlaceOnWalls: true,
+      canPlaceOnWalls: false,
     });
   }
 

@@ -23,7 +23,7 @@ export interface AutocenterZonaConfig {
 }
 
 const PADRAO_NOME_MATCH: { vendas: string[]; financeiro: string[] } = {
-  vendas: ['venda'],
+  vendas: ['venda', 'peca'],
   financeiro: ['finance'],
 };
 
@@ -36,6 +36,10 @@ function normalizaNome(s: string): string {
 
 function nomeCasa(nome: string, padroes: string[]): boolean {
   const alvo = normalizaNome(nome);
+  if (padroes.some((p) => normalizaNome(p) === 'venda') && /\bpos[\s-]*venda/.test(alvo)) {
+    const semPosVenda = alvo.replace(/\bpos[\s-]*venda\w*/g, '').trim();
+    return padroes.some((p) => semPosVenda.includes(normalizaNome(p)));
+  }
   return padroes.some((p) => alvo.includes(normalizaNome(p)));
 }
 

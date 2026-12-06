@@ -124,7 +124,6 @@ export function renderScene(
 
   // Furniture
   for (const f of furniture) {
-    if (ambient && f.uid === 'ofc-car-bay') continue;
     const cached = getCachedSprite(f.sprite, zoom);
     const fx = offsetX + f.x * zoom;
     const fy = offsetY + f.y * zoom;

@@ -89,6 +89,15 @@ describe('cfgPadraoDeDepartamentos', () => {
     expect(cfg.vendas.nomeMatch.map((s) => s.toLowerCase())).toContain('venda');
     expect(cfg.financeiro.nomeMatch.map((s) => s.toLowerCase())).toContain('finance');
   });
+
+  it('mapeia Peças para vendas sem falso positivo em Pós-Venda', () => {
+    const cfg = cfgPadraoDeDepartamentos([
+      { id: 'pecas', nome: 'Peças' },
+      { id: 'pos-venda', nome: 'Pós-Venda' },
+    ]);
+    expect(cfg.vendas.ids).toContain('pecas');
+    expect(cfg.vendas.ids).not.toContain('pos-venda');
+  });
 });
 
 describe('lerConfigZonasAutocenter', () => {
