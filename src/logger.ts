@@ -45,10 +45,7 @@ const baileysBase = logger.child(
  *   Filtramos só esta causa específica (No session found) — um erro de decrypt
  *   de OUTRA causa ainda aparece.
  */
-const BAILEYS_LOG_NOISE = [
-  'blocked on missing key',
-  'transaction failed, rolling back',
-];
+const BAILEYS_LOG_NOISE = ['blocked on missing key', 'transaction failed, rolling back'];
 
 function isBaileysNoise(args: unknown[]): boolean {
   // Baileys chama logger.warn(msg), logger.warn(obj, msg) — e nesse caso o ruído

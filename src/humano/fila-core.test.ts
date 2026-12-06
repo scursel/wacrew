@@ -56,7 +56,9 @@ describe('fila-core — balão repetido e duração', () => {
 
   it('filtrarRepetidos ignora a assinatura *Nome:* do painel dos dois lados', () => {
     expect(filtrarRepetidos(['oi'], ['*Ana:*\noi']).descartados).toEqual(['oi']);
-    expect(filtrarRepetidos(['*Bia:*\nok, combinado'], ['ok, combinado']).descartados).toEqual(['*Bia:*\nok, combinado']);
+    expect(filtrarRepetidos(['*Bia:*\nok, combinado'], ['ok, combinado']).descartados).toEqual([
+      '*Bia:*\nok, combinado',
+    ]);
   });
 
   it('filtrarRepetidos sem recentes mantém tudo', () => {

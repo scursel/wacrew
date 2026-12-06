@@ -6,7 +6,9 @@ import type { PresenceStore } from '../storage/presenceStore.js';
 import { Collector } from './collector.js';
 import { dispararWebhookCollector } from './webhooks.js';
 
-vi.mock('./webhooks.js', () => ({ dispararWebhookCollector: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('./webhooks.js', () => ({
+  dispararWebhookCollector: vi.fn().mockResolvedValue(undefined),
+}));
 
 function msg(over: Partial<InboundMessage>): InboundMessage {
   return {

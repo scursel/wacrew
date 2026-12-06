@@ -12,8 +12,8 @@ import {
   type MensagemVista,
   mesclarConfig,
   parseLibera,
-  recebidaRecente,
   type Regime,
+  recebidaRecente,
 } from './anti-flood-core.js';
 
 export interface AntiFloodDeps {

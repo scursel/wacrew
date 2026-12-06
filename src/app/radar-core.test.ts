@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   calcularPendencias,
   deveEnviarDigest,
-  ehNomeLegivel,
   type EntradaRadar,
+  ehNomeLegivel,
   formatarDigest,
   formatarFone,
   hashPendencias,
@@ -54,7 +54,11 @@ describe('calcularPendencias', () => {
 
   it('silenciado e sem-mensagem ficam de fora', () => {
     expect(
-      calcularPendencias([entrada({ muted: true }), entrada({ slug: 'b', ultimaMsg: null })], AGORA, CFG),
+      calcularPendencias(
+        [entrada({ muted: true }), entrada({ slug: 'b', ultimaMsg: null })],
+        AGORA,
+        CFG,
+      ),
     ).toEqual([]);
   });
 
@@ -112,9 +116,7 @@ describe('digest', () => {
       { slug: 'a', nome: 'Fulano', desdeIso: '', horas: 4 },
       { slug: 'b', nome: 'Acme', desdeIso: '', horas: 30 },
     ];
-    expect(formatarDigest(p)).toBe(
-      '⏰ *2 aguardando resposta*\n\n• Fulano — _4h_\n• Acme — _1d_',
-    );
+    expect(formatarDigest(p)).toBe('⏰ *2 aguardando resposta*\n\n• Fulano — _4h_\n• Acme — _1d_');
   });
 
   it('lista longa é cortada em 8 nomes + "e mais N"', () => {

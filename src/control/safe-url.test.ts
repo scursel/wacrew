@@ -149,5 +149,7 @@ describe('downloadPublicUrl', () => {
 });
 
 it('bloqueia POST de webhook para loopback antes de conectar', async () => {
-  await expect(postPublicUrl('http://127.0.0.1:1234/', '{}', {}, 1000)).rejects.toMatchObject({ status: 400 });
+  await expect(postPublicUrl('http://127.0.0.1:1234/', '{}', {}, 1000)).rejects.toMatchObject({
+    status: 400,
+  });
 });

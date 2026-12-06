@@ -26,7 +26,17 @@ describe('lerOndas', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ondas-'));
     try {
       const arq = join(dir, 'tom.ogg');
-      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=3', '-c:a', 'libopus', arq]);
+      execFileSync('ffmpeg', [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=220:duration=3',
+        '-c:a',
+        'libopus',
+        arq,
+      ]);
       const r = await lerOndas(arq);
       expect(r?.seconds).toBe(3);
       expect(r?.waveform).toHaveLength(AMOSTRAS_ONDA);

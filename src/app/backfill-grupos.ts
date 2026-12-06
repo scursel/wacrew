@@ -313,7 +313,10 @@ export class BackfillGrupos {
     while (Date.now() < deadline && !this.parado) {
       await delay(POLL_MS);
       const atual = await this.chaveArquivo(slug);
-      if (atual !== observada) { observada = atual; continue; }
+      if (atual !== observada) {
+        observada = atual;
+        continue;
+      }
       if (atual === verificada) continue;
       verificada = atual;
       const antiga = await this.lerMaisAntiga(slug);

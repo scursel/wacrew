@@ -196,15 +196,21 @@ export class FileStore implements MessageStore {
       const path = join(dir, 'receipts.jsonl');
       const linha = `${JSON.stringify(receipt)}\n`;
       await appendFile(path, linha, 'utf8');
-      const anexados = (this.receiptsAnexados.get(groupSlug) ?? RECEIPTS_CONFERIR_A_CADA) + Buffer.byteLength(linha);
-      if (anexados < RECEIPTS_CONFERIR_A_CADA) { this.receiptsAnexados.set(groupSlug, anexados); return; }
+      const anexados =
+        (this.receiptsAnexados.get(groupSlug) ?? RECEIPTS_CONFERIR_A_CADA) +
+        Buffer.byteLength(linha);
+      if (anexados < RECEIPTS_CONFERIR_A_CADA) {
+        this.receiptsAnexados.set(groupSlug, anexados);
+        return;
+      }
       this.receiptsAnexados.set(groupSlug, 0);
       if ((await stat(path)).size < RECEIPTS_COMPACTAR_BYTES) return;
       try {
         const resultado = await compactarReceipts(path);
         logger.info({ group: groupSlug, ...resultado }, 'receipts.jsonl compactado');
-      } catch (err) { logger.warn({ err, group: groupSlug }, 'Falha ao compactar receipts.jsonl.'); }
-
+      } catch (err) {
+        logger.warn({ err, group: groupSlug }, 'Falha ao compactar receipts.jsonl.');
+      }
     });
   }
 

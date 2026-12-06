@@ -169,9 +169,18 @@ describe('anti-flood na API de controle', () => {
 
   it('reserva a vaga antes do envio terminar e barra requisição simultânea', async () => {
     let liberar!: () => void;
-    const espera = new Promise<void>((resolve) => { liberar = resolve; });
-    const sendText = vi.fn(async () => { await espera; });
-    const gw = { checkNumber: async () => { throw new Error('não usado'); }, sendText } as unknown as WhatsAppGateway;
+    const espera = new Promise<void>((resolve) => {
+      liberar = resolve;
+    });
+    const sendText = vi.fn(async () => {
+      await espera;
+    });
+    const gw = {
+      checkNumber: async () => {
+        throw new Error('não usado');
+      },
+      sendText,
+    } as unknown as WhatsAppGateway;
     const anti = new AntiFlood({ dataDir, selfJid: () => null, sendText });
     const base = await subir(gw, anti);
     const primeiro = enviar(base, { jid: GRUPO, text: 'um' });

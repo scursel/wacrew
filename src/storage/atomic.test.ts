@@ -21,13 +21,17 @@ describe('writeJsonAtomicNode', () => {
     const path = join(dir, 'fila.json');
     const ordem: number[] = [];
     let liberar!: () => void;
-    const espera = new Promise<void>((resolve) => { liberar = resolve; });
+    const espera = new Promise<void>((resolve) => {
+      liberar = resolve;
+    });
     const primeira = serializarArquivo(path, async () => {
       await espera;
       ordem.push(1);
       throw new Error('falha');
     });
-    const segunda = serializarArquivo(path, async () => { ordem.push(2); });
+    const segunda = serializarArquivo(path, async () => {
+      ordem.push(2);
+    });
     await Promise.resolve();
     expect(ordem).toEqual([]);
     liberar();

@@ -262,13 +262,20 @@ async function readCapped(
 
 /** Envia webhook sem seguir redirects; valida o IP usado pela conexão. */
 export async function postPublicUrl(
-  raw: string, body: string, headers: Record<string, string>, timeoutMs: number,
+  raw: string,
+  body: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
 ): Promise<number> {
   let url: URL;
-  try { url = parseHttpUrl(raw); }
-  catch (err) { throw new DownloadError(err instanceof Error ? err.message : 'url inválida', 400); }
+  try {
+    url = parseHttpUrl(raw);
+  } catch (err) {
+    throw new DownloadError(err instanceof Error ? err.message : 'url inválida', 400);
+  }
   const host = bareHost(url);
-  if (isIP(host) && isBlockedIp(host)) throw new DownloadError('url aponta pra endereço interno/privado', 400);
+  if (isIP(host) && isBlockedIp(host))
+    throw new DownloadError('url aponta pra endereço interno/privado', 400);
   const response = await get(url, isBlockedIp, AbortSignal.timeout(timeoutMs), { body, headers });
   response.resume();
   return response.statusCode ?? 0;

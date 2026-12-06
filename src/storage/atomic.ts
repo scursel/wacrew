@@ -20,7 +20,10 @@ const filas = new Map<string, Promise<void>>();
 export function serializarArquivo<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const anterior = filas.get(path) ?? Promise.resolve();
   const resultado = anterior.then(fn);
-  const concluida = resultado.then(() => {}, () => {});
+  const concluida = resultado.then(
+    () => {},
+    () => {},
+  );
   filas.set(path, concluida);
   void concluida.then(() => {
     if (filas.get(path) === concluida) filas.delete(path);

@@ -32,7 +32,9 @@ export function ondasDoAudio(pcm: ArrayLike<number>, amostras = AMOSTRAS_ONDA): 
 }
 
 /** Ondas e duração (s) de um arquivo de áudio; null se o ffmpeg falhar. */
-export async function lerOndas(caminho: string): Promise<{ waveform: Uint8Array; seconds: number } | null> {
+export async function lerOndas(
+  caminho: string,
+): Promise<{ waveform: Uint8Array; seconds: number } | null> {
   try {
     const { stdout } = await pexec(
       'ffmpeg',
