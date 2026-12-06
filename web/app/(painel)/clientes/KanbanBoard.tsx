@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
-import { colunaDoCartao, type KanbanState } from "@/lib/kanban";
+import { colunaDoCartao, moverCartao, type KanbanState } from "@/lib/kanban";
 import { CartaoCliente } from "./CartaoCliente";
 import { IcFechar, IcMais, IcSetaBaixo } from "./icones";
+import { MenuMoverColuna } from "./MenuMoverColuna";
 
 async function postKanban(body: Record<string, unknown>): Promise<KanbanState | null> {
   try {
@@ -38,6 +39,8 @@ export function KanbanBoard({
 }) {
   // Otimista: aplica local na hora e reconcilia com a resposta do servidor.
   const [kanban, setKanban] = useState<KanbanState>(inicial);
+  // Quando a página refaz os dados do servidor (router.refresh), o quadro acompanha o que veio.
+  useEffect(() => setKanban(inicial), [inicial]);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [sobre, setSobre] = useState<string | null>(null);
   const [renomeando, setRenomeando] = useState<string | null>(null);
@@ -56,9 +59,12 @@ export function KanbanBoard({
   const nomeColuna = new Map(kanban.colunas.map((c) => [c.id, c.nome]));
 
   async function aplicar(otimista: KanbanState, body: Record<string, unknown>) {
+    const anterior = kanban;
     setKanban(otimista);
     const real = await postKanban(body);
-    if (real) setKanban(real);
+    // Sem resposta do servidor a mudança não foi gravada: volta ao estado de antes, senão o cartão
+    // fica mostrado numa coluna que some no próximo carregamento.
+    setKanban(real ?? anterior);
   }
 
   function soltar(colunaId: string) {
@@ -222,6 +228,19 @@ export function KanbanBoard({
                     className={arrastando === c.slug ? "opacity-40" : ""}
                   >
                     <CartaoCliente c={c} conhecidas={conhecidas} />
+                    <div className="mt-1 flex justify-end">
+                      <MenuMoverColuna
+                        colunas={kanban.colunas}
+                        atualId={col.id}
+                        onMover={(colunaId) =>
+                          void aplicar(moverCartao(kanban, c.slug, colunaId), {
+                            acao: "mover",
+                            slug: c.slug,
+                            colunaId,
+                          })
+                        }
+                      />
+                    </div>
                     {kanban.colunas.length > 1 && (
                       <div className="mt-1 hidden px-1 max-[860px]:block">
                         <select
