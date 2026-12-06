@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -48,6 +48,34 @@ it('verifica DMs recentes além dos grupos e ignora duplicatas e DMs antigas', a
       '5511999999999@s.whatsapp.net',
       expect.objectContaining({ id: 'new' }),
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('não funde quando o destino recebeu escrita recente', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reconcile-recent-'));
+  try {
+    for (const slug of ['dm-lid', 'dm-phone']) {
+      await mkdir(join(dir, slug));
+      await writeFile(join(dir, slug, 'messages.jsonl'), '{"id":"a"}\n');
+    }
+    const old = new Date(Date.now() - 11 * 60_000);
+    await utimes(join(dir, 'dm-lid', 'messages.jsonl'), old, old);
+    const reconciler = new Reconciler({
+      dataDir: dir,
+      connected: () => false,
+      refreshGroups: async () => {},
+      lastActivityOf: () => null,
+      watchedEntries: () => [],
+      fetchHistoryBefore: async () => false,
+      phoneOf: (id) => (id === 'lid' ? 'phone' : null),
+      avatarUrl: async () => null,
+      saveAvatarDm: async () => false,
+    });
+    const result = await reconciler.tickNow('manual');
+    reconciler.stop();
+    expect(result.duplicatasFundidas).toBe(0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

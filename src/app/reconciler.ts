@@ -41,6 +41,7 @@ export interface ReconcilerDeps {
   saveAvatarDm(slug: string, url: string | null): Promise<boolean>;
   /** Snapshot opcional do backfill sob demanda de grupos (sidecars). */
   backfillGrupos?(): unknown;
+  fundirDuplicatas?(canonico: string, duplicado: string, maxRecentMs: number): Promise<boolean>;
 }
 
 export interface ReconcilerResumo {
@@ -275,14 +276,21 @@ export class Reconciler {
       if (!fone || fone === id) continue;
       const alvo = `dm-${fone}`;
       if (alvo === dir) continue;
-      try {
-        const s = await stat(join(this.deps.dataDir, dir, 'messages.jsonl'));
-        if (Date.now() - s.mtimeMs < ESCRITA_RECENTE_MS) continue;
-      } catch {
-        // sem jsonl — fusão vira mover simples, segue
+      let ok: boolean;
+      if (this.deps.fundirDuplicatas) {
+        ok = await this.deps.fundirDuplicatas(alvo, dir, ESCRITA_RECENTE_MS);
+      } else {
+        let recente = false;
+        for (const slug of [dir, alvo]) {
+          const info = await stat(join(this.deps.dataDir, slug, 'messages.jsonl')).catch(
+            () => null,
+          );
+          if (info && Date.now() - info.mtimeMs < ESCRITA_RECENTE_MS) recente = true;
+        }
+        if (recente) continue;
+        ok = (await fundirConversa(this.deps.dataDir, alvo, dir)).ok;
       }
-      const r = await fundirConversa(this.deps.dataDir, alvo, dir);
-      if (r.ok) {
+      if (ok) {
         resumo.duplicatasFundidas++;
         logger.info({ de: dir, para: alvo }, '🧬 DM duplicada fundida.');
       }
