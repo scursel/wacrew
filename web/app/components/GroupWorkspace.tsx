@@ -456,7 +456,7 @@ export function GroupWorkspace({
           draft={draft}
           onPedirResumo={dono ? pedirResumo : undefined}
           lastSeenInicial={lastSeenInicial}
-          participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome }))}
+          participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome, jid: p.jid }))}
           atendenteNome={atribuicao.inicial.responsavelNome ?? donoLogin ?? null}
           departamentoNome={atribuicao.inicial.departamentoNome}
           acoesComposer={acoesComposer}

@@ -686,6 +686,8 @@ export interface Pessoa {
   papel: 'me' | 'team' | 'client';
   mensagens: number;
   ultimaEm: string;
+  /** JID de quem escreveu por último, com o domínio (`@lid` ou `@s.whatsapp.net`): a menção precisa dele. */
+  jid: string;
 }
 
 /**
@@ -693,6 +695,28 @@ export interface Pessoa {
  * `chave` junta os ids da mesma pessoa (LID e telefone); por padrão, o id é a
  * chave.
  */
+/** JID sem o sufixo de aparelho: `5511…:12@s.whatsapp.net` vira `5511…@s.whatsapp.net`. */
+function jidDe(sender: string): string {
+  const [user = '', dominio] = sender.split('@');
+  const base = user.split(':')[0] ?? '';
+  return dominio === undefined ? base : `${base}@${dominio}`;
+}
+
+/** Nome que serve de exibição: não vazio, não "desconhecido" nem um id numérico cru. */
+function nomeLegivel(s: string | undefined): boolean {
+  const t = (s ?? '').trim();
+  return t.length > 0 && t !== 'desconhecido' && !/^\d{6,}$/.test(t);
+}
+
+/** Extensão do arquivo de áudio gravado, casada com o mimeType (Safari grava mp4, Chrome webm ou ogg). */
+export function extensaoDoAudio(mime: string): string {
+  const m = mime.toLowerCase();
+  if (m.includes('ogg')) return 'ogg';
+  if (m.includes('mp4') || m.includes('m4a') || m.includes('aac')) return 'm4a';
+  if (m.includes('mpeg') || m.includes('mp3')) return 'mp3';
+  return 'webm';
+}
+
 export function pessoasDaConversa(
   registros: Array<{ sender: string; senderName: string; timestamp: string; fromMe?: boolean }>,
   opts: {
@@ -703,17 +727,29 @@ export function pessoasDaConversa(
 ): Pessoa[] {
   const chave = opts.chave ?? ((id: string) => id);
   const porPessoa = new Map<string, Pessoa>();
+  // Pessoas cujo nome já veio de uma mensagem com nome de verdade: o primeiro placeholder não fica para sempre.
+  const comNomeReal = new Set<string>();
   for (const r of registros) {
     if (r.fromMe) continue;
     const id = (r.sender.split('@')[0] ?? '').split(':')[0] ?? '';
     if (!id) continue;
     const k = chave(id);
+    const jid = jidDe(r.sender);
+    const nomeReal = nomeLegivel(r.senderName);
     const p = porPessoa.get(k);
     if (p) {
       p.mensagens += 1;
-      if (r.timestamp > p.ultimaEm) p.ultimaEm = r.timestamp;
+      if (r.timestamp > p.ultimaEm) {
+        p.ultimaEm = r.timestamp;
+        p.jid = jid;
+      }
+      if (nomeReal && !comNomeReal.has(k)) {
+        p.nome = opts.nome(r.senderName, id);
+        comNomeReal.add(k);
+      }
     } else {
-      porPessoa.set(k, { id: k, nome: opts.nome(r.senderName, id), papel: opts.papel(id), mensagens: 1, ultimaEm: r.timestamp });
+      porPessoa.set(k, { id: k, nome: opts.nome(r.senderName, id), papel: opts.papel(id), mensagens: 1, ultimaEm: r.timestamp, jid });
+      if (nomeReal) comNomeReal.add(k);
     }
   }
   return [...porPessoa.values()]

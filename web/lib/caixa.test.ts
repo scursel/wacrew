@@ -15,6 +15,7 @@ import {
   vistaSalva,
   rotuloDosBaloes,
   montarFila,
+  extensaoDoAudio,
   pessoasDaConversa,
   quandoCurto,
   resumoContrato,
@@ -489,9 +490,9 @@ describe('pessoasDaConversa', () => {
       { papel: (id) => (id === '3' ? 'team' : 'client'), nome: (n) => n },
     );
     expect(pessoas).toEqual([
-      { id: '1', nome: 'Paulo', papel: 'client', mensagens: 2, ultimaEm: '2026-10-03T10:00:00Z' },
-      { id: '3', nome: 'Ana', papel: 'team', mensagens: 1, ultimaEm: '2026-10-04T10:00:00Z' },
-      { id: '2', nome: 'Juliana', papel: 'client', mensagens: 1, ultimaEm: '2026-10-02T10:00:00Z' },
+      { id: '1', nome: 'Paulo', papel: 'client', mensagens: 2, ultimaEm: '2026-10-03T10:00:00Z', jid: '1@s' },
+      { id: '3', nome: 'Ana', papel: 'team', mensagens: 1, ultimaEm: '2026-10-04T10:00:00Z', jid: '3@s' },
+      { id: '2', nome: 'Juliana', papel: 'client', mensagens: 1, ultimaEm: '2026-10-02T10:00:00Z', jid: '2@s' },
     ]);
   });
 
@@ -510,8 +511,8 @@ describe('pessoasDaConversa', () => {
       },
     );
     expect(pessoas).toEqual([
-      { id: '5511999999999', nome: 'Itiel', papel: 'client', mensagens: 3, ultimaEm: '2026-10-03T10:00:00Z' },
-      { id: '222', nome: 'Carla', papel: 'client', mensagens: 1, ultimaEm: '2026-10-04T10:00:00Z' },
+      { id: '5511999999999', nome: 'Itiel', papel: 'client', mensagens: 3, ultimaEm: '2026-10-03T10:00:00Z', jid: '111@lid' },
+      { id: '222', nome: 'Carla', papel: 'client', mensagens: 1, ultimaEm: '2026-10-04T10:00:00Z', jid: '222@lid' },
     ]);
   });
 });
@@ -780,5 +781,51 @@ describe('vistaSalva', () => {
   it('valor desconhecido ou ausente vira null', () => {
     expect(vistaSalva('lixo', true)).toBeNull();
     expect(vistaSalva(null, false)).toBeNull();
+  });
+});
+
+describe('pessoasDaConversa: JID com domínio e nome real', () => {
+  const r = (sender: string, senderName: string, timestamp: string) => ({ sender, senderName, timestamp, fromMe: false });
+  const opts = { papel: () => 'client' as const, nome: (n: string) => n };
+
+  it('guarda o JID com @lid (a menção precisa do domínio) e tira o sufixo de aparelho', () => {
+    const [p] = pessoasDaConversa([r('333:7@lid', 'Bruno', '2026-10-01T10:00:00Z')], opts);
+    expect(p?.jid).toBe('333@lid');
+  });
+
+  it('usa o JID da mensagem mais recente quando LID e telefone são a mesma pessoa', () => {
+    const [p] = pessoasDaConversa(
+      [
+        r('111@lid', 'Itiel', '2026-10-01T10:00:00Z'),
+        r('5511999999999@s.whatsapp.net', 'Itiel', '2026-10-02T10:00:00Z'),
+      ],
+      { ...opts, chave: (id) => (id === '111' ? '5511999999999' : id) },
+    );
+    expect(p?.jid).toBe('5511999999999@s.whatsapp.net');
+  });
+
+  it('nome real que chega depois substitui o placeholder da primeira mensagem', () => {
+    const [p] = pessoasDaConversa(
+      [r('444@lid', 'desconhecido', '2026-10-01T10:00:00Z'), r('444@lid', 'Carla Nunes', '2026-10-02T10:00:00Z')],
+      { papel: () => 'client', nome: (n) => (n === 'desconhecido' ? 'Contato' : n) },
+    );
+    expect(p?.nome).toBe('Carla Nunes');
+  });
+
+  it('o primeiro nome real vence: um nome posterior não troca o que já era real', () => {
+    const [p] = pessoasDaConversa(
+      [r('444@lid', 'Carla', '2026-10-01T10:00:00Z'), r('444@lid', 'Carla N.', '2026-10-02T10:00:00Z')],
+      opts,
+    );
+    expect(p?.nome).toBe('Carla');
+  });
+});
+
+describe('extensaoDoAudio', () => {
+  it('casa a extensão com o mimeType gravado', () => {
+    expect(extensaoDoAudio('audio/ogg;codecs=opus')).toBe('ogg');
+    expect(extensaoDoAudio('audio/mp4')).toBe('m4a');
+    expect(extensaoDoAudio('audio/webm;codecs=opus')).toBe('webm');
+    expect(extensaoDoAudio('')).toBe('webm');
   });
 });

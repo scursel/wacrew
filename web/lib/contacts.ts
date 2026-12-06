@@ -352,7 +352,12 @@ export function displayNameOf(c: Contacts, senderName: string, id: string): stri
   if (isNomeLegivel(known)) return known;
 
   const phone = c.phones.get(id);
-  if (phone) return formatPhoneBR(phone);
+  if (phone) {
+    // O índice de nomes costuma estar pela forma do telefone (o LID aponta para ele), não pelo id.
+    const pelo = c.names.get(phone);
+    if (isNomeLegivel(pelo)) return pelo;
+    return formatPhoneBR(phone);
+  }
   // id que já é um telefone plausível (não LID): mostra formatado.
   if (looksLikeRawId(id) && !c.lids.has(id) && id.length >= 10 && id.length <= 15) {
     return formatPhoneBR(id);
