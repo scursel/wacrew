@@ -30,9 +30,9 @@ export function ContaCard({
   const temDepartamento = depsDaConta.length > 0;
   const rotuloAssinatura = (assinaturaTexto.trim() || conta.nome);
   const admin = conta.admin === true;
-  /** Só o dono altera a conta: quem tem acesso de administrador vê, mas não mexe (ver `admin.ts`). */
-  const travada = !souDono;
-  const SO_DONO = admin ? "Só o dono mexe em conta de administrador." : "Só o dono mexe nas contas da equipe.";
+  /** Conta de administrador fica fora do alcance de outro administrador (alinhado com `admin.ts`). */
+  const travada = admin && !souDono;
+  const SO_DONO = "Só o dono mexe em conta de administrador.";
 
   async function comOcupado(qual: CampoOcupado, fn: () => Promise<void>) {
     setOcupado(qual);
