@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { RotasPainel } from "@/lib/rotas-painel";
@@ -67,10 +67,15 @@ export function AtribuicaoConversa({
   const rotas = useRotas();
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [deptoLocal, setDeptoLocal] = useState(inicial.departamento ?? "");
   const [delegando, setDelegando] = useState(false);
   const [paraDelegar, setParaDelegar] = useState("");
   const [deptoDelegar, setDeptoDelegar] = useState("");
   const [notaDelegar, setNotaDelegar] = useState("");
+
+  useEffect(() => {
+    setDeptoLocal(inicial.departamento ?? "");
+  }, [inicial.departamento]);
 
   const executar = async (corpo: CorpoAtribuicao) => {
     if (ocupado) return;
@@ -83,6 +88,7 @@ export function AtribuicaoConversa({
       router.refresh();
     } catch {
       setErro("Não foi possível salvar. Tente de novo.");
+      setDeptoLocal(inicial.departamento ?? "");
     } finally {
       setOcupado(false);
     }
@@ -111,8 +117,12 @@ export function AtribuicaoConversa({
             tamanho="sm"
             aria-label="Trocar departamento"
             disabled={ocupado}
-            value={inicial.departamento ?? ""}
-            onChange={(e) => void executar({ acao: "departamento", departamento: e.target.value || null })}
+            value={deptoLocal}
+            onChange={(e) => {
+              const novo = e.target.value;
+              setDeptoLocal(novo);
+              void executar({ acao: "departamento", departamento: novo || null });
+            }}
           >
             <option value="">Sem departamento</option>
             {departamentos.map((d) => (

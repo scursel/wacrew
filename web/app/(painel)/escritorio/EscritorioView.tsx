@@ -231,7 +231,7 @@ export function EscritorioView({
 
   // Em telas mobile (<768px), inicia com a lista lateral recolhida para não esmagar o mapa
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    if (typeof window !== 'undefined' && window.innerWidth < 860) {
       setMostrarRoster(false);
     }
   }, []);
@@ -1339,33 +1339,41 @@ export function EscritorioView({
           <div
             role="tablist"
             aria-label="Tema do escritório"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                trocarTema(tema === 'saas' ? 'autocenter' : 'saas');
+              }
+            }}
             className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
           >
             <button
               type="button"
               role="tab"
               aria-selected={tema === 'saas'}
+              aria-controls="escritorio-canvas"
               onClick={() => trocarTema('saas')}
-              className={`inline-flex h-full items-center rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
+              className={`inline-flex h-full items-center rounded-md px-2.5 text-[12px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 tema === 'saas'
                   ? 'border border-line bg-surface text-fg shadow-xs'
                   : 'text-fg-dim hover:text-fg'
               }`}
             >
-              SaaS
+              Escritório
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={tema === 'autocenter'}
+              aria-controls="escritorio-canvas"
               onClick={() => trocarTema('autocenter')}
-              className={`inline-flex h-full items-center rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
+              className={`inline-flex h-full items-center rounded-md px-2.5 text-[12px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 tema === 'autocenter'
                   ? 'border border-line bg-surface text-fg shadow-xs'
                   : 'text-fg-dim hover:text-fg'
               }`}
             >
-              Autocenter
+              Oficina
             </button>
           </div>
 
@@ -1891,7 +1899,7 @@ export function EscritorioView({
                         setCanalDrawerSelecionado(null);
                         setExpandedProjetos((prev) => ({ ...prev, [c.slug]: true }));
                       }
-                      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                      if (typeof window !== 'undefined' && window.innerWidth < 860) {
                         setMostrarRoster(false);
                       }
                     };
@@ -2034,7 +2042,7 @@ export function EscritorioView({
                                 } else {
                                   setCanalDrawerSelecionado(null);
                                 }
-                                if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                                if (typeof window !== 'undefined' && window.innerWidth < 860) {
                                   setMostrarRoster(false);
                                 }
                               };

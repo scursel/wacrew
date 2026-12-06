@@ -40,6 +40,7 @@ import { logger } from '../logger.js';
 import type { AncorasGruposStore } from '../storage/ancorasGruposStore.js';
 import { mediaFileName, slugForGroup } from '../storage/paths.js';
 import type { PresenceStore } from '../storage/presenceStore.js';
+import { dispararWebPushCollector } from './web-push.js';
 import { dispararWebhookCollector } from './webhooks.js';
 
 /** Hooks opcionais: âncoras de grupo (mesmo sem watch) e aviso pós-gravação. */
@@ -130,6 +131,15 @@ export class Collector {
             timestamp: record.timestamp,
           },
         ).catch(() => {});
+        if (!record.fromMe) {
+          void dispararWebPushCollector(this.dataDir, {
+            slug,
+            titulo: msg.isDirect
+              ? record.senderName || record.group
+              : `${record.group} · ${record.senderName || 'Contato'}`,
+            texto: record.text || (record.type !== 'text' ? `[${record.type}]` : 'Nova mensagem'),
+          }).catch(() => {});
+        }
       }
     } catch (err) {
       logger.error({ err, group: msg.groupName, id: msg.id }, 'Falha ao gravar registro.');

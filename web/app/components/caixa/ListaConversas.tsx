@@ -269,6 +269,8 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   }, [vista, filtro, tipoFiltro, etiquetasSel, ordenacao]);
 
   const [bulkErro, setBulkErro] = useState<string | null>(null);
+  const [confirmarResolverBulk, setConfirmarResolverBulk] = useState(false);
+  const [mostrarTodasEtiquetas, setMostrarTodasEtiquetas] = useState(false);
 
   async function executarBulk(op: "resolver" | "silenciar" | "etiquetar" | "naoLida") {
     const slugs = [...selecionadas];
@@ -356,6 +358,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                   setModoBulk((v) => !v);
                   setSelecionadas(new Set());
                   setBulkErro(null);
+                  setConfirmarResolverBulk(false);
                 }}
               >
                 {modoBulk ? "Cancelar" : "Selecionar"}
@@ -411,7 +414,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           </Select>
           {todasEtiquetas.length > 0 && (
             <div className="flex flex-wrap items-center gap-1">
-              {todasEtiquetas.slice(0, 6).map((tag) => {
+              {(mostrarTodasEtiquetas ? todasEtiquetas : todasEtiquetas.slice(0, 6)).map((tag) => {
                 const ativa = etiquetasSel.includes(tag);
                 return (
                   <button
@@ -432,6 +435,15 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                   </button>
                 );
               })}
+              {todasEtiquetas.length > 6 && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarTodasEtiquetas((v) => !v)}
+                  className="rounded-tag border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg-faint hover:text-fg"
+                >
+                  {mostrarTodasEtiquetas ? "Menos" : `+${todasEtiquetas.length - 6} mais`}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -480,29 +492,69 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
 
       {aviso}
 
-      {modoBulk && selecionadas.size > 0 && (
+      {modoBulk && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface-2 px-4 py-2 text-[12px]">
-          <span className="font-mono font-semibold text-fg">{selecionadas.size} sel.</span>
-          <Button type="button" size="sm" variant="subtle" disabled={bulkOcupado} onClick={() => void executarBulk("resolver")}>
-            Resolver
+          <span className="font-mono font-semibold text-fg">
+            {selecionadas.size === 1 ? "1 selecionada" : `${selecionadas.size} selecionadas`}
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={bulkOcupado || fila.ordem.length === 0}
+            onClick={() => {
+              setConfirmarResolverBulk(false);
+              if (selecionadas.size === fila.ordem.length) setSelecionadas(new Set());
+              else setSelecionadas(new Set(fila.ordem));
+            }}
+          >
+            {selecionadas.size === fila.ordem.length && fila.ordem.length > 0 ? "Limpar seleção" : "Selecionar todas"}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado} onClick={() => void executarBulk("silenciar")}>
-            Silenciar
-          </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado} onClick={() => void executarBulk("naoLida")}>
-            Não lida
-          </Button>
-          <div className="flex items-center gap-1">
-            <input
-              value={bulkTag}
-              onChange={(e) => setBulkTag(e.target.value)}
-              placeholder="etiqueta"
-              className="w-20 rounded-[6px] border border-line bg-surface px-1.5 py-0.5 text-[11.5px] text-fg"
-            />
-            <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado || !bulkTag.trim()} onClick={() => void executarBulk("etiquetar")}>
-              +Tag
-            </Button>
-          </div>
+          {selecionadas.size > 0 && (
+            <>
+              {confirmarResolverBulk ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="atencao"
+                    disabled={bulkOcupado}
+                    onClick={() => {
+                      setConfirmarResolverBulk(false);
+                      void executarBulk("resolver");
+                    }}
+                  >
+                    Confirmar resolver ({selecionadas.size})
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado} onClick={() => setConfirmarResolverBulk(false)}>
+                    Cancelar
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" size="sm" variant="subtle" disabled={bulkOcupado} onClick={() => setConfirmarResolverBulk(true)}>
+                  Resolver
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado} onClick={() => void executarBulk("silenciar")}>
+                Silenciar
+              </Button>
+              <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado} onClick={() => void executarBulk("naoLida")}>
+                Não lida
+              </Button>
+              <div className="flex items-center gap-1">
+                <input
+                  value={bulkTag}
+                  aria-label="Nome da etiqueta"
+                  onChange={(e) => setBulkTag(e.target.value)}
+                  placeholder="etiqueta"
+                  className="w-24 rounded-[6px] border border-line bg-surface px-1.5 py-0.5 text-[11.5px] text-fg"
+                />
+                <Button type="button" size="sm" variant="ghost" disabled={bulkOcupado || !bulkTag.trim()} onClick={() => void executarBulk("etiquetar")}>
+                  Aplicar
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       )}
 

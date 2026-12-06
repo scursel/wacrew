@@ -242,16 +242,28 @@ export function ContaCard({
         >
           Nova senha…
         </BotaoConfirmar>
-        <Button
-          variant="subtle"
-          size="sm"
-          loading={ocupado === "ativo"}
-          disabled={travada}
-          title={travada ? SO_DONO : conta.ativo ? "A sessão aberta cai na hora." : undefined}
-          onClick={() => void comOcupado("ativo", async () => void (await rodar({ acao: "ativo", login: conta.login, ativo: !conta.ativo })))}
-        >
-          {conta.ativo ? "Desativar" : "Ativar"}
-        </Button>
+        {conta.ativo ? (
+          <BotaoConfirmar
+            variante="subtle"
+            disabled={travada}
+            pergunta={`Desativar a conta de ${conta.nome}? A sessão aberta cai na hora.`}
+            confirmar="Desativar"
+            aoConfirmar={async () => void (await comOcupado("ativo", async () => void (await rodar({ acao: "ativo", login: conta.login, ativo: false }))))}
+          >
+            Desativar…
+          </BotaoConfirmar>
+        ) : (
+          <Button
+            variant="subtle"
+            size="sm"
+            loading={ocupado === "ativo"}
+            disabled={travada}
+            title={travada ? SO_DONO : undefined}
+            onClick={() => void comOcupado("ativo", async () => void (await rodar({ acao: "ativo", login: conta.login, ativo: true })))}
+          >
+            Ativar
+          </Button>
+        )}
         <BotaoConfirmar
           variante="ghost"
           disabled={travada}

@@ -16,6 +16,57 @@ import { ANCORA_CARD, type AoResumir } from "./secoes";
 
 type EstadoSistema = "carregando" | "sem-https" | "sem-suporte" | "bloqueada" | "desligada" | "ativa";
 
+function urlBase64ParaUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
+  const b64 = (base64 + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b64);
+  const out = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function inscreverPushNoServidor(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return false;
+  const resKey = await fetch("/api/push", { cache: "no-store" });
+  if (!resKey.ok) return false;
+  const { vapidPublicKey } = (await resKey.json().catch(() => ({}))) as { vapidPublicKey?: string };
+  if (!vapidPublicKey) return false;
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ParaUint8Array(vapidPublicKey),
+    });
+  }
+  const json = sub.toJSON();
+  if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return false;
+  const resSave = await fetch("/api/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+      userAgent: navigator.userAgent,
+    }),
+  });
+  return resSave.ok;
+}
+
+async function removerPushDoServidor(): Promise<void> {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  const endpoint = sub.endpoint;
+  await sub.unsubscribe().catch(() => {});
+  await fetch("/api/push", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint }),
+  }).catch(() => {});
+}
+
 function resumoPrefs(prefs: PrefsNotificacao): { texto: string; tom?: "ok" } {
   const partes: string[] = [];
   if (prefs.toast) partes.push("banner");
@@ -33,6 +84,7 @@ export function NotificacoesCard({ aoResumir }: { aoResumir: AoResumir }) {
   const [estadoSistema, setEstadoSistema] = useState<EstadoSistema>("carregando");
   const [feedback, setFeedback] = useState<{ tom: "ok" | "erro" | "info"; texto: string } | null>(null);
   const [ativandoSistema, setAtivandoSistema] = useState(false);
+  const [pushAtivo, setPushAtivo] = useState(false);
   const [origemAtual, setOrigemAtual] = useState("");
 
   useEffect(() => {
@@ -54,6 +106,12 @@ export function NotificacoesCard({ aoResumir }: { aoResumir: AoResumir }) {
       }
     };
     atualizar();
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator && "PushManager" in window) {
+      void navigator.serviceWorker.ready
+        .then((reg) => reg.pushManager.getSubscription())
+        .then((sub) => setPushAtivo(Boolean(sub)))
+        .catch(() => {});
+    }
     window.addEventListener(EVENTO_PREFS_NOTIFICACAO, atualizar);
     return () => window.removeEventListener(EVENTO_PREFS_NOTIFICACAO, atualizar);
   }, []);
@@ -74,9 +132,16 @@ export function NotificacoesCard({ aoResumir }: { aoResumir: AoResumir }) {
   async function alternarSistema() {
     setFeedback(null);
     if (prefs.alertaSistema) {
+      setAtivandoSistema(true);
+      try {
+        await removerPushDoServidor();
+      } finally {
+        setAtivandoSistema(false);
+      }
+      setPushAtivo(false);
       setPrefs(salvarPrefsNotificacao({ alertaSistema: false }));
       setEstadoSistema("desligada");
-      setFeedback({ tom: "ok", texto: "Alertas nativos desativados neste navegador." });
+      setFeedback({ tom: "ok", texto: "Alertas nativos e push desativados neste navegador." });
       return;
     }
     if (!contextoSeguroParaPush()) {
@@ -101,9 +166,13 @@ export function NotificacoesCard({ aoResumir }: { aoResumir: AoResumir }) {
 
       setPrefs(salvarPrefsNotificacao({ alertaSistema: true }));
       setEstadoSistema("ativa");
+      const inscrito = await inscreverPushNoServidor().catch(() => false);
+      setPushAtivo(inscrito);
       setFeedback({
         tom: "ok",
-        texto: "Alertas nativos ativados neste navegador (mesmo em outra aba ou janela).",
+        texto: inscrito
+          ? "Web Push ativado neste dispositivo (funciona mesmo com a aba fechada)."
+          : "Alertas nativos ativados neste navegador (enquanto uma aba do painel estiver aberta).",
       });
     } catch (err) {
       setFeedback({

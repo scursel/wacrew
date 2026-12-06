@@ -188,18 +188,38 @@ export function PainelCliente({
   const pessoas = dados.pessoas.slice(0, PESSOAS_VISIVEIS);
   const outras = dados.pessoas.length - pessoas.length;
 
+  useEffect(() => {
+    if (!sobreposto) return;
+    const anterior = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => {
+      anterior?.focus?.();
+    };
+  }, [sobreposto]);
+
   return (
-    <aside
-      ref={ref}
-      aria-label="Painel do cliente"
-      className={cn(
-        "w-[328px] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface-2",
-        aberto ? "min-[1361px]:flex" : "min-[1361px]:hidden",
-        sobreposto
-          ? "max-[1360px]:fixed max-[1360px]:inset-y-0 max-[1360px]:right-0 max-[1360px]:z-30 max-[1360px]:flex max-[1360px]:w-[min(340px,92vw)] max-[1360px]:[box-shadow:var(--float)]"
-          : "max-[1360px]:hidden",
+    <>
+      {sobreposto && (
+        <div
+          aria-hidden
+          onClick={onFechar}
+          className="fixed inset-0 z-20 bg-black/40 min-[1361px]:hidden"
+        />
       )}
-    >
+      <aside
+        ref={ref}
+        tabIndex={sobreposto ? -1 : undefined}
+        role={sobreposto ? "dialog" : undefined}
+        aria-modal={sobreposto ? true : undefined}
+        aria-label="Painel do cliente"
+        className={cn(
+          "w-[328px] shrink-0 flex-col overflow-y-auto border-l border-line bg-surface-2 outline-none",
+          aberto ? "min-[1361px]:flex" : "min-[1361px]:hidden",
+          sobreposto
+            ? "max-[1360px]:fixed max-[1360px]:inset-y-0 max-[1360px]:right-0 max-[1360px]:z-30 max-[1360px]:flex max-[1360px]:w-[min(340px,92vw)] max-[1360px]:[box-shadow:var(--float)]"
+            : "max-[1360px]:hidden",
+        )}
+      >
       {sobreposto && (
         <IconButton
           size="sm"
@@ -385,6 +405,7 @@ export function PainelCliente({
         )}
       </Secao>
     </aside>
+    </>
   );
 }
 

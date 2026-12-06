@@ -58,32 +58,21 @@ export function InboxItem({
 }) {
   // Pede atenção (espera, IA ou não lidas): nome forte. O resto fica mais leve.
   const lida = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
-  return (
-    <Link
-      href={href}
-      data-slug={linha.slug}
-      aria-current={atual ? "page" : undefined}
-      onClick={(e) => {
-        if (selecionavel) {
-          e.preventDefault();
-          onToggleSelect?.();
-        }
-      }}
-      className={cn(
-        "relative grid w-full items-center gap-x-3 gap-y-[3px] border-b border-line px-5 py-3.5 text-left text-[14px] leading-normal text-fg outline-none transition-colors max-[860px]:px-4",
-        selecionavel ? "grid-cols-[20px_40px_minmax(0,1fr)_auto]" : "grid-cols-[40px_minmax(0,1fr)_auto]",
-        "focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]",
-        atual
-          ? "bg-selected before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-r-sm before:bg-accent"
-          : "hover:bg-surface-2",
-      )}
-    >
+  const classeLinha = cn(
+    "relative grid w-full items-center gap-x-3 gap-y-[3px] border-b border-line px-5 py-3.5 text-left text-[14px] leading-normal text-fg outline-none transition-colors max-[860px]:px-4",
+    selecionavel ? "cursor-pointer grid-cols-[20px_40px_minmax(0,1fr)_auto]" : "grid-cols-[40px_minmax(0,1fr)_auto]",
+    "focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]",
+    atual
+      ? "bg-selected before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-r-sm before:bg-accent"
+      : "hover:bg-surface-2",
+  );
+  const conteudo = (
+    <>
       {selecionavel && (
         <input
           type="checkbox"
           checked={selecionada}
           onChange={() => onToggleSelect?.()}
-          onClick={(e) => e.stopPropagation()}
           aria-label={`Selecionar ${linha.nome}`}
           className="row-span-2 h-4 w-4 accent-accent"
         />
@@ -98,7 +87,7 @@ export function InboxItem({
         ) : (
           linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="shrink-0" />
         )}
-        {linha.aguardaOk !== null && (
+        {linha.aguardaOk !== null && linha.ia?.tipo !== "ok" && (
           <span
             title={`A triagem preparou uma pergunta para o cliente; responda "ok ${linha.aguardaOk}" no seu WhatsApp para enviar`}
             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11.5px] font-medium text-id-ia"
@@ -156,6 +145,20 @@ export function InboxItem({
           )}
         </span>
       )}
+    </>
+  );
+
+  if (selecionavel) {
+    return (
+      <label data-slug={linha.slug} className={classeLinha}>
+        {conteudo}
+      </label>
+    );
+  }
+
+  return (
+    <Link href={href} data-slug={linha.slug} aria-current={atual ? "page" : undefined} className={classeLinha}>
+      {conteudo}
     </Link>
   );
 }

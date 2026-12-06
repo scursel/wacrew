@@ -29,6 +29,7 @@ import { githubIssues } from './app/github-issues.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { buscarUpstream, versaoBaileysInstalada } from './app/upstream-fetch.js';
+import { obterChavesVapid } from './app/web-push.js';
 import { env } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
@@ -91,6 +92,11 @@ async function main(): Promise<void> {
         '🛑 Entrega interrompida.',
       );
     }
+  });
+
+  // Garante chaves VAPID persistentes para Web Push (env ou .vapid-keys.json).
+  void obterChavesVapid(env.DATA_DIR).catch((err) => {
+    logger.warn({ err }, 'Falha ao inicializar chaves VAPID para Web Push.');
   });
 
   // Backfill sob demanda: ao ligar watch, pede histórico recente ao celular.

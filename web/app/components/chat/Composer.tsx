@@ -624,33 +624,39 @@ export function Composer({
         }`}
       >
         <div className="flex flex-wrap items-center gap-1 border-b border-line/70 px-2.5 py-1.5 text-[12px]">
-          <button
-            type="button"
-            onClick={() => {
-              setModoNota(false);
-              setError(null);
-            }}
-            className={`rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
-              !modoNota ? "bg-surface-2 text-fg" : "text-fg-faint hover:text-fg"
-            }`}
-          >
-            Responder ao cliente
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setModoNota(true);
-              setError(null);
-              setEmojiOpen(false);
-              setIaMenuOpen(false);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
-              modoNota ? "bg-warn-bg text-warn ring-1 ring-warn/35" : "text-fg-faint hover:text-fg"
-            }`}
-          >
-            <Icone nome="lock" tamanho={12} />
-            Nota privada
-          </button>
+          <div role="radiogroup" aria-label="Modo do compositor" className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!modoNota}
+              onClick={() => {
+                setModoNota(false);
+                setError(null);
+              }}
+              className={`rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+                !modoNota ? "bg-surface-2 text-fg" : "text-fg-faint hover:text-fg"
+              }`}
+            >
+              Responder ao cliente
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={modoNota}
+              onClick={() => {
+                setModoNota(true);
+                setError(null);
+                setEmojiOpen(false);
+                setIaMenuOpen(false);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+                modoNota ? "bg-warn-bg text-warn ring-1 ring-warn/35" : "text-fg-faint hover:text-fg"
+              }`}
+            >
+              <Icone nome="lock" tamanho={12} />
+              Nota privada
+            </button>
+          </div>
           {modoNota && (
             <span className="truncate text-[11.5px] text-warn max-[640px]:hidden">
               Só a equipe vê · nunca vai pro WhatsApp
@@ -823,7 +829,7 @@ export function Composer({
         )}
 
         <label className="sr-only" htmlFor={`resposta-${slug}`}>
-          Mensagem para {nome}
+          {modoNota ? `Nota privada (só a equipe) sobre ${nome}` : `Mensagem para ${nome}`}
         </label>
         <textarea
           id={`resposta-${slug}`}
@@ -860,8 +866,11 @@ export function Composer({
               }
             }
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void submit();
+              const celular = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+              if (!celular) {
+                e.preventDefault();
+                void submit();
+              }
             }
           }}
           rows={1}

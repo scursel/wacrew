@@ -318,7 +318,7 @@ function Celula({
       return (
         <td className={classe}>
           {l.limite === null ? (
-            <span className="text-[12.5px] text-fg-mute">sem limite</span>
+            <span className="text-[12.5px] text-fg-faint">sem limite</span>
           ) : (
             <MedidorUso
               compacto

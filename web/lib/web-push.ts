@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alterarJsonAtomico } from './json-store';
@@ -17,8 +18,15 @@ export interface PushSubscriptionRecord {
 
 const arquivoPush = (dataDir = DATA_DIR) => join(dataDir, '.push-subscriptions.json');
 
-export function vapidPublicKey(): string {
-  return (process.env.VAPID_PUBLIC_KEY ?? '').trim();
+export function vapidPublicKey(dataDir = DATA_DIR): string {
+  const envKey = (process.env.VAPID_PUBLIC_KEY ?? '').trim();
+  if (envKey) return envKey;
+  try {
+    const raw = JSON.parse(readFileSync(join(dataDir, '.vapid-keys.json'), 'utf8')) as { publicKey?: unknown };
+    return typeof raw.publicKey === 'string' ? raw.publicKey.trim() : '';
+  } catch {
+    return '';
+  }
 }
 
 export async function lerSubscriptions(dataDir = DATA_DIR): Promise<PushSubscriptionRecord[]> {
