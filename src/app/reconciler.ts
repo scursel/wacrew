@@ -41,6 +41,7 @@ export interface ReconcilerDeps {
   saveAvatarDm(slug: string, url: string | null): Promise<boolean>;
   /** Snapshot opcional do backfill sob demanda de grupos (sidecars). */
   backfillGrupos?(): unknown;
+  backfillEmAndamento?(jid: string): boolean;
   fundirDuplicatas?(canonico: string, duplicado: string, maxRecentMs: number): Promise<boolean>;
 }
 
@@ -240,6 +241,7 @@ export class Reconciler {
     buraco: Extract<Buraco, { tipo: 'com_ancora' }>,
     resumo: ReconcilerResumo,
   ): Promise<void> {
+    if (this.deps.backfillEmAndamento?.(jid)) return;
     // Mesma âncora de antes = o celular não tinha mais nada; não insiste.
     if (this.ancorasTentadas[slug] === buraco.ancora.id) return;
     try {

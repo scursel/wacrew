@@ -110,6 +110,7 @@ async function main(): Promise<void> {
     avatarUrl: (jid) => gateway.getAvatarUrl(jid),
     saveAvatarDm: (slug, url) => collector.saveAvatarDm(slug, url),
     backfillGrupos: () => backfillGrupos.resumo(),
+    backfillEmAndamento: (jid) => backfillGrupos.emAndamento(jid),
     fundirDuplicatas: (canonico, duplicado, maxRecentMs) =>
       store.fundirDuplicatas(canonico, duplicado, maxRecentMs),
   });

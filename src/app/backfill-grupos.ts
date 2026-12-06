@@ -69,6 +69,7 @@ export class BackfillGrupos {
   private parado = false;
   /** jids em aguardando_ancora — liberados quando chega a 1ª msg gravada. */
   private readonly esperandoAncora = new Set<string>();
+  private readonly falhas = new Map<string, number>();
 
   constructor(private readonly deps: BackfillGruposDeps) {
     this.path = join(deps.dataDir, SIDECAR_NAME);
@@ -159,6 +160,11 @@ export class BackfillGrupos {
     return { atualizadosEm: new Date().toISOString(), porGrupo };
   }
 
+  emAndamento(jid: string): boolean {
+    const status = this.estados.get(jid)?.status;
+    return status === 'pendente' || status === 'pedindo' || status === 'aguardando_ancora';
+  }
+
   stop(): void {
     this.parado = true;
   }
@@ -192,6 +198,10 @@ export class BackfillGrupos {
   private async processar(jid: string): Promise<void> {
     let estado = this.estados.get(jid);
     if (!estado) return;
+    if (!this.deps.connected()) {
+      this.enfileirar(jid);
+      return;
+    }
 
     const slug = this.deps.slugOf(jid);
     const maisAntiga = slug ? await this.lerMaisAntiga(slug) : null;
@@ -240,19 +250,26 @@ export class BackfillGrupos {
     // pedir
     const linhasAntes = slug ? await this.contarLinhas(slug) : 0;
     const antigaAntes = maisAntiga;
+    const statAntes = slug ? await this.chaveArquivo(slug) : '';
     try {
       const ok = await comTeto(
         this.deps.fetchHistoryBefore(jid, acao.ancora, acao.count),
         TETO_CHAMADA_MS,
         'backfill.fetchHistoryBefore',
       );
-      if (!ok) {
-        this.enfileirar(jid);
-        return;
-      }
+      if (!ok) throw new Error('WhatsApp desconectado');
+      this.falhas.delete(jid);
     } catch (err) {
       logger.warn({ err, jid, slug }, '📜 Backfill de grupo: pedido falhou.');
-      this.enfileirar(jid);
+      const falhas = (this.falhas.get(jid) ?? 0) + 1;
+      this.falhas.set(jid, falhas);
+      if (falhas >= 5) {
+        this.estados.set(jid, aposConcluir(estado, 'sem_novidade'));
+        await this.persistir();
+      } else {
+        await delay(Math.min(30_000, 1_000 * 2 ** (falhas - 1)));
+        if (!this.parado) this.enfileirar(jid);
+      }
       return;
     }
 
@@ -265,7 +282,7 @@ export class BackfillGrupos {
     );
 
     // Espera a página assíncrona aterrissar no jsonl (ou timeout).
-    await this.esperarPagina(slug, antigaAntes?.id ?? null);
+    await this.esperarPagina(slug, antigaAntes?.id ?? null, statAntes);
 
     const linhasDepois = slug ? await this.contarLinhas(slug) : 0;
     const delta = Math.max(0, linhasDepois - linhasAntes);
@@ -284,22 +301,29 @@ export class BackfillGrupos {
   private async esperarPagina(
     slug: string | undefined,
     idAntigaAntes: string | null,
+    anterior: string,
   ): Promise<void> {
     if (!slug) {
       await delay(ESPERA_RESPOSTA_MS);
       return;
     }
     const deadline = Date.now() + ESPERA_RESPOSTA_MS;
+    let observada = anterior;
+    let verificada = anterior;
     while (Date.now() < deadline && !this.parado) {
       await delay(POLL_MS);
+      const atual = await this.chaveArquivo(slug);
+      if (atual !== observada) { observada = atual; continue; }
+      if (atual === verificada) continue;
+      verificada = atual;
       const antiga = await this.lerMaisAntiga(slug);
       if (antiga && antiga.id !== idAntigaAntes) return;
-      // Primeira página sem jsonl prévio: qualquer linha conta.
-      if (!idAntigaAntes) {
-        const n = await this.contarLinhas(slug);
-        if (n > 0) return;
-      }
     }
+  }
+
+  private async chaveArquivo(slug: string): Promise<string> {
+    const info = await stat(join(this.deps.dataDir, slug, 'messages.jsonl')).catch(() => null);
+    return info ? `${info.size}:${info.mtimeMs}` : '';
   }
 
   private async existeJsonl(slug: string): Promise<boolean> {
