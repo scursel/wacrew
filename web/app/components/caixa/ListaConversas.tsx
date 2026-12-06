@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
-import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila } from "@/lib/caixa";
+import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila, vistaSalva } from "@/lib/caixa";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
 import { Button, Segmentado, Select, cn, Icone } from "../ui";
@@ -15,14 +15,8 @@ export type DadosCaixa = DadosFila;
 const CHAVE_VISTA = "wac-caixa-vista";
 const CIRCUNFERENCIA = 2 * Math.PI * 6;
 const COR_NIVEL = { neutro: "text-ok", atencao: "text-warn", urgente: "text-danger" } as const;
-const VISTAS: VistaFila[] = ["fila", "esperando", "departamento", "minhas", "ia", "resolvidas", "adiadas", "nao_lidas", "todas"];
 const PAGE_SIZE = 80;
 
-/** A vista salva no navegador; "Com a IA" só existe para o dono. */
-function vistaSalva(valor: string | null, dono: boolean): VistaFila | null {
-  const v = VISTAS.find((x) => x === valor);
-  return v === undefined || (v === "ia" && !dono) ? null : v;
-}
 
 /** Anel da seção "Esperando você": a cor e o preenchimento seguem a espera mais antiga. */
 function AnelSecao({ ms }: { ms: number }) {
@@ -280,7 +274,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     if (op === "etiquetar" && !bulkTag.trim()) return;
     setBulkOcupado(true);
     try {
-      await fetch("/api/triage", {
+      const res = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -288,6 +282,8 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           value: { slugs, op, ...(op === "etiquetar" ? { etiqueta: bulkTag.trim() } : {}) },
         }),
       });
+      // Falhou: nada mudou no servidor. Mantém a seleção para a pessoa tentar de novo.
+      if (!res.ok) return;
       setSelecionadas(new Set());
       setModoBulk(false);
       setBulkTag("");

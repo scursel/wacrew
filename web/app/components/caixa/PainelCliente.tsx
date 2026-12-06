@@ -393,6 +393,9 @@ function CopilotoAtendente({ slug, onDraft }: { slug: string; onDraft?: (texto: 
   const [gerando, setGerando] = useState(false);
   const [saida, setSaida] = useState("");
   const [erro, setErro] = useState<string | null>(null);
+  // Troca de conversa ou saída da tela cancela a resposta em curso: ela não pode cair na conversa nova.
+  const ctrlRef = useRef<AbortController | null>(null);
+  useEffect(() => () => ctrlRef.current?.abort(), [slug]);
 
   useEffect(() => {
     let alive = true;
@@ -411,6 +414,8 @@ function CopilotoAtendente({ slug, onDraft }: { slug: string; onDraft?: (texto: 
 
   async function rodar(action: "resumir" | "rascunhar") {
     if (gerando) return;
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     setGerando(true);
     setErro(null);
     setSaida("");
@@ -419,6 +424,7 @@ function CopilotoAtendente({ slug, onDraft }: { slug: string; onDraft?: (texto: 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug, action, messages: [] }),
+        signal: ctrl.signal,
       });
       if (!res.ok || !res.body) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
@@ -448,9 +454,10 @@ function CopilotoAtendente({ slug, onDraft }: { slug: string; onDraft?: (texto: 
         }
       }
     } catch (e) {
+      if (ctrl.signal.aborted) return;
       setErro(e instanceof Error ? e.message : "Falha ao chamar o copiloto");
     } finally {
-      setGerando(false);
+      if (ctrlRef.current === ctrl) setGerando(false);
     }
   }
 

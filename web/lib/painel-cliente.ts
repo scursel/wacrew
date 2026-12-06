@@ -5,6 +5,7 @@ import { readContratos } from './contratos';
 import { explicarSinal, montarDashboard } from './dashboard';
 import type { MessageRecord } from './data';
 import { listarFeatures } from './features';
+import { autonomoDosIrmaos } from './dm-irmaos';
 import type { TriageState } from './triage';
 
 /** O mapa de contatos relê todos os chats: uma vez por renderização. */
@@ -16,6 +17,8 @@ interface Base {
   avatarPath: string | null;
   /** Todos os registros da conversa (não só a janela da tela). */
   registros: MessageRecord[];
+  /** Irmãos da DM partida (telefone × LID), canônico incluído. Sem isso, vale só o `slug`. */
+  irmaos?: string[];
 }
 
 /**
@@ -66,7 +69,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
       entregas: { d30: linha?.features30d ?? 0, total: linha?.featuresTotal ?? features.length },
       mensagensCliente30d: linha?.msgsCliente30d ?? 0,
       limiteMensagens: contrato?.limiteMensagens ?? null,
-      autonomo: Boolean(triage.autonomo[b.slug]),
+      autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
       silenciado: Boolean(triage.muted[b.slug]),
     },
   };

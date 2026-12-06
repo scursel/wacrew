@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { casaBusca } from "@/lib/busca";
+import { extensaoDoAudio } from "@/lib/caixa";
 import type { NotaInterna } from "@/lib/notas-internas";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
@@ -45,6 +46,8 @@ export interface ReplyTarget {
 export interface ParticipanteGrupo {
   id: string;
   nome: string;
+  /** JID completo (com `@lid` ou `@s.whatsapp.net`), quando conhecido. */
+  jid?: string;
 }
 
 function formatTimer(sec: number): string {
@@ -375,7 +378,8 @@ export function Composer({
 
   function applyMention(p: ParticipanteGrupo) {
     if (!activeTrigger) return;
-    const jid = p.id.includes("@") ? p.id : `${p.id}@s.whatsapp.net`;
+    // O JID vem com o domínio real (@lid em grupo com LID): forçar @s.whatsapp.net quebrava a menção.
+    const jid = p.jid?.includes("@") ? p.jid : p.id.includes("@") ? p.id : `${p.id}@s.whatsapp.net`;
     mentionsRef.current.set(p.nome, jid);
     const inserted = `@${p.nome} `;
     const next = text.slice(0, activeTrigger.start) + inserted + text.slice(activeTrigger.end);
@@ -479,12 +483,12 @@ export function Composer({
 
   async function sendAudio() {
     if (!recBlob || sending) return;
-    const ext = recBlob.type.includes("ogg") ? "ogg" : "webm";
-    const file = new File([recBlob], `audio-${Date.now()}.${ext}`, { type: recBlob.type || "audio/webm" });
+    const file = new File([recBlob], `audio-${Date.now()}.${extensaoDoAudio(recBlob.type)}`, { type: recBlob.type || "audio/webm" });
     const ok = await sendSingleFile(file, "", replyTo?.id);
     if (ok) {
       cancelRecording();
       onCancelReply?.();
+      setTimeout(onSent, 1200);
     }
   }
 

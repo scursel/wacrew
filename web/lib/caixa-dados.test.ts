@@ -271,3 +271,16 @@ describe('classificação da IA e espera de DM partida', () => {
     expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'dm-tel', desde: expect.any(String) }]);
   });
 });
+
+describe('identidadeDaCaixa', () => {
+  it('sem login ou com o dono logado, a Caixa é do dono (@dono) e "Você" é o login do painel', () => {
+    expect(mod.identidadeDaCaixa(null, 'scursel')).toEqual({ eu: '@dono', donoLogin: 'scursel' });
+    expect(mod.identidadeDaCaixa({ papel: 'dono', login: 'scursel' }, 'scursel')).toEqual({ eu: '@dono', donoLogin: 'scursel' });
+    expect(mod.identidadeDaCaixa({ papel: 'dono', login: 'scursel' }, null)).toEqual({ eu: '@dono', donoLogin: null });
+  });
+
+  it('conta com acesso de administrador usa o próprio login, não o do dono', () => {
+    const quem = { papel: 'atendente' as const, login: 'ana', admin: true as const };
+    expect(mod.identidadeDaCaixa(quem, 'scursel')).toEqual({ eu: 'ana', donoLogin: 'ana' });
+  });
+});

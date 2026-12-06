@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import type { PainelCliente as DadosPainel } from "@/lib/caixa";
+import { podeAssumirConversa, type PainelCliente as DadosPainel } from "@/lib/caixa";
 import type { MessageView } from "@/lib/data";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
@@ -235,8 +235,10 @@ export function GroupWorkspace({
 
   const painelVisivel = estreito ? sobreposto : aberto;
 
+  // "Meu" vale também logo após assumir, antes de a página voltar do servidor.
+  const meu = atribuicao.inicial.responsavel === atribuicao.eu || assumidoLocal;
   const livre = atribuicao.inicial.responsavel === null && !assumidoLocal;
-  const podeAssumir = !verde && (livre || autonomo);
+  const podeAssumir = podeAssumirConversa({ verde, meu, autonomo });
 
   const acoesComposer = verde ? (
     <>
@@ -454,7 +456,7 @@ export function GroupWorkspace({
           draft={draft}
           onPedirResumo={dono ? pedirResumo : undefined}
           lastSeenInicial={lastSeenInicial}
-          participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome }))}
+          participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome, jid: p.jid }))}
           atendenteNome={atribuicao.inicial.responsavelNome ?? donoLogin ?? null}
           departamentoNome={atribuicao.inicial.departamentoNome}
           acoesComposer={acoesComposer}

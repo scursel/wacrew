@@ -126,7 +126,9 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
 
   useEffect(() => {
     void carregarNotifs();
-    const id = setInterval(() => void carregarNotifs(), 15_000);
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void carregarNotifs();
+    }, 15_000);
     return () => clearInterval(id);
   }, [carregarNotifs]);
 

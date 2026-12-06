@@ -10,9 +10,7 @@ export type IdSecao =
   | "transcricao"
   | "respostas"
   | "expediente"
-  | "automacoes"
   | "time"
-  | "canais"
   | "webhooks";
 
 /** Estado curto de uma seção, mostrado ao lado do nome na navegação ("21/201", "ligado"). */

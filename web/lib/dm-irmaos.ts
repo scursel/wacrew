@@ -51,11 +51,19 @@ export function slugCanonicoDm(irmaos: string[], c: Contacts): string {
   return [...irmaos].sort()[0] ?? '';
 }
 
+/**
+ * Modo autônomo da conversa: vale se estiver ligado em qualquer irmão. A DM partida
+ * (telefone × LID) pode ter gravado o autônomo só num dos lados.
+ */
+export function autonomoDosIrmaos(autonomo: Record<string, boolean | undefined>, irmaos: readonly string[]): boolean {
+  return irmaos.some((s) => Boolean(autonomo[s]));
+}
+
 /** Junta várias listas por id (sem duplicar) e ordena por timestamp. */
 export function fundirMensagens<T extends Pick<MessageView, 'id' | 'timestamp'>>(listas: T[][]): T[] {
   const porId = new Map<string, T>();
   for (const lista of listas) for (const m of lista) if (!porId.has(m.id)) porId.set(m.id, m);
-  return [...porId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return [...porId.values()].sort((a, b) => (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0));
 }
 
 /**

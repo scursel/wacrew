@@ -30,7 +30,7 @@ export function ContaCard({
   const temDepartamento = depsDaConta.length > 0;
   const rotuloAssinatura = (assinaturaTexto.trim() || conta.nome);
   const admin = conta.admin === true;
-  /** Conta de administrador fica fora do alcance de outro administrador. */
+  /** Conta de administrador fica fora do alcance de outro administrador (alinhado com `admin.ts`). */
   const travada = admin && !souDono;
   const SO_DONO = "Só o dono mexe em conta de administrador.";
 
@@ -146,7 +146,7 @@ export function ContaCard({
           <input
             type="checkbox"
             checked={temDepartamento && conta.assinarMensagens !== false}
-            disabled={ocupado !== null || !temDepartamento}
+            disabled={travada || ocupado !== null || !temDepartamento}
             onChange={(e) =>
               void comOcupado("assinatura", async () => {
                 await rodar({ acao: "editar", login: conta.login, nome: conta.nome, assinarMensagens: e.target.checked });
@@ -173,7 +173,7 @@ export function ContaCard({
               value={assinaturaTexto}
               onChange={(e) => setAssinaturaTexto(e.target.value)}
               placeholder={conta.nome}
-              disabled={ocupado !== null || !temDepartamento}
+              disabled={travada || ocupado !== null || !temDepartamento}
             />
           </Field>
           <Button
@@ -181,7 +181,7 @@ export function ContaCard({
             size="sm"
             variant="subtle"
             loading={ocupado === "assinaturaTexto"}
-            disabled={ocupado !== null || !temDepartamento}
+            disabled={travada || ocupado !== null || !temDepartamento}
           >
             Salvar assinatura
           </Button>
@@ -191,7 +191,7 @@ export function ContaCard({
           <input
             type="checkbox"
             checked={Boolean(conta.restringirDepartamentos)}
-            disabled={ocupado !== null}
+            disabled={travada || ocupado !== null}
             onChange={(e) =>
               void comOcupado("restringir", async () => {
                 await rodar({ acao: "editar", login: conta.login, nome: conta.nome, restringirDepartamentos: e.target.checked });
@@ -204,7 +204,7 @@ export function ContaCard({
           <input
             type="checkbox"
             checked={Boolean(conta.copilotoLiberado)}
-            disabled={ocupado !== null}
+            disabled={travada || ocupado !== null}
             onChange={(e) =>
               void comOcupado("copiloto", async () => {
                 await rodar({ acao: "editar", login: conta.login, nome: conta.nome, copilotoLiberado: e.target.checked });
@@ -219,6 +219,8 @@ export function ContaCard({
           <Button
             variant="subtle"
             size="sm"
+            disabled={travada}
+            title={travada ? SO_DONO : undefined}
             onClick={() => {
               setNome(conta.nome);
               setRenomeando(true);

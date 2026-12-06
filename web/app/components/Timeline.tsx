@@ -263,10 +263,24 @@ export function Timeline({
     ultimoGesto.current = Date.now();
   }, []);
 
+  // Estado atual das mensagens para os timers do histórico (eles chamam loadOlder fora do clique).
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const olderEmCurso = useRef(false);
+  const timersHistorico = useRef<number[]>([]);
+  useEffect(() => {
+    const timers = timersHistorico.current;
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+      timers.length = 0;
+    };
+  }, []);
+
   // Pagina o histórico para cima (como no WhatsApp), preservando a posição.
   const loadOlder = useCallback(async () => {
-    const first = messages.find((m) => m.type !== "call");
-    if (!first || loadingOlder) return;
+    const first = messagesRef.current.find((m) => m.type !== "call");
+    if (!first || olderEmCurso.current) return;
+    olderEmCurso.current = true;
     setLoadingOlder(true);
     try {
       const res = checarSessao(
@@ -292,12 +306,13 @@ export function Timeline({
     } catch {
       /* rede ou reinício: tenta de novo no próximo clique */
     } finally {
+      olderEmCurso.current = false;
       setLoadingOlder(false);
     }
-  }, [messages, slug, loadingOlder, rotas]);
+  }, [slug, rotas]);
 
   const buscarMaisAntigasWhatsApp = useCallback(async () => {
-    const first = messages.find((m) => m.type !== "call");
+    const first = messagesRef.current.find((m) => m.type !== "call");
     if (!first || buscandoHistorico || rotas.modo !== "dono") return;
     setBuscandoHistorico(true);
     setAvisoHistorico(null);
@@ -307,7 +322,7 @@ export function Timeline({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug,
-          jid: first.groupJid || ultimoGroupJid(messages) || undefined,
+          jid: first.groupJid || ultimoGroupJid(messagesRef.current) || undefined,
           anchor: {
             id: first.id,
             timestampMs: Date.parse(first.timestamp),
@@ -325,18 +340,16 @@ export function Timeline({
         "Pedido enviado ao WhatsApp — se houver mais histórico no celular, aparece em instantes",
       );
       // O celular devolve o bloco com atraso; tenta puxar sem perder a rolagem.
-      window.setTimeout(() => {
-        void loadOlder();
-      }, 3000);
-      window.setTimeout(() => {
-        void loadOlder();
-      }, 8000);
+      timersHistorico.current.push(
+        window.setTimeout(() => void loadOlder(), 3000),
+        window.setTimeout(() => void loadOlder(), 8000),
+      );
     } catch {
       setAvisoHistorico("Não deu pra pedir o histórico agora.");
     } finally {
       setBuscandoHistorico(false);
     }
-  }, [messages, buscandoHistorico, rotas.modo, slug, loadOlder]);
+  }, [buscandoHistorico, rotas.modo, slug, loadOlder]);
 
   const onScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -453,14 +466,11 @@ export function Timeline({
   //  - pedido explícito ("Responder com IA") funciona sempre, mesmo com copiloto desligado;
   //  - automático (com copiloto ligado): última recebida ou última minha parada há >= FOLLOWUP_AFTER_MS.
   const suggest = useMemo<{ id: string; followup: boolean; manual: boolean } | null>(() => {
-    if (pedidoRascunho?.manual) {
-      const alvo = messages.find((m) => m.id === pedidoRascunho.id);
-      if (alvo) return { id: alvo.id, followup: Boolean(alvo.fromMe), manual: true };
-    }
-    if (!copilotOn) return null;
     const last = [...messages].reverse().find((m) => m.type !== "call");
     if (!last) return null;
-    if (pedidoRascunho?.id === last.id) return { id: last.id, followup: Boolean(last.fromMe), manual: true };
+    // O pedido manual vale só para a mensagem em que foi feito. Chegou outra: perde o efeito e o copiloto volta a agir.
+    if (pedidoRascunho?.manual && pedidoRascunho.id === last.id) return { id: last.id, followup: Boolean(last.fromMe), manual: true };
+    if (!copilotOn) return null;
     if (!last.fromMe) return { id: last.id, followup: false, manual: false };
     const ageMs = agora - new Date(last.timestamp).getTime();
     if (ageMs < FOLLOWUP_AFTER_MS) return null;
@@ -477,12 +487,23 @@ export function Timeline({
   // Busca mensagens novas a cada 3 s (a tela atualiza sozinha). Só mexe no estado
   // quando a resposta muda de verdade: compara o corpo cru antes de parsear.
   const lastBodyRef = useRef<string>("");
-  const poll = useCallback(async () => {
+  // Um poll novo cancela o anterior ainda em voo: a resposta atrasada não sobrescreve a mais nova.
+  const pollRef = useRef<AbortController | null>(null);
+  // Um poll por vez: o tique do intervalo não empilha atrás de um pedido lento (senão nunca atualiza).
+  // Um aviso (envio, evento do SSE) cancela o que está em voo, porque o que chega depois é mais novo.
+  const poll = useCallback(async (urgente = false) => {
+    if (pollRef.current && !urgente) return;
+    pollRef.current?.abort();
+    const ctrl = new AbortController();
+    pollRef.current = ctrl;
     try {
-      const res = checarSessao(await fetch(rotas.mensagens(slug, { incluirUltimoAtendimento: true }), { cache: "no-store" }), rotas);
+      const res = checarSessao(
+        await fetch(rotas.mensagens(slug, { incluirUltimoAtendimento: true }), { cache: "no-store", signal: ctrl.signal }),
+        rotas,
+      );
       if (!res.ok) return;
       const body = await res.text();
-      if (body === lastBodyRef.current) return;
+      if (ctrl.signal.aborted || body === lastBodyRef.current) return;
       const { messages: tail, ultimoAtendimento: atendimento } = JSON.parse(body) as {
         messages: MessageView[];
         ultimoAtendimento: UltimoAtendimento | null;
@@ -492,26 +513,34 @@ export function Timeline({
       setUltimoAtendimento(atendimento);
       // Preserva o histórico paginado acima e troca só a cauda (o que veio agora, por id).
       // Cauda vazia não zera a tela (fusão transitória / reinício).
-      setMessages((cur) => {
-        const next = mesclarCaudaMensagens(cur, tail);
-        setTotalCount((t) => Math.max(t, next.length));
-        return next;
-      });
+      setMessages((cur) => mesclarCaudaMensagens(cur, tail));
     } catch {
-      /* coletor ou painel reiniciando */
+      /* coletor ou painel reiniciando, ou poll substituído por outro */
+    } finally {
+      if (pollRef.current === ctrl) pollRef.current = null;
     }
   }, [slug, rotas]);
+
+  // Total da conversa só cresce com a cauda (antes era atualizado dentro do updater de setMessages).
+  useEffect(() => {
+    setTotalCount((t) => Math.max(t, messages.length));
+  }, [messages.length]);
+
+  useEffect(() => () => pollRef.current?.abort(), []);
 
   // Responder assume a conversa no servidor: além das mensagens, refaz a página para o cabeçalho
   // (responsável e departamento) mostrar o estado novo.
   const aoEnviar = useCallback(() => {
-    void poll();
+    void poll(true);
     router.refresh();
   }, [poll, router]);
 
   useEffect(() => {
     const intervalo = tempoReal?.ativo ? 30_000 : 3000;
-    const id = setInterval(poll, intervalo);
+    // Aba escondida não busca: ao voltar, o próximo tique já atualiza.
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void poll();
+    }, intervalo);
     return () => clearInterval(id);
   }, [poll, tempoReal?.ativo]);
 
@@ -537,7 +566,9 @@ export function Timeline({
 
   useEffect(() => {
     void carregarColaboracao();
-    const id = setInterval(() => void carregarColaboracao(), 20_000);
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void carregarColaboracao();
+    }, 20_000);
     return () => clearInterval(id);
   }, [carregarColaboracao]);
 
@@ -556,7 +587,9 @@ export function Timeline({
         .catch(() => {});
     };
     enviarPresenca(isTypingLocal ? "digitando" : "vendo");
-    const id = setInterval(() => enviarPresenca(isTypingLocal ? "digitando" : "vendo"), 6000);
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") enviarPresenca(isTypingLocal ? "digitando" : "vendo");
+    }, 6000);
     return () => {
       alive = false;
       clearInterval(id);
@@ -581,7 +614,7 @@ export function Timeline({
       if (ev.slug !== slug) return;
       if (ev.tipo === "message" || ev.tipo === "reaction" || ev.tipo === "receipt" || ev.tipo === "edit" || ev.tipo === "delete") {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void poll(), 120);
+        timer = setTimeout(() => void poll(true), 120);
       } else if (ev.tipo === "atribuicao") {
         void carregarColaboracao();
       }
@@ -666,7 +699,8 @@ export function Timeline({
       | { tipo: "evento"; e: EventoAuditoriaView };
     const lista: Item[] = shown.map((m) => ({ tipo: "msg", m }));
     if (mediaFilter !== "all") return lista;
-    const inicio = shown[0]?.timestamp ?? "";
+    // Com o histórico todo carregado (sem hasMore), notas e eventos anteriores à 1ª mensagem também aparecem.
+    const inicio = hasMore ? (shown[0]?.timestamp ?? "") : "";
     for (const a of entregas.avisos) {
       if (!inicio || a.ts >= inicio) lista.push({ tipo: "aviso", a });
     }
@@ -679,8 +713,8 @@ export function Timeline({
     }
     const ts = (i: Item) =>
       i.tipo === "msg" ? i.m.timestamp : i.tipo === "aviso" ? i.a.ts : i.tipo === "nota" ? i.n.timestamp : i.e.ts;
-    return lista.sort((x, y) => ts(x).localeCompare(ts(y)));
-  }, [shown, entregas.avisos, notasInternas, eventosVisiveis, mediaFilter]);
+    return lista.sort((x, y) => (Date.parse(ts(x)) || 0) - (Date.parse(ts(y)) || 0));
+  }, [shown, entregas.avisos, notasInternas, eventosVisiveis, mediaFilter, hasMore]);
 
   // Quem continua o bloco da mensagem anterior e o rótulo de cada bloco da IA.
   const blocos = useMemo(() => {
@@ -698,9 +732,6 @@ export function Timeline({
     if (incoming.length === 0) return null;
     return { firstId: incoming[0]!.id, count: incoming.length };
   }, [shown, unreadCutoff, mediaFilter]);
-
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
 
   const jumpToMessage = useCallback(
     async (id: string) => {
@@ -1130,6 +1161,7 @@ export function Timeline({
                   followup={suggest.followup}
                   manual={suggest.manual}
                   onUseDraft={usar}
+                  onEncerrar={() => setPedidoRascunho(null)}
                 />
               )
             : undefined

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Contacts } from './contacts';
 import type { MessageView } from './data';
-import { fundirMensagens, mesclarCaudaMensagens, slugsIrmaosDeDm } from './dm-irmaos';
+import { autonomoDosIrmaos, fundirMensagens, mesclarCaudaMensagens, slugsIrmaosDeDm } from './dm-irmaos';
 
 const c: Contacts = {
   names: new Map(),
@@ -76,5 +76,26 @@ describe('mesclarCaudaMensagens', () => {
     ];
     const tail = [m('mid', '2026-09-08T10:00:00Z'), m('tail-new', '2026-09-10T10:00:00Z')];
     expect(mesclarCaudaMensagens(cur, tail).map((x) => x.id)).toEqual(['old', 'mid', 'tail-new']);
+  });
+});
+
+describe('autonomoDosIrmaos', () => {
+  it('vale se o modo autônomo estiver ligado em qualquer irmão da DM partida', () => {
+    expect(autonomoDosIrmaos({ 'dm-lid': true }, ['dm-tel', 'dm-lid'])).toBe(true);
+    expect(autonomoDosIrmaos({ 'dm-tel': true }, ['dm-tel', 'dm-lid'])).toBe(true);
+  });
+
+  it('é falso quando nenhum irmão está no autônomo', () => {
+    expect(autonomoDosIrmaos({ 'dm-tel': false }, ['dm-tel', 'dm-lid'])).toBe(false);
+    expect(autonomoDosIrmaos({}, ['dm-tel'])).toBe(false);
+  });
+});
+
+describe('fundirMensagens: ordem por instante', () => {
+  it('ordena pelo instante real, mesmo com fusos diferentes (localeCompare errava)', () => {
+    // 09:00 em -02:00 é 11:00Z: vem depois de 10:00Z, apesar de "09" < "10" no texto.
+    const a = { id: 'a', timestamp: '2026-11-25T10:00:00.000Z' } as MessageView;
+    const b = { id: 'b', timestamp: '2026-11-25T09:00:00-02:00' } as MessageView;
+    expect(fundirMensagens([[b], [a]]).map((m) => m.id)).toEqual(['a', 'b']);
   });
 });

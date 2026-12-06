@@ -120,7 +120,7 @@ export function InboxItem({
           </>
         )}
       </span>
-      <span className="col-start-2 truncate text-[13px] text-fg-dim">
+      <span className={cn("truncate text-[13px] text-fg-dim", selecionavel ? "col-start-3" : "col-start-2")}>
         {linha.previa ? (
           <>
             {linha.previa.de && <span className="text-fg-faint">{linha.previa.de}: </span>}
@@ -130,10 +130,15 @@ export function InboxItem({
           <span className="text-fg-faint">sem mensagens</span>
         )}
       </span>
-      <Contador n={linha.naoLidas} destaque={linha.mencao} className="col-start-3 justify-self-end" />
+      <Contador n={linha.naoLidas} destaque={linha.mencao} className={cn("justify-self-end", selecionavel ? "col-start-4" : "col-start-3")} />
       {(linha.departamentoNome || linha.responsavelNome) && (
         // Depois do contador de propósito: na grade, o contador continua na linha da prévia e os chips descem uma linha.
-        <span className="col-start-2 col-end-4 flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] leading-none text-fg-faint">
+        <span
+          className={cn(
+            "flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] leading-none text-fg-faint",
+            selecionavel ? "col-start-3 col-end-5" : "col-start-2 col-end-4",
+          )}
+        >
           {linha.departamentoNome && (
             <span
               title={linha.departamentoSugerido ? "Departamento sugerido pela IA; confirme ou troque" : "Departamento da conversa"}

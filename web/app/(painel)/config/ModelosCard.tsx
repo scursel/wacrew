@@ -59,7 +59,7 @@ const FUNCOES: DefinicaoFuncao[] = [
   { id: "copiloto", rotulo: "Copiloto: resumir e conversar", tipo: "combo" },
   { id: "rascunho", rotulo: "Copiloto: rascunhar e sugerir", tipo: "combo" },
   { id: "postura", rotulo: "Postura (revisão antes de enviar)", tipo: "combo" },
-  { id: "departamento", rotulo: "Pré-seleção de departamento e resumo", tipo: "combo" },
+  { id: "departamento", rotulo: "Pré-seleção de departamento (resumo só pelo botão)", tipo: "combo" },
   { id: "video", rotulo: "Assistir vídeo", tipo: "combo" },
   { id: "transcricao", rotulo: "Transcrição de áudio", tipo: "fala" },
   { id: "orcamento", rotulo: "Reconhecer orçamento em foto", tipo: "combo" },
@@ -134,26 +134,42 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
   const [dados, definir] = useState<RespostaModelos | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
+  // Leitura da config: a etapa 2 (lista de modelos, lenta) só aplica se nenhuma recarga mais nova
+  // começou e nenhuma gravação local aconteceu enquanto ela estava em voo. Senão sobrescreveria a config salva.
+  const recarregarSeqRef = useRef(0);
+  const gravacoesRef = useRef(0);
+  /** POST em /api/config/modelos: marca o início e o fim para as leituras em voo saberem que a config mudou. */
+  const gravarModelos = useCallback(<T,>(url: string, opcoes: { corpo: unknown }): Promise<T> => {
+    gravacoesRef.current += 1;
+    return pedirJson<T>(url, opcoes).finally(() => {
+      gravacoesRef.current += 1;
+    });
+  }, []);
   const recarregar = useCallback(async () => {
+    const seq = ++recarregarSeqRef.current;
+    const gravacoesAntes = gravacoesRef.current;
+    const ainda = () => seq === recarregarSeqRef.current && gravacoesRef.current === gravacoesAntes;
     setErro(null);
     try {
       // Etapa 1: só config (rápido) — o card aparece mesmo se a lista de modelos demorar.
       const soConfig = await pedirJson<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos?soConfig=1");
-      definir((atual) => ({
-        ...soConfig,
-        combos: soConfig.combos ?? atual?.combos ?? [],
-        fala: soConfig.fala ?? atual?.fala ?? [],
-        erroLista: soConfig.erroLista ?? atual?.erroLista,
-      }));
+      if (ainda()) {
+        definir((atual) => ({
+          ...soConfig,
+          combos: soConfig.combos ?? atual?.combos ?? [],
+          fala: soConfig.fala ?? atual?.fala ?? [],
+          erroLista: soConfig.erroLista ?? atual?.erroLista,
+        }));
+      }
       // Etapa 2: lista completa em background (compatível se o backend já devolver tudo de uma vez).
       try {
         const completa = await pedirJson<RespostaModelos>("/api/config/modelos");
-        definir(completa);
+        if (ainda()) definir(completa);
       } catch (e) {
-        definir((atual) => (atual ? { ...atual, erroLista: mensagemDe(e) } : null));
+        if (ainda()) definir((atual) => (atual ? { ...atual, erroLista: mensagemDe(e) } : null));
       }
     } catch (e) {
-      setErro(mensagemDe(e));
+      if (ainda()) setErro(mensagemDe(e));
     }
   }, []);
 
@@ -313,7 +329,7 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
       const corpo: PedidoSalvarModelos = { baseUrl: validacao.url };
       if (chaveTrim) corpo.chave = chaveTrim;
 
-      const resp = await pedirJson<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
+      const resp = await gravarModelos<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
         corpo,
       });
       setChaveInput("");
@@ -347,7 +363,7 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
     setFeedbackConexao(null);
     setRemovendoChave(true);
     try {
-      const resp = await pedirJson<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
+      const resp = await gravarModelos<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
         corpo: { chave: "" },
       });
       setChaveInput("");
@@ -385,7 +401,7 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
     definir((atual) => (atual ? { ...atual, funcoes: comFuncao(atual.funcoes, funcao, proximo) } : null));
 
     try {
-      const resp = await pedirJson<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
+      const resp = await gravarModelos<ConfigModelosPublica & Partial<RespostaModelos>>("/api/config/modelos", {
         corpo: { funcoes: { [funcao]: novoValor === "" ? null : novoValor } } satisfies PedidoSalvarModelos,
       });
       definir((atual) =>

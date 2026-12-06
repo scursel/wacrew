@@ -10,6 +10,9 @@ import { ANCORA_CARD, type AoResumir, type Resumo } from "./secoes";
 
 type Conn = CollectorStatus["connection"];
 
+/** Estado de quem ainda não falou com o coletor: sem QR, sem grupos, offline. */
+const SEM_COLETOR = { connection: "offline", qr: null, pairingCode: null, watchedCount: 0, updatedAt: null } as CollectorStatus;
+
 /** Selo do cabeçalho, estado curto da navegação e tom de cada estado. */
 const ESTADOS: Record<Conn, { selo: string; curto: string; badge: "ok" | "accent" | "danger" | "neutral"; tom?: Resumo["tom"] }> = {
   open: { selo: "Conectado", curto: "conectado", badge: "ok", tom: "ok" },
@@ -65,38 +68,32 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
     timersRef.current.push(id);
   }, []);
 
+  // Falhas seguidas de leitura viram "offline". Antes, o badge congelava no último "open" (verde).
+  const falhasRef = useRef(0);
+  const falhou = useCallback(() => {
+    falhasRef.current += 1;
+    setStatus((atual) => {
+      if (!atual) return SEM_COLETOR;
+      if (falhasRef.current < 2) return atual;
+      return atual.connection === "offline" ? atual : { ...atual, connection: "offline" };
+    });
+  }, []);
+
   const lerStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/status", { cache: "no-store" });
       if (!res.ok) {
-        setStatus((atual) =>
-          atual ??
-          ({
-            connection: "offline",
-            qr: null,
-            pairingCode: null,
-            watchedCount: 0,
-            updatedAt: null,
-          } as CollectorStatus),
-        );
+        falhou();
         return;
       }
       const dados = (await res.json()) as CollectorStatus;
+      falhasRef.current = 0;
       setStatus(dados);
       statusRef.current = dados;
     } catch {
-      setStatus((atual) =>
-        atual ??
-        ({
-          connection: "offline",
-          qr: null,
-          pairingCode: null,
-          watchedCount: 0,
-          updatedAt: null,
-        } as CollectorStatus),
-      );
+      falhou();
     }
-  }, []);
+  }, [falhou]);
 
   useEffect(() => {
     let alive = true;

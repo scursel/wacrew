@@ -141,7 +141,7 @@ export function EquipeView() {
                 />
               )}
             </div>
-            {dados && (
+            {dados?.souDono === true && (
               <PerfilDonoCard
                 key={`${dados.nomeDono}-${dados.donoAssinar}`}
                 nomeDono={dados.nomeDono}

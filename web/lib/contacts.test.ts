@@ -79,6 +79,11 @@ describe('displayNameOf', () => {
     expect(displayNameOf(c, 'desconhecido', '10000000000088')).toBe('+55 11 98765-4321');
   });
 
+  it('nome indexado pelo telefone do mesmo contato vale antes do número formatado', () => {
+    const pelaFone = { ...(c as object), names: new Map([['5511987654321', 'Maria Alves']]) } as never;
+    expect(displayNameOf(pelaFone, 'desconhecido', '10000000000088')).toBe('Maria Alves');
+  });
+
   it('sem nada conhecido → número formatado se parecer telefone, senão "Contato"', () => {
     expect(displayNameOf(c, '5531999887766', '5531999887766')).toBe('+55 31 99988-7766');
     expect(displayNameOf(c, 'desconhecido', '999')).toBe('Contato');
