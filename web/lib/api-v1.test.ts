@@ -83,6 +83,22 @@ describe("idempotência de escrita", () => {
     expect((await primeira.json()).data.execucoes).toBe(1);
   });
 
+  it("requisições concorrentes com a mesma chave executam o handler uma vez", async () => {
+    let execucoes = 0;
+    const h = api.rota("write", async () => {
+      execucoes += 1;
+      await new Promise((r) => setTimeout(r, 50));
+      return api.respostaOk({ execucoes });
+    });
+    const chave = { "idempotency-key": "k-concorrente" };
+    const [a, b] = await Promise.all([h(req(TOKEN_ESCRITA, chave)), h(req(TOKEN_ESCRITA, chave))]);
+    expect(execucoes).toBe(1);
+    const replays = [a, b].filter((r) => r.headers.get("idempotent-replay") === "true");
+    expect(replays).toHaveLength(1);
+    expect((await a.json()).data.execucoes).toBe(1);
+    expect((await b.json()).data.execucoes).toBe(1);
+  });
+
   it("chaves diferentes executam de novo", async () => {
     let execucoes = 0;
     const h = api.rota("write", async () => {
