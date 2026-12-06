@@ -91,6 +91,7 @@ export function comTeto<T>(p: Promise<T>, ms: number, rotulo: string): Promise<T
 
 export class Reconciler {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
   private rodando = false;
   private rodandoDesde = 0;
   private ancorasTentadas: Record<string, string> = {};
@@ -128,8 +129,10 @@ export class Reconciler {
   }
 
   private async agendar(): Promise<void> {
+    if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     const intervalo = await this.intervaloMin();
+    if (this.stopped) return;
     const proxima = proximaExecucaoMs(Date.now(), intervalo);
     this.timer = setTimeout(() => {
       void this.tickNow('auto').catch((err) =>
@@ -396,6 +399,7 @@ export class Reconciler {
   private async agendarComResumo(resumo: ReconcilerResumo): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     const intervalo = await this.intervaloMin();
+    if (this.stopped) return;
     const proximaMs = proximaExecucaoMs(Date.now(), intervalo);
     this.timer = setTimeout(() => {
       void this.tickNow('auto').catch((err) =>
@@ -425,6 +429,7 @@ export class Reconciler {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

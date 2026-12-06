@@ -217,8 +217,8 @@ async function main(): Promise<void> {
   });
 
   watchGroupsConfig(env.GROUPS_CONFIG, groupConfig, status, backfillGrupos);
-  startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila);
-  registerShutdown(gateway, despacho, fila, backfillGrupos);
+  const server = startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila);
+  registerShutdown(gateway, despacho, fila, backfillGrupos, reconciler, radar, presence, server);
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -290,6 +290,10 @@ function registerShutdown(
   despacho: Despacho,
   fila: FilaEnvio,
   backfill: BackfillGrupos,
+  reconciler: Reconciler,
+  radar: Radar,
+  presence: PresenceStore,
+  server: import('node:http').Server,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -298,8 +302,12 @@ function registerShutdown(
     logger.info({ signal }, '🛑 Encerrando...');
     backfill.stop();
     despacho.stop();
+    reconciler.stop();
+    radar.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();
     await gateway.stop();
+    await presence.flush();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));

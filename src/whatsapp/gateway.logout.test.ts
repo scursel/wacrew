@@ -23,7 +23,7 @@ async function makeGateway(): Promise<{
   gw.onStatus((s) => statuses.push(s));
   const connectStub = vi.fn().mockResolvedValue(undefined);
   // Evita rede: o teste valida a decisão do onClose, não o socket do Baileys.
-  (gw as unknown as { connect: typeof connectStub }).connect = connectStub;
+  (gw as unknown as { connectInner: typeof connectStub }).connectInner = connectStub;
   return { gw, authDir, statuses, connectStub };
 }
 
