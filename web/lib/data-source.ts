@@ -293,7 +293,7 @@ export async function dsCancelarEnvio(
   };
 }
 
-/** Libera o envio automático num chat bloqueado pelo anti-flood ("todos" libera tudo). */
+/** Libera o envio automático num chat bloqueado pelo anti-flood ("todos" libera tudo; "__nenhum__" apenas lista). */
 export async function dsLiberarAntiFlood(
   alvo: string,
 ): Promise<{ liberados: string[]; bloqueados: Array<{ jid: string; slug?: string; desde: number }> }> {

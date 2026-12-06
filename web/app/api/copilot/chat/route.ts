@@ -41,14 +41,17 @@ export async function POST(req: Request) {
   if (action && action !== "resumir" && action !== "rascunhar") {
     return NextResponse.json({ error: "action inválida" }, { status: 400 });
   }
-  const chat: ChatMessage[] = Array.isArray(body.messages)
-    ? body.messages.filter(
-        (m): m is ChatMessage =>
-          !!m &&
-          (m.role === "user" || m.role === "assistant") &&
-          typeof m.content === "string",
-      )
-    : [];
+  const chat: ChatMessage[] = (Array.isArray(body.messages)
+    ? body.messages
+        .filter(
+          (m): m is ChatMessage =>
+            !!m &&
+            (m.role === "user" || m.role === "assistant") &&
+            typeof m.content === "string",
+        )
+        .slice(-40)
+        .map((m) => ({ ...m, content: m.content.slice(0, 2000) }))
+    : []);
 
   // Isola por opt-in: grupo sem copiloto ligado nunca chama o provedor de IA.
   if (!(await isCopilotEnabled(slug))) {
@@ -81,7 +84,6 @@ export async function POST(req: Request) {
         // Trata o erro DENTRO do start — exceção não capturada derrubaria o stream sem feedback.
         // Abort do cliente (troca de grupo/desmonta) não é erro — encerra quieto.
         if ((err as Error)?.name === "AbortError") {
-          controller.close();
           return;
         }
         const message = err instanceof Error ? err.message : "falha no copiloto";

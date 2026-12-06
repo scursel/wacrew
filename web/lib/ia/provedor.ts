@@ -1,4 +1,5 @@
 import { type FuncaoIA, lerConfigIA } from './config';
+import { validarUrl9router } from './url';
 
 /** Pra onde uma função de IA vai: o 9router da tela ou o padrão de sempre (env). */
 export interface DestinoIA {
@@ -34,6 +35,15 @@ export async function resolverIA(
   if (modelo && cfg.chave.trim()) {
     return { via: '9router', baseUrl: cfg.baseUrl, chave: cfg.chave, modelo };
   }
+  // Modo remoto (painel na nuvem + MCP local sem `.ia/modelos.json`): a chave não
+  // existe no disco. O operador pode apontar explicitamente pro 9router por env
+  // em vez de deixar a postura/vídeo/transcrição silenciosamente desligados.
+  const baseEnv = process.env.WAC_9ROUTER_BASE_URL?.trim();
+  const chaveEnv = process.env.WAC_9ROUTER_KEY?.trim();
+  const modeloEnv = process.env[`WAC_9ROUTER_MODEL_${funcao.toUpperCase()}`]?.trim();
+  if (baseEnv && chaveEnv && (modeloEnv || modelo)) {
+    return { via: '9router', baseUrl: validarUrl9router(baseEnv).href, chave: chaveEnv, modelo: modeloEnv ?? modelo ?? '' };
+  }
   return { via: 'padrao', ...padrao, chave: '' };
 }
 
@@ -66,7 +76,7 @@ export async function listarModelos9router(
   c?: { baseUrl: string; chave: string; ignorarCache?: boolean },
 ): Promise<{ combos: string[]; fala: string[] }> {
   const cfg = c ?? (await lerConfigIA());
-  const baseUrl = cfg.baseUrl.trim().replace(/\/+$/, '');
+  const baseUrl = validarUrl9router(cfg.baseUrl).href;
   const chave = cfg.chave.trim();
   if (!chave) throw new Error('chave do 9router não configurada: salve a chave na tela de modelos de IA');
 
@@ -80,6 +90,7 @@ export async function listarModelos9router(
     res = await fetch(`${baseUrl}/models`, {
       headers: { Authorization: `Bearer ${chave}` },
       signal: AbortSignal.timeout(TIMEOUT_LISTA_MS),
+      redirect: 'error',
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

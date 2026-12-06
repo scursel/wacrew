@@ -49,16 +49,37 @@ export const CONTACTS_FILE = join(DATA_DIR, '.contacts.json');
  */
 export const CHATS_FILE = join(DATA_DIR, '.chats.json');
 
+/** Dotfiles/dot-dirs de segredo que nunca podem ser lidos como mídia/caminho de chat. */
+const DOTFILES_SENSIVEIS = new Set([
+  '.ia', '.google', '.equipe', '.webhooks', '.webhooks.json', '.inboxes.json',
+  '.saude-ia.json', '.triagem.json', '.resumos-conversa.json', '.orcamentos.json',
+]);
+
 /**
- * Junta caminhos dentro de DATA_DIR bloqueando path traversal (../).
- * Toda leitura/escrita de arquivo do painel passa por aqui.
+ * Junta caminhos dentro de DATA_DIR bloqueando path traversal (../) e dotfiles/
+ * dot-dirs sensíveis (.ia, .equipe, .google, .webhooks.json…). Dot-dirs internos
+ * de trabalho (ex.: `.tmp-outbound`) continuam permitidos.
  */
 export function safeDataPath(...parts: string[]): string {
   const full = resolve(DATA_DIR, ...parts);
   if (full !== DATA_DIR && !full.startsWith(DATA_DIR + sep)) {
     throw new Error('Caminho fora de DATA_DIR bloqueado');
   }
+  const relativo = full === DATA_DIR ? '' : full.slice(DATA_DIR.length + sep.length);
+  const primeiro = relativo.split(sep)[0] ?? '';
+  if (DOTFILES_SENSIVEIS.has(primeiro)) {
+    throw new Error('Caminho com arquivo/pasta oculta bloqueado');
+  }
   return full;
+}
+
+/** Valida um caminho absoluto contra dotfile/dot-dir (para tools de mídia do MCP). */
+export function bloquearDotfile(abs: string): string {
+  const partes = abs.split(sep);
+  if (partes.some((seg) => seg.startsWith('.'))) {
+    throw new Error('Caminho com arquivo/pasta oculta bloqueado');
+  }
+  return abs;
 }
 
 /** PATH aumentado para o spawn encontrar o mlx_whisper (~/.local/bin, homebrew). */

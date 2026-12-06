@@ -242,7 +242,7 @@ export async function buildContacts(): Promise<Contacts> {
   let slugs: string[] = [];
   try {
     slugs = (await readdir(DATA_DIR, { withFileTypes: true }))
-      .filter((d) => d.isDirectory())
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
       .map((d) => d.name);
   } catch {
     /* sem dados ainda */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contacts } from './contacts';
-import { agruparConversas, avaliarConversa, candidatosDoInbox } from './inbox';
+import { agruparConversas, avaliarConversa, candidatosDoInbox, type MensagemAvaliavel } from './inbox';
 
 const grupos = [{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }];
 const muted = { b: true };
@@ -15,6 +15,37 @@ describe('candidatosDoInbox', () => {
   });
   it('filtro de slugs sem ignorar silenciados', () => {
     expect(candidatosDoInbox(grupos, muted, { slugs: new Set(['a', 'b']) }).map((g) => g.slug)).toEqual(['a']);
+  });
+});
+
+describe('evaluateGroup: ligação, apagada e texto vazio não abrem espera', () => {
+  const contatos = { names: new Map(), ownIds: new Set(['5511000000000']), teamIds: new Set(), phones: new Map(), lids: new Set(), hasSidecar: true } as Contacts;
+  const msg = (id: string, timestamp: string, p: Partial<MensagemAvaliavel & { id: string }> = {}) => ({
+    id, timestamp, fromMe: false, type: 'text' as const, text: 'oi', deleted: false,
+    sender: '5511999999999@s.whatsapp.net', senderName: 'Fulano', ...p,
+  });
+
+  it('última mensagem sendo ligação perdida não deixa o grupo aguardando', () => {
+    const msgs = [
+      msg('1', '2026-10-01T10:00:00.000Z', { fromMe: true, text: 'respondido' }),
+      msg('2', '2026-10-01T10:05:00.000Z', { type: 'call' as const, text: '' }),
+    ];
+    expect(avaliarConversa([msgs], contatos)).toBeNull();
+  });
+
+  it('mensagem apagada no fim não conta como espera', () => {
+    const msgs = [
+      msg('1', '2026-10-01T10:00:00.000Z', { fromMe: true, text: 'respondido' }),
+      msg('2', '2026-10-01T10:05:00.000Z', { deleted: true, text: 'segredo' }),
+    ];
+    expect(avaliarConversa([msgs], contatos)).toBeNull();
+  });
+
+  it('texto vazio no fim não conta como espera, mas mídia (áudio) conta', () => {
+    const vazio = [msg('1', '2026-10-01T10:00:00.000Z', { fromMe: true, text: 'ok' }), msg('2', '2026-10-01T10:05:00.000Z', { text: '   ' })];
+    expect(avaliarConversa([vazio], contatos)).toBeNull();
+    const audio = [msg('1', '2026-10-01T10:00:00.000Z', { fromMe: true, text: 'ok' }), msg('2', '2026-10-01T10:05:00.000Z', { type: 'audio' as const, text: '' })];
+    expect(avaliarConversa([audio], contatos)?.reason).toBe('client-waiting');
   });
 });
 

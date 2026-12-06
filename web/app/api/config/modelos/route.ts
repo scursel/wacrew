@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { configPublica, type FuncaoIA, FUNCOES_IA, lerConfigIA, salvarConfigIA } from "@/lib/ia/config";
 import { invalidarCacheModelos9router, listarModelos9router } from "@/lib/ia/provedor";
+import { validarUrl9router } from "@/lib/ia/url";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,6 +43,11 @@ function lerCorpo(body: ModelosPost): { erro: string } | { baseUrl?: string; cha
   if (body.baseUrl !== undefined) {
     if (typeof body.baseUrl !== "string" || !/^https?:\/\/\S+$/i.test(body.baseUrl.trim())) {
       return { erro: "baseUrl precisa ser uma URL http(s)" };
+    }
+    try {
+      validarUrl9router(body.baseUrl);
+    } catch (e) {
+      return { erro: e instanceof Error ? e.message : "baseUrl inválida" };
     }
     out.baseUrl = body.baseUrl;
   }

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { validarUrlIA } from './ia/url';
 import { writeJsonAtomic } from './json-store';
 import { CONTROL_URL, DATA_DIR } from './paths';
 
@@ -46,12 +47,12 @@ export async function lerInboxes(dataDir = DATA_DIR): Promise<InboxCanal[]> {
 
 function validarControlUrl(raw: string): string {
   const clean = raw.trim().replace(/\/+$/, '');
-  const u = new URL(clean);
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    throw new Error('URL do coletor deve usar http:// ou https://');
-  }
-  if (u.hostname === '169.254.169.254' || u.hostname === 'metadata.google.internal') {
-    throw new Error('Endereço de metadata não permitido');
+  try {
+    // Loopback em OUTRAS portas é aceito (coletor local secundário), mas a 4310
+    // e o metadata/link-local nunca passam.
+    validarUrlIA(clean, { permitirLoopback: true });
+  } catch (e) {
+    throw new Error(e instanceof Error ? e.message : 'URL do coletor inválida');
   }
   return clean;
 }
@@ -69,6 +70,9 @@ export async function salvarInbox(
 
   const atual = (await lerInboxes(dataDir)).filter((i) => i.id !== 'principal');
   const existente = atual.find((i) => i.id === id);
+  // Trocar a URL sem reenviar o token não pode reaproveitar o token antigo:
+  // ele viajaria para um host novo (exfiltração). Sem token novo, fica sem.
+  const urlMudou = existente && existente.controlUrl !== controlUrl;
   const canal: InboxCanal = {
     id,
     nome,
@@ -80,9 +84,11 @@ export async function salvarInbox(
     controlUrl,
     ...(input.controlToken !== undefined
       ? { controlToken: input.controlToken.trim() || undefined }
-      : existente?.controlToken
-        ? { controlToken: existente.controlToken }
-        : {}),
+      : urlMudou
+        ? {}
+        : existente?.controlToken
+          ? { controlToken: existente.controlToken }
+          : {}),
     ...(input.departamentoPadrao !== undefined
       ? { departamentoPadrao: input.departamentoPadrao.trim() || undefined }
       : existente?.departamentoPadrao

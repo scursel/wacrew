@@ -3,6 +3,7 @@ import { AVISO_SEM_MODELO } from "@/lib/ia/aviso";
 import { type FuncaoIA, FUNCOES_IA, lerConfigIA } from "@/lib/ia/config";
 import { listarModelos9router } from "@/lib/ia/provedor";
 import { semChave } from "@/lib/ia/texto";
+import { validarUrl9router } from "@/lib/ia/url";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,17 +31,15 @@ export async function POST(req: Request) {
   const baseUrl =
     typeof body.baseUrl === "string" && body.baseUrl.trim() ? body.baseUrl.trim().replace(/\/+$/, "") : salva.baseUrl;
   try {
-    const parsedUrl = new URL(baseUrl);
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      return NextResponse.json({ error: "baseUrl precisa ser uma URL http(s)" }, { status: 400 });
-    }
-    if (parsedUrl.hostname === "169.254.169.254" || parsedUrl.hostname === "metadata.google.internal") {
-      return NextResponse.json({ error: "endereço não permitido" }, { status: 400 });
-    }
-  } catch {
-    return NextResponse.json({ error: "baseUrl precisa ser uma URL http(s) válida" }, { status: 400 });
+    validarUrl9router(baseUrl);
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "baseUrl inválida" }, { status: 400 });
   }
-  const chave = typeof body.chave === "string" && body.chave.trim() ? body.chave.trim() : salva.chave;
+  // Se a URL do pedido difere da salva, a chave salva NUNCA viaja para o host novo:
+  // sem chave explícita no corpo, o teste falha em vez de exfiltrar o segredo.
+  const urlMudou = body.baseUrl !== undefined && baseUrl !== salva.baseUrl.replace(/\/+$/, "");
+  const chave =
+    typeof body.chave === "string" && body.chave.trim() ? body.chave.trim() : urlMudou ? "" : salva.chave;
   if (!chave) return NextResponse.json({ ok: false, erro: "salve a chave do 9router antes de testar" });
 
   const inicio = Date.now();
@@ -56,7 +55,7 @@ export async function POST(req: Request) {
 
   if (!funcao) {
     try {
-      const { combos } = await listarModelos9router({ baseUrl, chave });
+      const { combos } = await listarModelos9router({ baseUrl, chave, ignorarCache: true });
       return NextResponse.json({ ok: true, ms: ms(), combos: combos.length });
     } catch (err) {
       const erro = semChave(err instanceof Error ? err.message : "falha ao listar os modelos do 9router", chave);
@@ -70,7 +69,7 @@ export async function POST(req: Request) {
   // Transcrição: só confere se o modelo existe na lista de fala (não manda áudio).
   if (funcao === "transcricao") {
     try {
-      const { fala } = await listarModelos9router({ baseUrl, chave });
+      const { fala } = await listarModelos9router({ baseUrl, chave, ignorarCache: true });
       if (!fala.includes(modelo)) {
         return NextResponse.json({
           ok: false,

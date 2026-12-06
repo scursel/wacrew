@@ -14,3 +14,19 @@ export function casaBusca(textos: string | string[], consulta: string): boolean 
   const lista = Array.isArray(textos) ? textos : [textos];
   return lista.some((t) => normalizarBusca(t).includes(q));
 }
+
+/**
+ * Busca textual do MCP (`buscar`): casa `termo` sem acento nem caixa no texto
+ * ou na transcrição da mensagem. Termo vazio ou só espaços nunca casa.
+ */
+export function casaMensagemBusca(
+  msg: { text: string; transcript?: string | null },
+  termo: string,
+): boolean {
+  const alvo = normalizarBusca(termo.trim());
+  if (!alvo) return false;
+  return (
+    normalizarBusca(msg.text).includes(alvo) ||
+    (msg.transcript ? normalizarBusca(msg.transcript).includes(alvo) : false)
+  );
+}

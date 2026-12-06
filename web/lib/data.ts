@@ -357,7 +357,7 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
   // o parse do jsonl só roda pra arquivo que mudou desde a última leitura.
   const summaries = await Promise.all(
     entries.map(async (entry): Promise<GroupSummary | null> => {
-    if (!entry.isDirectory()) return null;
+    if (!entry.isDirectory() || entry.name.startsWith('.')) return null;
     const slug = entry.name;
     const jsonlPath = safeDataPath(slug, 'messages.jsonl');
 
