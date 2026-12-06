@@ -68,7 +68,17 @@ export function ResumoConversa({
     };
   }, [slug, onQuantidade]);
 
+  // Um resumo por vez (clique repetido ou gatilho no meio não gasta outra chamada de IA),
+  // e o que estiver em voo é cancelado quando a conversa troca ou a tela sai.
+  const emCursoRef = useRef(false);
+  const ctrlRef = useRef<AbortController | null>(null);
+  useEffect(() => () => ctrlRef.current?.abort(), [slug]);
+
   const gerar = useCallback(async () => {
+    if (emCursoRef.current) return;
+    emCursoRef.current = true;
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
     setGerando(true);
     setErro("");
     try {
@@ -76,8 +86,10 @@ export function ResumoConversa({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug }),
+        signal: ctrl.signal,
       });
       const j = (await r.json()) as { resumo?: Resumo; historico?: Resumo[]; error?: string };
+      if (ctrl.signal.aborted) return;
       if (!r.ok || (!j.resumo && !Array.isArray(j.historico))) {
         throw new Error(j.error ?? `HTTP ${r.status}`);
       }
@@ -89,9 +101,11 @@ export function ResumoConversa({
       setHistorico(lista);
       onQuantidade?.(lista.length);
     } catch (e) {
+      if (ctrl.signal.aborted) return;
       setErro(e instanceof Error ? e.message : "não resumiu");
     } finally {
-      setGerando(false);
+      emCursoRef.current = false;
+      if (ctrlRef.current === ctrl) setGerando(false);
     }
   }, [slug, historico, onQuantidade]);
 
