@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './json-store';
 import { DATA_DIR } from './paths';
+import { validarUrlExterna } from './webhooks';
 
 export interface PushSubscriptionRecord {
   endpoint: string;
@@ -33,10 +34,12 @@ export async function salvarSubscription(
   input: Omit<PushSubscriptionRecord, 'criadoEm'> & { criadoEm?: string },
   dataDir = DATA_DIR,
 ): Promise<PushSubscriptionRecord> {
-  const endpoint = input.endpoint.trim();
-  if (!endpoint || !input.keys?.p256dh || !input.keys?.auth) {
+  const rawEndpoint = input.endpoint.trim();
+  if (!rawEndpoint || !input.keys?.p256dh || !input.keys?.auth) {
     throw new Error('subscription inválida');
   }
+  const endpoint = validarUrlExterna(rawEndpoint, { apenasHttps: true });
+  const usuario = input.usuario.trim() || 'operador';
   const lista = await lerSubscriptions(dataDir);
   const existente = lista.find((s) => s.endpoint === endpoint);
   const registro: PushSubscriptionRecord = {
@@ -45,7 +48,7 @@ export async function salvarSubscription(
       p256dh: input.keys.p256dh,
       auth: input.keys.auth,
     },
-    usuario: input.usuario.trim() || 'operador',
+    usuario,
     ...(input.userAgent ? { userAgent: input.userAgent } : {}),
     criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
   };
@@ -54,9 +57,13 @@ export async function salvarSubscription(
   return registro;
 }
 
-export async function removerSubscription(endpoint: string, dataDir = DATA_DIR): Promise<boolean> {
+export async function removerSubscription(
+  endpoint: string,
+  dataDir = DATA_DIR,
+  usuario?: string,
+): Promise<boolean> {
   const lista = await lerSubscriptions(dataDir);
-  const next = lista.filter((s) => s.endpoint !== endpoint);
+  const next = lista.filter((s) => !(s.endpoint === endpoint && (usuario === undefined || s.usuario === usuario)));
   if (next.length === lista.length) return false;
   await writeJsonAtomic(arquivoPush(dataDir), next);
   return true;

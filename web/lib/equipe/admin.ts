@@ -101,8 +101,9 @@ export async function executar(
   validarComando(c);
   // Um administrador não cria outro nem derruba um: senão o acesso se espalha sem o dono saber.
   if (!quemPede.porDono) {
+    if (c.acao === 'nome-dono') throw new Error(SO_DONO);
     if (c.acao === 'editar' && typeof c.admin === 'boolean') throw new Error(SO_DONO);
-    if (c.acao === 'senha' || c.acao === 'ativo' || c.acao === 'apagar') {
+    if (c.acao === 'editar' || c.acao === 'senha' || c.acao === 'ativo' || c.acao === 'apagar') {
       const alvo = (await lerUsuarios()).find((u) => u.login === c.login.trim().toLowerCase());
       if (alvo?.admin === true) throw new Error(SO_DONO);
     }

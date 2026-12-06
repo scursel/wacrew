@@ -120,9 +120,9 @@ describe('departamentos e atribuições', () => {
     await admin.executar({ acao: 'dep-criar', nome: 'Financeiro' }, 'operador');
     await expect(admin.executar({ acao: 'dep-membros', id: 'financeiro', membros: ['x'] }, 'operador')).rejects.toThrow('conta inexistente: x');
     await admin.executar({ acao: 'dep-membros', id: 'financeiro', membros: ['bia'] }, 'operador');
-    await expect(admin.executar({ acao: 'nome-dono', nome: 'Gabriel', assinarMensagens: true }, 'operador')).rejects.toThrow(/departamento/);
+    await expect(admin.executar({ acao: 'nome-dono', nome: 'Gabriel', assinarMensagens: true }, 'operador', new Date(), { porDono: true })).rejects.toThrow(/departamento/);
     await admin.executar({ acao: 'dep-membros', id: 'financeiro', membros: ['@dono', 'bia'] }, 'operador');
-    await expect(admin.executar({ acao: 'nome-dono', nome: 'Gabriel', assinarMensagens: true }, 'operador')).resolves.toEqual({});
+    await expect(admin.executar({ acao: 'nome-dono', nome: 'Gabriel', assinarMensagens: true }, 'operador', new Date(), { porDono: true })).resolves.toEqual({});
     await admin.executar({ acao: 'editar', login: 'bia', nome: 'Bia', assinatura: 'Bia Fin', assinarMensagens: true }, 'operador');
     expect((await store.acharUsuario('bia'))?.assinatura).toBe('Bia Fin');
     await atribuicoes.registrar('chat', { tipo: 'delegar', por: 'bia', para: 'bia', departamento: 'financeiro' });
@@ -155,16 +155,19 @@ describe('acesso de administrador', () => {
     expect((await store.acharUsuario('gil'))?.admin).toBeUndefined();
   });
 
-  it('quem não é o dono não troca senha, desativa nem apaga conta de administrador', async () => {
+  it('quem não é o dono não troca senha, desativa, edita nem apaga conta de administrador, nem altera nome-dono', async () => {
     await admin.executar({ acao: 'editar', login: 'gil', nome: 'Gil', admin: true }, 'operador', new Date(), DONO);
     for (const c of [
+      { acao: 'editar', login: 'gil', nome: 'Gil Hack' },
       { acao: 'senha', login: 'gil' },
       { acao: 'ativo', login: 'gil', ativo: false },
       { acao: 'apagar', login: 'gil' },
+      { acao: 'nome-dono', nome: 'Outro Dono' },
     ] as const) {
       await expect(admin.executar(c, 'operador', new Date(), ADMIN)).rejects.toThrow(/só o dono/);
     }
     expect((await store.acharUsuario('gil'))?.ativo).toBe(true);
+    expect((await store.acharUsuario('gil'))?.nome).toBe('Gil');
     // Conta comum continua sob o administrador.
     await expect(admin.executar({ acao: 'ativo', login: 'lia', ativo: false }, 'operador', new Date(), ADMIN)).resolves.toBeDefined();
   });

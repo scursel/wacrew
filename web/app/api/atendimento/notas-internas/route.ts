@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { ErroHttp, respostaDeErro } from "@/lib/equipe/acesso";
+import { slugValido } from "@/lib/api-v1";
+import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
+import { slugsExistentes } from "@/lib/equipe/identidade";
 import { notificarAgente } from "@/lib/equipe/notificacoes-internas";
 import { quemAtendeDoPedido } from "@/lib/equipe/quem";
 import { lerUsuarios } from "@/lib/equipe/usuarios";
@@ -10,9 +12,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    await quemAtendeDoPedido();
+    const quem = await quemAtendeDoPedido();
     const slug = new URL(req.url).searchParams.get("slug")?.trim() ?? "";
-    if (!slug) throw new ErroHttp(400, "slug inválido");
+    if (!slugValido(slug)) throw new ErroHttp(400, "slug inválido");
+    const existentes = await slugsExistentes();
+    if (!existentes.has(slug)) throw new ErroHttp(404, "não encontrado");
+    if (quem.papel === "atendente") exigirChat(await atendenteDoPedido(), slug);
     const [notas, usuarios] = await Promise.all([lerNotasInternas(slug), lerUsuarios()]);
     const equipe = usuarios.filter((u) => u.ativo).map((u) => ({ login: u.login, nome: u.nome }));
     return NextResponse.json({ notas, equipe });
@@ -27,7 +32,11 @@ export async function POST(req: Request) {
     const body = (await req.json().catch(() => null)) as { slug?: unknown; texto?: unknown } | null;
     const slug = typeof body?.slug === "string" ? body.slug.trim() : "";
     const texto = typeof body?.texto === "string" ? body.texto.trim() : "";
-    if (!slug || !texto) throw new ErroHttp(400, "slug e texto são obrigatórios");
+    if (!slugValido(slug)) throw new ErroHttp(400, "slug inválido");
+    if (!texto) throw new ErroHttp(400, "slug e texto são obrigatórios");
+    const existentes = await slugsExistentes();
+    if (!existentes.has(slug)) throw new ErroHttp(404, "não encontrado");
+    if (quem.papel === "atendente") exigirChat(await atendenteDoPedido(), slug);
 
     const nota = await adicionarNotaInterna(slug, {
       autor: quem.id,
