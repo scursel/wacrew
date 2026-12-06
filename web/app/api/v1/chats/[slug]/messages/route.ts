@@ -10,7 +10,7 @@ import {
 } from "@/lib/api-v1";
 import { erroAntiFlood } from "@/lib/anti-flood-feedback";
 import { readGroupMessages } from "@/lib/data";
-import { dsSend, dsTriage } from "@/lib/data-source";
+import { dsSend, dsTriage, ErroColetor } from "@/lib/data-source";
 import { CONTROL_URL } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -100,19 +100,31 @@ export const POST = rota("write", async ({ req }) => {
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       const message = data.error ?? "falha ao enviar mídia";
-      throw erroAntiFlood(res.status, data, message) ?? new ErroApi("internal", message);
+      throw (
+        erroAntiFlood(res.status, data, message) ??
+        (res.status >= 400 && res.status < 500
+          ? new ErroApi("invalid_request", message)
+          : new ErroApi("internal", message))
+      );
     }
     return respostaOk({ slug, jid, mode, sent: "media" });
   }
 
   const text = corpo.text?.trim();
   if (!text) throw new ErroApi("invalid_request", "text ou media é obrigatório");
-  await dsSend(jid, text, {
-    humano: corpo.human !== false,
-    slug,
-    typos: triagem.typos?.[slug] === true,
-    umBalao: corpo.oneBalloon === true,
-  });
+  try {
+    await dsSend(jid, text, {
+      humano: corpo.human !== false,
+      slug,
+      typos: triagem.typos?.[slug] === true,
+      umBalao: corpo.oneBalloon === true,
+    });
+  } catch (e) {
+    if (e instanceof ErroColetor && e.status >= 400 && e.status < 500) {
+      throw new ErroApi("invalid_request", e.message);
+    }
+    throw e;
+  }
   return respostaOk({ slug, jid, mode, sent: "text" });
 });
 

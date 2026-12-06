@@ -189,6 +189,13 @@ export interface SendExtra {
   signal?: AbortSignal;
 }
 
+/** Recusa do coletor com o status HTTP dele (4xx = pedido inválido, 5xx = falha). */
+export class ErroColetor extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function dsSend(
   jid: string,
   text: string,
@@ -210,7 +217,7 @@ export async function dsSend(
   const data = (await res.json()) as Record<string, unknown> & { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';
-    throw erroAntiFlood(res.status, data, message) ?? new Error(message);
+    throw erroAntiFlood(res.status, data, message) ?? new ErroColetor(message, res.status);
   }
   const str = (k: string) => (typeof data[k] === 'string' ? { [k]: data[k] as string } : {});
   const num = (k: string) => (typeof data[k] === 'number' ? { [k]: data[k] as number } : {});
@@ -372,7 +379,7 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';
-    throw erroAntiFlood(res.status, data, message) ?? new Error(message);
+    throw erroAntiFlood(res.status, data, message) ?? new ErroColetor(message, res.status);
   }
 }
 
