@@ -37,7 +37,7 @@ import { extractDocumentText } from "../lib/documents";
 import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
 import { marcarRajadas } from "../lib/rajada";
 import { alvoDaReacao, pastaDoChat } from "../lib/reagir-alvo";
-import { canonicalSlug, matchGrupo } from "../lib/resolve-grupo";
+import { canonicalSlug, matchGrupo, slugDoChat } from "../lib/resolve-grupo";
 import { slugify } from "../lib/slug";
 import { skillDeVoz } from "../lib/skill-voz";
 import { filtrarContatos } from "../lib/contatos-filtro";
@@ -274,6 +274,11 @@ function pendingMedia(msgs: MessageView[]): string[] {
  * a última mídia do grupo entre `tipos` (quando `ultima` ou nenhum path foi
  * dado). Devolve {path} ou {erro} pra a tool falhar com mensagem clara.
  */
+/** Resolve o `grupo` que o agente passou (slug, nome, jid ou nome novo de renomeado) pro slug estável. */
+async function slugDeChat(grupo: string): Promise<{ slug: string; nota_slug?: string }> {
+  return slugDoChat(grupo, await dsGroupsConfig());
+}
+
 async function resolverMidia(
   grupo: string,
   mediaPath: string | undefined,
@@ -481,10 +486,8 @@ server.registerTool(
     try {
       // Canonicaliza: se o agente passou nome/jid/slug-do-nome-novo de um grupo
       // renomeado, lê do diretório estável em vez de falhar num dir vazio.
-      const match = matchGrupo(grupo, await dsGroupsConfig());
-      const slug = match ? canonicalSlug(match) : grupo;
-      const notaRename =
-        slug !== grupo ? { nota_slug: `lendo "${slug}" (slug estável de "${grupo}")` } : {};
+      const { slug, nota_slug } = await slugDeChat(grupo);
+      const notaRename = nota_slug ? { nota_slug } : {};
       const conversa = await mensagensDaConversa(slug);
       let msgs = conversa.msgs;
       const totalGrupo = msgs.length;
@@ -546,10 +549,11 @@ server.registerTool(
       if (!alvo) return fail("termo de busca não pode ser vazio");
       const teto = limite ?? 50;
       const c = await contacts();
-      const slugs = grupo ? [grupo] : (await dsListGroups()).map((g) => g.slug);
+      const resolvido = grupo ? await slugDeChat(grupo) : undefined;
+      const slugs = resolvido ? [resolvido.slug] : (await dsListGroups()).map((g) => g.slug);
       const hits: Array<{ grupo: string; ts: string } & ReturnType<typeof compact>> = [];
       for (const slug of slugs) {
-        const msgs = grupo ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
+        const msgs = resolvido ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
         for (const m of msgs) {
           if (casaMensagemBusca(m, alvo)) hits.push({ grupo: slug, ts: m.timestamp, ...compact(m, c) });
         }
@@ -560,6 +564,7 @@ server.registerTool(
       const resultados = hits.slice(0, teto).map(({ ts: _ts, ...r }) => r);
       return text({
         termo: texto,
+        ...(resolvido?.nota_slug ? { nota_slug: resolvido.nota_slug } : {}),
         encontrados: total,
         resultados,
         ...(total > teto ? { truncado: `mostrando ${teto} de ${total}; refine o termo ou passe limite` } : {}),
@@ -593,14 +598,21 @@ server.registerTool(
         .describe("id da mensagem (campo 'id' de ler_mensagens) de UMA mídia — alternativa ao mediaPath"),
     },
   },
-  async ({ grupo, mediaPath, id }) => {
+  async ({ grupo: grupoPedido, mediaPath, id }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+      const nota = nota_slug ? { nota_slug } : {};
       if (!mediaPath && id) {
         const r = mediaPathPorId((await mensagensDaConversa(grupo)).msgs, id);
         if (!r.ok) return fail(r.motivo);
         mediaPath = r.mediaPath;
       }
-      if (mediaPath) return text(await transcribe(grupo, mediaPath));
+      if (mediaPath) {
+        const t = await transcribe(grupo, mediaPath);
+        return nota_slug
+          ? { content: [{ type: "text" as const, text: t }, { type: "text" as const, text: nota_slug }] }
+          : text(t);
+      }
       // Sem mediaPath: lote dos pendentes LOCAIS, com teto (absorve o antigo
       // transcrever_lote). Pula os que só estão na nuvem e limita por chamada pra
       // não pendurar a chamada baixando/transcrevendo dezenas em série.
@@ -608,6 +620,7 @@ server.registerTool(
       if (!pend.length) return text("Nenhum áudio/vídeo pendente de transcrição.");
       const { textos, restantes, emCache } = await transcribeBatch(grupo, pend);
       return text({
+        ...nota,
         pendentes: pend.length,
         transcritos: textos.length,
         textos: textos.map(([midia, texto]) => ({ midia, texto })),
@@ -635,8 +648,9 @@ server.registerTool(
       data: z.string().optional().describe("YYYY-MM-DD; default = hoje"),
     },
   },
-  async ({ grupo, data }) => {
+  async ({ grupo: grupoPedido, data }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const dia = data ?? new Date().toISOString().slice(0, 10);
       let msgs = (await mensagensDaConversa(grupo)).msgs.filter((m) => m.timestamp.startsWith(dia));
       // Transcreve os áudios/vídeos LOCAIS do dia que faltam (modelo morno, com
@@ -650,7 +664,8 @@ server.registerTool(
       }
       const c = await contacts();
       return text({
-        grupo,
+        grupo: grupoPedido,
+        ...(nota_slug ? { nota_slug } : {}),
         dia,
         ...(restantes > 0
           ? { faltam_transcrever: restantes, nota: "rode resumo_do_dia de novo pra transcrever mais" }
@@ -686,13 +701,19 @@ server.registerTool(
         .describe("mediaPath da mensagem (campo 'midia'); ausente = última imagem/figurinha do grupo"),
     },
   },
-  async ({ grupo, mediaPath }) => {
+  async ({ grupo: grupoPedido, mediaPath }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["image", "sticker"]);
       if ("erro" in r) return fail(r.erro);
       const buf = await readFile(await ensureLocalMedia(r.path));
       const mimeType = IMAGE_MIME[extname(r.path).toLowerCase()] ?? "image/jpeg";
-      return { content: [{ type: "image" as const, data: buf.toString("base64"), mimeType }] };
+      return {
+        content: [
+          { type: "image" as const, data: buf.toString("base64"), mimeType },
+          ...(nota_slug ? [{ type: "text" as const, text: nota_slug }] : []),
+        ],
+      };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler imagem");
     }
@@ -772,14 +793,18 @@ server.registerTool(
         .describe("nº de frames a amostrar (default 3)"),
     },
   },
-  async ({ grupo, mediaPath, frames }) => {
+  async ({ grupo: grupoPedido, mediaPath, frames }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["video", "gif"]);
       if ("erro" in r) return fail(r.erro);
       const imgs = await sampleVideoFrames(await ensureLocalMedia(r.path), frames ?? 3);
       if (!imgs.length) return fail("não consegui extrair frames (ffmpeg disponível?)");
       return {
-        content: imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+        content: [
+          ...imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+          ...(nota_slug ? [{ type: "text" as const, text: nota_slug }] : []),
+        ],
       };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler vídeo");
@@ -806,14 +831,16 @@ server.registerTool(
       pergunta: z.string().optional().describe("o que você quer saber do vídeo; ausente = descrição completa"),
     },
   },
-  async ({ grupo, id, mediaPath, url, pergunta }) => {
+  async ({ grupo: grupoPedido, id, mediaPath, url, pergunta }) => {
     try {
       if (url) {
         const r = await assistirVideo({ url: url.trim(), pergunta });
         await anotarSaude("video", null);
         return text({ fonte: r.fonte, url, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
       }
-      if (!grupo) return fail("passe `grupo` (vídeo do chat) ou `url` (link de vídeo)");
+      if (!grupoPedido) return fail("passe `grupo` (vídeo do chat) ou `url` (link de vídeo)");
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+      const nota = nota_slug ? { nota_slug } : {};
       if (!mediaPath && id) {
         const p = mediaPathPorId((await mensagensDaConversa(grupo)).msgs, id);
         if (!p.ok) return fail(p.motivo);
@@ -823,7 +850,7 @@ server.registerTool(
       if ("erro" in m) return fail(m.erro);
       const r = await assistirVideo({ arquivo: await ensureLocalMedia(m.path), pergunta });
       await anotarSaude("video", null);
-      return text({ fonte: "anexo do chat", midia: m.path, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
+      return text({ ...nota, fonte: "anexo do chat", midia: m.path, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "falha ao assistir o vídeo";
       // Vídeo longo demais ou link inválido é problema do pedido, não do serviço.
@@ -848,11 +875,13 @@ server.registerTool(
         .describe("mediaPath da mensagem (campo 'midia'); ausente = último documento do grupo"),
     },
   },
-  async ({ grupo, mediaPath }) => {
+  async ({ grupo: grupoPedido, mediaPath }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["document"]);
       if ("erro" in r) return fail(r.erro);
-      return text(await extractDocumentText(r.path));
+      const doc = await extractDocumentText(r.path);
+      return text(nota_slug ? { nota_slug, ...doc } : doc);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler documento");
     }
@@ -1716,10 +1745,13 @@ server.registerTool(
       grupo: z.string().optional().describe("slug para restringir a um grupo"),
     },
   },
-  async ({ grupo }) => {
+  async ({ grupo: grupoPedido }) => {
     try {
       const { notes } = await dsTriage();
-      if (grupo) return text({ grupo, nota: notes[grupo] ?? null });
+      if (grupoPedido) {
+        const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+        return text({ ...(nota_slug ? { nota_slug } : {}), grupo: grupoPedido, nota: notes[grupo] ?? null });
+      }
       return text({ notas: notes });
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler notas");
