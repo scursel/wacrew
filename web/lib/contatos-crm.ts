@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 
 export interface ContatoCrm {
@@ -33,13 +33,12 @@ export async function obterContatoCrm(id: string, dataDir = DATA_DIR): Promise<C
   return todos[id] ?? null;
 }
 
-export async function salvarContatoCrm(
+function aplicarContatoCrm(
+  todos: Record<string, ContatoCrm>,
   input: Omit<ContatoCrm, 'atualizadoEm'> & { atualizadoEm?: string },
-  dataDir = DATA_DIR,
-): Promise<ContatoCrm> {
+): ContatoCrm {
   const id = input.id.trim();
   if (!id) throw new Error('id obrigatório');
-  const todos = await lerContatosCrm(dataDir);
   const existente = todos[id];
   const limpo: ContatoCrm = {
     id,
@@ -67,21 +66,38 @@ export async function salvarContatoCrm(
     atualizadoEm: input.atualizadoEm ?? new Date().toISOString(),
   };
   todos[id] = limpo;
-  await writeJsonAtomic(arquivoCrm(dataDir), todos);
+  return limpo;
+}
+
+export async function salvarContatoCrm(
+  input: Omit<ContatoCrm, 'atualizadoEm'> & { atualizadoEm?: string },
+  dataDir = DATA_DIR,
+): Promise<ContatoCrm> {
+  if (!input.id.trim()) throw new Error('id obrigatório');
+  let limpo!: ContatoCrm;
+  await alterarJsonAtomico<Record<string, ContatoCrm>>(arquivoCrm(dataDir), {}, (todos) => {
+    if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
+    limpo = aplicarContatoCrm(todos, input);
+  });
   return limpo;
 }
 
 export async function removerContatoCrm(id: string, dataDir = DATA_DIR): Promise<boolean> {
-  const todos = await lerContatosCrm(dataDir);
-  if (!(id in todos)) return false;
-  delete todos[id];
-  await writeJsonAtomic(arquivoCrm(dataDir), todos);
-  return true;
+  let removeu = false;
+  await alterarJsonAtomico<Record<string, ContatoCrm>>(arquivoCrm(dataDir), {}, (todos) => {
+    if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
+    if (id in todos) {
+      delete todos[id];
+      removeu = true;
+    }
+  });
+  return removeu;
 }
 
 function escaparCsv(val: string): string {
-  if (/[",\n\r;]/.test(val)) return `"${val.replace(/"/g, '""')}"`;
-  return val;
+  const seguro = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+  if (/[",\n\r;]/.test(seguro)) return `"${seguro.replace(/"/g, '""')}"`;
+  return seguro;
 }
 
 export function exportarContatosCsv(lista: ContatoCrm[]): string {
@@ -160,7 +176,7 @@ export async function importarContatosCsv(
   const iNotas = idx(['notas', 'notes', 'observacoes']);
   const iTags = idx(['etiquetas', 'tags']);
 
-  let importados = 0;
+  const lote: Array<Omit<ContatoCrm, 'atualizadoEm'>> = [];
   let ignorados = 0;
   for (let r = 1; r < linhas.length; r++) {
     const cols = parseLinhaCsv(linhas[r]!, delim);
@@ -179,20 +195,22 @@ export async function importarContatosCsv(
           .map((t) => t.trim())
           .filter(Boolean)
       : undefined;
-    await salvarContatoCrm(
-      {
-        id,
-        nome: nome || tel || id,
-        telefone: tel,
-        ...(iEmail >= 0 && cols[iEmail] ? { email: cols[iEmail] } : {}),
-        ...(iEmp >= 0 && cols[iEmp] ? { empresa: cols[iEmp] } : {}),
-        ...(iCargo >= 0 && cols[iCargo] ? { cargo: cols[iCargo] } : {}),
-        ...(iNotas >= 0 && cols[iNotas] ? { notas: cols[iNotas] } : {}),
-        ...(etiquetas ? { etiquetas } : {}),
-      },
-      dataDir,
-    );
-    importados++;
+    lote.push({
+      id,
+      nome: nome || tel || id,
+      telefone: tel,
+      ...(iEmail >= 0 && cols[iEmail] ? { email: cols[iEmail] } : {}),
+      ...(iEmp >= 0 && cols[iEmp] ? { empresa: cols[iEmp] } : {}),
+      ...(iCargo >= 0 && cols[iCargo] ? { cargo: cols[iCargo] } : {}),
+      ...(iNotas >= 0 && cols[iNotas] ? { notas: cols[iNotas] } : {}),
+      ...(etiquetas ? { etiquetas } : {}),
+    });
   }
-  return { importados, ignorados };
+  if (lote.length > 0) {
+    await alterarJsonAtomico<Record<string, ContatoCrm>>(arquivoCrm(dataDir), {}, (todos) => {
+      if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
+      for (const item of lote) aplicarContatoCrm(todos, item);
+    });
+  }
+  return { importados: lote.length, ignorados };
 }

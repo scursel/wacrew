@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 import { validarUrlExterna } from './webhooks';
 
@@ -40,20 +40,22 @@ export async function salvarSubscription(
   }
   const endpoint = validarUrlExterna(rawEndpoint, { apenasHttps: true });
   const usuario = input.usuario.trim() || 'operador';
-  const lista = await lerSubscriptions(dataDir);
-  const existente = lista.find((s) => s.endpoint === endpoint);
-  const registro: PushSubscriptionRecord = {
-    endpoint,
-    keys: {
-      p256dh: input.keys.p256dh,
-      auth: input.keys.auth,
-    },
-    usuario,
-    ...(input.userAgent ? { userAgent: input.userAgent } : {}),
-    criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
-  };
-  const next = existente ? lista.map((s) => (s.endpoint === endpoint ? registro : s)) : [...lista, registro];
-  await writeJsonAtomic(arquivoPush(dataDir), next);
+  let registro!: PushSubscriptionRecord;
+  await alterarJsonAtomico<PushSubscriptionRecord[]>(arquivoPush(dataDir), [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('subscriptions inválidas');
+    const existente = lista.find((s) => s.endpoint === endpoint);
+    registro = {
+      endpoint,
+      keys: {
+        p256dh: input.keys.p256dh,
+        auth: input.keys.auth,
+      },
+      usuario,
+      ...(input.userAgent ? { userAgent: input.userAgent } : {}),
+      criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
+    };
+    return existente ? lista.map((s) => (s.endpoint === endpoint ? registro : s)) : [...lista, registro];
+  });
   return registro;
 }
 
@@ -62,9 +64,12 @@ export async function removerSubscription(
   dataDir = DATA_DIR,
   usuario?: string,
 ): Promise<boolean> {
-  const lista = await lerSubscriptions(dataDir);
-  const next = lista.filter((s) => !(s.endpoint === endpoint && (usuario === undefined || s.usuario === usuario)));
-  if (next.length === lista.length) return false;
-  await writeJsonAtomic(arquivoPush(dataDir), next);
-  return true;
+  let removeu = false;
+  await alterarJsonAtomico<PushSubscriptionRecord[]>(arquivoPush(dataDir), [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('subscriptions inválidas');
+    const next = lista.filter((s) => !(s.endpoint === endpoint && (usuario === undefined || s.usuario === usuario)));
+    removeu = next.length < lista.length;
+    return next;
+  });
+  return removeu;
 }

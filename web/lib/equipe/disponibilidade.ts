@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from '../json-store';
+import { alterarJsonAtomico } from '../json-store';
 import { DATA_DIR } from '../paths';
 
 export type StatusDisponibilidade = 'online' | 'ocupado' | 'offline';
@@ -26,10 +26,10 @@ export async function definirDisponibilidade(
   status: StatusDisponibilidade,
   dataDir = DATA_DIR,
 ): Promise<Record<string, StatusDisponibilidade>> {
-  const atual = await lerDisponibilidade(dataDir);
-  atual[login] = status;
-  await writeJsonAtomic(arquivoDisp(dataDir), atual);
-  return atual;
+  return alterarJsonAtomico<Record<string, StatusDisponibilidade>>(arquivoDisp(dataDir), {}, (atual) => {
+    if (!atual || typeof atual !== 'object' || Array.isArray(atual)) throw new Error('disponibilidade inválida');
+    atual[login] = status;
+  });
 }
 
 export async function escolherProximoRoundRobin(
@@ -44,15 +44,12 @@ export async function escolherProximoRoundRobin(
   const elegiveis = membros.filter((m) => mapaDisp[m] === 'online');
   if (elegiveis.length === 0) return null;
 
-  let rr: Record<string, number> = {};
-  try {
-    rr = JSON.parse(await readFile(arquivoRR(dataDir), 'utf8')) as Record<string, number>;
-  } catch {
-    rr = {};
-  }
-  const idx = (rr[departamentoId] ?? 0) % elegiveis.length;
-  const escolhido = elegiveis[idx] ?? null;
-  rr[departamentoId] = (idx + 1) % elegiveis.length;
-  await writeJsonAtomic(arquivoRR(dataDir), rr);
+  let escolhido: string | null = null;
+  await alterarJsonAtomico<Record<string, number>>(arquivoRR(dataDir), {}, (rr) => {
+    if (!rr || typeof rr !== 'object' || Array.isArray(rr)) throw new Error('round-robin inválido');
+    const idx = (rr[departamentoId] ?? 0) % elegiveis.length;
+    escolhido = elegiveis[idx] ?? null;
+    rr[departamentoId] = (idx + 1) % elegiveis.length;
+  });
   return escolhido;
 }

@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 
 export type EventoWebhook =
@@ -105,29 +105,44 @@ export async function salvarWebhook(
   const nome = input.nome.trim();
   if (!nome) throw new Error('nome obrigatório');
   const url = validarUrlWebhook(input.url);
-  const lista = await lerWebhooks(dataDir);
-  const id = input.id?.trim() || `wh-${randomUUID().slice(0, 8)}`;
-  const existente = lista.find((w) => w.id === id);
-  const cfg: WebhookConfig = {
-    id,
-    nome,
-    url,
-    secret: input.secret?.trim() || existente?.secret || randomUUID().replace(/-/g, ''),
-    eventos: input.eventos,
-    ativo: input.ativo !== false,
-    criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
-  };
-  const next = existente ? lista.map((w) => (w.id === id ? cfg : w)) : [...lista, cfg];
-  await writeJsonAtomic(arquivoWebhooks(dataDir), next, { mode: 0o600 });
-  return cfg;
+  let criado!: WebhookConfig;
+  await alterarJsonAtomico<WebhookConfig[]>(
+    arquivoWebhooks(dataDir),
+    [],
+    (lista) => {
+      if (!Array.isArray(lista)) throw new Error('webhooks inválidos');
+      const id = input.id?.trim() || `wh-${randomUUID().slice(0, 8)}`;
+      const existente = lista.find((w) => w.id === id);
+      criado = {
+        id,
+        nome,
+        url,
+        secret: input.secret?.trim() || existente?.secret || randomUUID().replace(/-/g, ''),
+        eventos: input.eventos,
+        ativo: input.ativo !== false,
+        criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
+      };
+      return existente ? lista.map((w) => (w.id === id ? criado : w)) : [...lista, criado];
+    },
+    { mode: 0o600 },
+  );
+  return criado;
 }
 
 export async function removerWebhook(id: string, dataDir = DATA_DIR): Promise<boolean> {
-  const lista = await lerWebhooks(dataDir);
-  const next = lista.filter((w) => w.id !== id);
-  if (next.length === lista.length) return false;
-  await writeJsonAtomic(arquivoWebhooks(dataDir), next, { mode: 0o600 });
-  return true;
+  let removeu = false;
+  await alterarJsonAtomico<WebhookConfig[]>(
+    arquivoWebhooks(dataDir),
+    [],
+    (lista) => {
+      if (!Array.isArray(lista)) throw new Error('webhooks inválidos');
+      const next = lista.filter((w) => w.id !== id);
+      removeu = next.length < lista.length;
+      return next;
+    },
+    { mode: 0o600 },
+  );
+  return removeu;
 }
 
 async function enviarComRetry(wh: WebhookConfig, payload: string, evento: string): Promise<boolean> {

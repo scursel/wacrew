@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 import { interpolarResposta, type RespostaPronta } from './respostas-prontas-interp';
 
@@ -43,24 +43,24 @@ export async function upsertRespostaPronta(
   if (!atalho || !titulo || !texto) {
     throw new Error('atalho, título e texto são obrigatórios');
   }
-  const lista = await readRespostasProntas(file);
-  const id = input.id?.trim() || randomUUID();
-  const conflito = lista.find((r) => r.atalho === atalho && r.id !== id);
-  if (conflito) {
-    throw new Error(`já existe resposta com o atalho /${atalho}`);
-  }
-  const idx = lista.findIndex((r) => r.id === id);
-  const item: RespostaPronta = { id, atalho, titulo, texto };
-  if (idx >= 0) lista[idx] = item;
-  else lista.push(item);
-  lista.sort((a, b) => a.atalho.localeCompare(b.atalho));
-  await writeJsonAtomic(file, lista);
-  return lista;
+  return alterarJsonAtomico<RespostaPronta[]>(file, [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('respostas prontas inválidas');
+    const id = input.id?.trim() || randomUUID();
+    const conflito = lista.find((r) => r.atalho === atalho && r.id !== id);
+    if (conflito) {
+      throw new Error(`já existe resposta com o atalho /${atalho}`);
+    }
+    const idx = lista.findIndex((r) => r.id === id);
+    const item: RespostaPronta = { id, atalho, titulo, texto };
+    if (idx >= 0) lista[idx] = item;
+    else lista.push(item);
+    lista.sort((a, b) => a.atalho.localeCompare(b.atalho));
+  });
 }
 
 export async function deleteRespostaPronta(id: string, file = ARQUIVO): Promise<RespostaPronta[]> {
-  const lista = await readRespostasProntas(file);
-  const next = lista.filter((r) => r.id !== id);
-  await writeJsonAtomic(file, next);
-  return next;
+  return alterarJsonAtomico<RespostaPronta[]>(file, [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('respostas prontas inválidas');
+    return lista.filter((r) => r.id !== id);
+  });
 }

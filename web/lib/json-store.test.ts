@@ -1,13 +1,49 @@
-import { mkdtemp, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { writeJsonAtomic } from './json-store';
+import { exportarContatosCsv } from './contatos-crm';
+import { alterarJsonAtomico, writeJsonAtomic } from './json-store';
 
 describe('writeJsonAtomic', () => {
   it('grava com o modo pedido (o temporário já nasce restrito)', async () => {
     const arq = join(await mkdtemp(join(tmpdir(), 'wac-json-')), 'segredo.json');
     await writeJsonAtomic(arq, { a: 1 }, { mode: 0o600 });
     expect((await stat(arq)).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('alterarJsonAtomico', () => {
+  it('serializa atualizações concorrentes sem perder nenhuma escrita', async () => {
+    const arq = join(await mkdtemp(join(tmpdir(), 'wac-json-')), 'cont.json');
+    await Promise.all(
+      Array.from({ length: 15 }, (_, i) =>
+        alterarJsonAtomico<number[]>(arq, [], (arr) => {
+          arr.push(i);
+        }),
+      ),
+    );
+    const final = JSON.parse(await readFile(arq, 'utf8')) as number[];
+    expect(final).toHaveLength(15);
+    expect(new Set(final).size).toBe(15);
+  });
+
+  it('falha fechado quando o JSON existente está corrompido sem zerar o arquivo', async () => {
+    const arq = join(await mkdtemp(join(tmpdir(), 'wac-json-')), 'corrupto.json');
+    await writeFile(arq, '{corrompido', 'utf8');
+    await expect(alterarJsonAtomico<string[]>(arq, [], (arr) => [...arr, 'novo'])).rejects.toThrow();
+    expect(await readFile(arq, 'utf8')).toBe('{corrompido');
+  });
+});
+
+describe('CSV formula injection', () => {
+  it('neutraliza células começando com =, +, -, @', () => {
+    const csv = exportarContatosCsv([
+      { id: '1', nome: '=CMD()', telefone: '+5511999', empresa: '@evil', notas: '-1+1', atualizadoEm: '' },
+    ]);
+    expect(csv).toContain("'=CMD()");
+    expect(csv).toContain("'+5511999");
+    expect(csv).toContain("'@evil");
+    expect(csv).toContain("'-1+1");
   });
 });

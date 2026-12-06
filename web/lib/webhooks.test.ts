@@ -28,8 +28,15 @@ describe("webhooks", () => {
       salvarWebhook({ nome: "Inv", url: "ftp://exemplo.com/hook", eventos: ["message.sent"], ativo: true }, dir),
     ).rejects.toThrow();
 
+    await expect(
+      salvarWebhook({ nome: "Loop", url: "https://127.0.0.1/hook", eventos: ["message.sent"], ativo: true }, dir),
+    ).rejects.toThrow();
+    await expect(
+      salvarWebhook({ nome: "V6", url: "https://[::1]/hook", eventos: ["message.sent"], ativo: true }, dir),
+    ).rejects.toThrow();
+
     const wh = await salvarWebhook(
-      { nome: "n8n", url: "https://n8n.local/hook", secret: "abc", eventos: ["conversation.resolved"], ativo: true },
+      { nome: "n8n", url: "https://n8n.exemplo.com/hook", secret: "abc", eventos: ["conversation.resolved"], ativo: true },
       dir,
     );
     expect(await lerWebhooks(dir)).toHaveLength(1);

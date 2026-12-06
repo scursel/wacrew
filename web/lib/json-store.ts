@@ -1,4 +1,4 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
@@ -13,4 +13,48 @@ export async function writeJsonAtomic(path: string, data: unknown, opts: { mode?
   // `mode` vale já no temporário: arquivo de segredo nunca existe legível por outros.
   await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', ...(opts.mode ? { mode: opts.mode } : {}) });
   await rename(tmp, path);
+}
+
+const filasPorArquivo = new Map<string, Promise<unknown>>();
+
+export function serializarPorArquivo<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  const anterior = filasPorArquivo.get(path) ?? Promise.resolve();
+  const passo = anterior.then(fn, fn);
+  const tail = passo.catch(() => {});
+  filasPorArquivo.set(path, tail);
+  void tail.finally(() => {
+    if (filasPorArquivo.get(path) === tail) filasPorArquivo.delete(path);
+  });
+  return passo;
+}
+
+/**
+ * Lê JSON com fail-closed (só usa `fallback` em ENOENT; erro de I/O ou JSON
+ * inválido falha sem zerar o arquivo), aplica `mutator` e grava atomicamente
+ * dentro de uma fila por arquivo.
+ */
+export async function alterarJsonAtomico<T>(
+  path: string,
+  fallback: T | (() => T),
+  mutator: (atual: T) => T | void | Promise<T | void>,
+  opts: { mode?: number; normalizar?: (raw: unknown) => T } = {},
+): Promise<T> {
+  return serializarPorArquivo(path, async () => {
+    let atual: T;
+    try {
+      const raw = await readFile(path, 'utf8');
+      const parsed: unknown = JSON.parse(raw);
+      atual = opts.normalizar ? opts.normalizar(parsed) : (parsed as T);
+    } catch (e) {
+      if (e instanceof Error && 'code' in e && e.code === 'ENOENT') {
+        atual = typeof fallback === 'function' ? (fallback as () => T)() : structuredClone(fallback);
+      } else {
+        throw e;
+      }
+    }
+    const resultado = await mutator(atual);
+    const proximo = resultado === undefined ? atual : resultado;
+    await writeJsonAtomic(path, proximo, opts);
+    return proximo;
+  });
 }
