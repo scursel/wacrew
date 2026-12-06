@@ -21,6 +21,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
+import { AntiFlood } from './app/anti-flood.js';
 import { Collector } from './app/collector.js';
 import { Despacho } from './app/despacho.js';
 import { githubIssues } from './app/github-issues.js';
@@ -173,8 +174,15 @@ async function main(): Promise<void> {
     void refreshAvatars(gateway, collector, groupConfig, groups);
   });
 
+  const antiFlood = new AntiFlood({
+    dataDir: env.DATA_DIR,
+    selfJid: () => gateway.selfJid(),
+    sendText: (jid, text) => gateway.sendText(jid, text),
+  });
+
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
+    if (!msg.historico) { antiFlood.observar(msg); void antiFlood.onMensagem(msg); }
     void collector.handle(msg);
     void despacho.onMensagem(msg);
     fila.aoMensagem(msg);
@@ -218,8 +226,8 @@ async function main(): Promise<void> {
   });
 
   watchGroupsConfig(env.GROUPS_CONFIG, groupConfig, status, backfillGrupos);
-  const server = startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila);
-  registerShutdown(gateway, despacho, fila, backfillGrupos, reconciler, radar, presence, server);
+  const server = startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila, antiFlood);
+  registerShutdown(gateway, despacho, fila, backfillGrupos, reconciler, radar, presence, server, antiFlood);
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -295,6 +303,7 @@ function registerShutdown(
   radar: Radar,
   presence: PresenceStore,
   server: import('node:http').Server,
+  antiFlood: AntiFlood,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -309,6 +318,7 @@ function registerShutdown(
     await fila.parar();
     await gateway.stop();
     await presence.flush();
+    await antiFlood.flush();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
