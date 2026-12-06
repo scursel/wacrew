@@ -12,6 +12,7 @@ import {
   deveAgendarBackfill,
   estadoNovo,
 } from './backfill-grupos-core.js';
+import type { CoordenadorHistorico } from './coordenador-historico.js';
 import { comTeto } from './reconciler.js';
 
 /**
@@ -37,6 +38,7 @@ export interface BackfillGruposDeps {
   slugOf(jid: string): string | undefined;
   fetchHistoryBefore(jid: string, ancora: AncoraMsg, count: number): Promise<boolean>;
   ancoras: AncorasGruposStore;
+  coordenadorHistorico?: CoordenadorHistorico;
   /** Snapshot opcional publicado no status do reconciliador. */
   onStatusChange?(resumo: BackfillResumoPublico): void;
 }
@@ -196,6 +198,13 @@ export class BackfillGrupos {
   }
 
   private async processar(jid: string): Promise<void> {
+    if (this.deps.coordenadorHistorico) {
+      await this.deps.coordenadorHistorico.executar(jid, () => this.processarInterno(jid));
+    } else await this.processarInterno(jid);
+  }
+
+  private async processarInterno(jid: string): Promise<void> {
+    if (this.parado) return;
     let estado = this.estados.get(jid);
     if (!estado) return;
     if (!this.deps.connected()) {

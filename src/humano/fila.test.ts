@@ -81,6 +81,21 @@ afterEach(async () => {
 });
 
 describe('FilaEnvio', () => {
+  it('persiste o regime de painel no ticket após reinício', async () => {
+    const { gw } = gatewayFalso();
+    const f = await fila(gw);
+    const { ticket } = await f.enfileirar({
+      jid: JID,
+      texto: 'oi',
+      origem: 'api',
+      regimeAntiFlood: 'painel',
+    });
+    await f.parar();
+    const outra = await fila(gw);
+    expect(outra.status({ ticket: ticket.id })?.opts.regimeAntiFlood).toBe('painel');
+    await outra.parar();
+  });
+
   it('revalida a proteção imediatamente antes de entregar um ticket', async () => {
     const { gw, log } = gatewayFalso();
     const f = await FilaEnvio.carregar({

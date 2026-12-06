@@ -61,6 +61,7 @@ export interface PedidoEnvio {
   mentions?: string[];
   urgencia?: Urgencia;
   origem: OrigemTicket;
+  regimeAntiFlood?: 'painel' | 'automacao';
   decorrido_s?: number;
   latenciaMaxima_s?: number;
   /** Estimativa do agente de quanto uma pessoa levaria para chegar a esta resposta. */
@@ -229,6 +230,7 @@ export class FilaEnvio extends EventEmitter {
       baloes,
       origem: p.origem,
       opts: {
+        regimeAntiFlood: p.regimeAntiFlood === 'painel' ? 'painel' : 'automacao',
         typos: p.typos === true,
         umBalao: p.umBalao === true,
         urgencia: p.urgencia ?? 'normal',

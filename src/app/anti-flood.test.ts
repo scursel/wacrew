@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AntiFlood } from './anti-flood';
 
 const GRUPO = '120363000000000000@g.us';
@@ -28,6 +28,38 @@ describe('AntiFlood: expiração do bloqueio', () => {
         bloqueios: { [GRUPO]: { desde, slug: 'cliente' } },
       }),
     );
+
+  it('protege envios internos concorrentes e devolve a reserva em falha', async () => {
+    let liberar!: () => void;
+    const espera = new Promise<void>((resolve) => {
+      liberar = resolve;
+    });
+    const sendText = vi.fn(async () => {
+      await espera;
+      throw new Error('falhou');
+    });
+    const a = new AntiFlood({ dataDir: dir, selfJid: () => null, sendText });
+    const primeira = a.enviarProtegido(GRUPO, 'um');
+    await expect(a.enviarProtegido(GRUPO, 'dois')).rejects.toThrow('anti-flood');
+    expect(sendText).toHaveBeenCalledTimes(1);
+    liberar();
+    await expect(primeira).rejects.toThrow('falhou');
+    expect(a.verificar({ jid: GRUPO, regime: 'automacao' }).ok).toBe(true);
+    await a.flush();
+  });
+
+  it('revalida ticket do painel com o regime persistido', async () => {
+    await salvar(Date.now() - HORA);
+    const a = criar();
+    a.revalidarTicket({
+      id: 'ticket',
+      jid: GRUPO,
+      slug: 'cliente',
+      texto: 'oi',
+      opts: { regimeAntiFlood: 'painel', typos: false, umBalao: false, urgencia: 'agora' },
+    });
+    await a.flush();
+  });
 
   it('bloqueio mais velho que o prazo cai sozinho', async () => {
     await salvar(Date.now() - 13 * HORA);

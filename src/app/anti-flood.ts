@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { RecusaEnvio, type Ticket } from '../humano/fila-core.js';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import {
@@ -178,6 +180,40 @@ export class AntiFlood {
       this.gravar();
     }
     return decisao;
+  }
+
+  /** Aplica a mesma guarda aos envios diretos internos de radar e despacho. */
+  async enviarProtegido(jid: string, texto: string): Promise<void> {
+    const regime = 'automacao' as const;
+    const decisao = this.verificar({ jid, regime, texto });
+    if (!decisao.ok) throw new RecusaEnvio(`anti-flood (${decisao.regra}): ${decisao.mensagem}`);
+    const reserva = randomUUID();
+    this.registrar({ jid, regime, citou: false, ticket: reserva });
+    try {
+      await this.deps.sendText(jid, texto);
+    } catch (err) {
+      this.estornar(reserva);
+      throw err;
+    }
+  }
+
+  /** Renova a reserva do ticket no momento da entrega. */
+  revalidarTicket(ticket: Pick<Ticket, 'id' | 'jid' | 'slug' | 'texto' | 'opts'>): void {
+    const regime = ticket.opts.regimeAntiFlood === 'painel' ? 'painel' : 'automacao';
+    const decisao = this.verificar({
+      jid: ticket.jid,
+      regime,
+      citar: ticket.opts.citar,
+      slug: ticket.slug,
+      texto: ticket.texto,
+      ignorarTicket: ticket.id,
+    });
+    if (!decisao.ok) {
+      this.estornar(ticket.id);
+      throw new RecusaEnvio(`anti-flood (${decisao.regra}): ${decisao.mensagem}`);
+    }
+    this.estornar(ticket.id);
+    this.registrar({ jid: ticket.jid, regime, citou: !!ticket.opts.citar, ticket: ticket.id });
   }
 
   /** Registra um envio que foi aceito (conta para o ritmo daqui em diante). */

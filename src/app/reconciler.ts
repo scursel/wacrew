@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import { fundirConversa } from '../storage/fundir-conversa.js';
+import type { CoordenadorHistorico } from './coordenador-historico.js';
 import {
   type Buraco,
   detectarBuraco,
@@ -42,6 +43,7 @@ export interface ReconcilerDeps {
   /** Snapshot opcional do backfill sob demanda de grupos (sidecars). */
   backfillGrupos?(): unknown;
   backfillEmAndamento?(jid: string): boolean;
+  coordenadorHistorico?: CoordenadorHistorico;
   fundirDuplicatas?(canonico: string, duplicado: string, maxRecentMs: number): Promise<boolean>;
 }
 
@@ -241,23 +243,31 @@ export class Reconciler {
     buraco: Extract<Buraco, { tipo: 'com_ancora' }>,
     resumo: ReconcilerResumo,
   ): Promise<void> {
-    if (this.deps.backfillEmAndamento?.(jid)) return;
-    // Mesma âncora de antes = o celular não tinha mais nada; não insiste.
-    if (this.ancorasTentadas[slug] === buraco.ancora.id) return;
-    try {
-      const ok = await comTeto(
-        this.deps.fetchHistoryBefore(jid, buraco.ancora),
-        TETO_CHAMADA_MS,
-        'fetchHistoryBefore',
-      );
-      if (ok) {
-        this.ancorasTentadas[slug] = buraco.ancora.id;
-        resumo.pedidosBackfill++;
-        logger.info({ slug, ancora: buraco.ancora.id }, '🕳️  Backfill pedido ao celular.');
+    const pedir = async (): Promise<boolean> => {
+      // Recheca depois de adquirir a exclusão: o backfill pode ter começado enquanto esperávamos.
+      if (this.stopped || this.deps.backfillEmAndamento?.(jid)) return false;
+      if (this.ancorasTentadas[slug] === buraco.ancora.id) return false;
+      try {
+        const ok = await comTeto(
+          this.deps.fetchHistoryBefore(jid, buraco.ancora),
+          TETO_CHAMADA_MS,
+          'fetchHistoryBefore',
+        );
+        if (ok) {
+          this.ancorasTentadas[slug] = buraco.ancora.id;
+          resumo.pedidosBackfill++;
+          logger.info({ slug, ancora: buraco.ancora.id }, '🕳️  Backfill pedido ao celular.');
+        }
+        return ok;
+      } catch (err) {
+        logger.warn({ err, slug }, 'Reconciliador: fetchMessageHistory falhou.');
+        return false;
       }
-    } catch (err) {
-      logger.warn({ err, slug }, 'Reconciliador: fetchMessageHistory falhou.');
-    }
+    };
+    if (this.deps.coordenadorHistorico) {
+      // A resposta chega depois do retorno do pedido; reserva a janela de recepção da página.
+      await this.deps.coordenadorHistorico.executar(jid, pedir, (ok) => (ok ? 45_000 : 0));
+    } else await pedir();
   }
 
   /**

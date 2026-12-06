@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -298,4 +298,19 @@ it('recusa arquivos ocultos dentro do diretório de dados', async () => {
   const base = await subir(gw, [dataDir, tmpdir()]);
   const res = await post(base, '/send-media', { jid: JID, kind: 'document', fileName: 'x', path });
   expect(res.status).toBe(400);
+});
+
+it('preserva o regime de painel no ticket criado pela API', async () => {
+  const { gw } = gatewayFalso();
+  const base = await subir(gw);
+  const resp = await post(base, '/send', {
+    jid: JID,
+    text: 'mensagem',
+    humano: true,
+    ator: 'painel',
+    usuario: 'ana',
+  });
+  expect(resp.status).toBe(202);
+  const arquivo = JSON.parse(await readFile(join(dataDir, '.fila-envio.json'), 'utf8'));
+  expect(arquivo.tickets[0].opts.regimeAntiFlood).toBe('painel');
 });

@@ -23,6 +23,7 @@ import { AntiFlood } from './app/anti-flood.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
+import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { Despacho } from './app/despacho.js';
 import { githubIssues } from './app/github-issues.js';
 import { Radar } from './app/radar.js';
@@ -33,7 +34,6 @@ import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
 import type { GroupInfo } from './core/message.js';
 import { FilaEnvio } from './humano/fila.js';
-import { RecusaEnvio } from './humano/fila-core.js';
 import { logger } from './logger.js';
 import { AncorasGruposStore } from './storage/ancorasGruposStore.js';
 import { FileStore } from './storage/fileStore.js';
@@ -82,28 +82,7 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     gateway,
     conectado: () => conectado,
-    antesDeEntregar: (ticket) => {
-      const pedido = {
-        jid: ticket.jid,
-        regime: 'automacao' as const,
-        citar: ticket.opts.citar,
-        slug: ticket.slug,
-        texto: ticket.texto,
-        ignorarTicket: ticket.id,
-      };
-      const decisao = antiFlood.verificar(pedido);
-      if (!decisao.ok) {
-        antiFlood.estornar(ticket.id);
-        throw new RecusaEnvio(`anti-flood (${decisao.regra}): ${decisao.mensagem}`);
-      }
-      antiFlood.estornar(ticket.id);
-      antiFlood.registrar({
-        jid: ticket.jid,
-        regime: 'automacao',
-        citou: !!ticket.opts.citar,
-        ticket: ticket.id,
-      });
-    },
+    antesDeEntregar: (ticket) => antiFlood.revalidarTicket(ticket),
   });
   fila.on('entrega', (t) => {
     if (t.estado === 'interrompido') {
@@ -115,7 +94,9 @@ async function main(): Promise<void> {
   });
 
   // Backfill sob demanda: ao ligar watch, pede histórico recente ao celular.
+  const coordenadorHistorico = new CoordenadorHistorico();
   const backfillGrupos = new BackfillGrupos({
+    coordenadorHistorico,
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     slugOf: (jid) => groupConfig.slugOf(jid),
@@ -130,6 +111,7 @@ async function main(): Promise<void> {
 
   // Reconciliador: nomes + buracos de histórico, no intervalo do painel.
   const reconciler = new Reconciler({
+    coordenadorHistorico,
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     refreshGroups: () => gateway.refreshGroups(),
@@ -154,7 +136,7 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => gateway.sendText(jid, text),
+    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
     // Vigia de upstream do Baileys: commits novos na master / versão nova no npm → self-chat.
@@ -170,7 +152,7 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => gateway.sendText(jid, text),
+    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     sendHumano: async (jid, texto, slug) => {
       await fila.enfileirar({ jid, slug, texto, origem: 'despacho' });
     },

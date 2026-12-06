@@ -18,6 +18,8 @@ export type OrigemTicket = 'mcp' | 'despacho' | 'api';
 export interface OptsTicket {
   typos: boolean;
   umBalao: boolean;
+  /** Ausente em tickets anteriores: automação. */
+  regimeAntiFlood?: 'painel' | 'automacao';
   citar?: string;
   mentions?: string[];
   urgencia: Urgencia;

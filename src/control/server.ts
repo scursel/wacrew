@@ -689,6 +689,7 @@ export function startControlServer(
                 slug,
                 texto: text,
                 origem: 'api',
+                regimeAntiFlood: regime,
                 urgencia,
                 typos: typos === true,
                 umBalao: umBalao === true,
