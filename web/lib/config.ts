@@ -63,7 +63,7 @@ export async function setGroupWatch(id: string, watch: boolean): Promise<GroupWi
 /** Liga/desliga o monitoramento de vários grupos de uma vez. */
 export async function setManyWatch(ids: string[], watch: boolean): Promise<GroupWithTags[]> {
   const set = new Set(ids);
-  await alterarJsonAtomico<WatchedGroup[]>(GROUPS_CONFIG, [], (groups) => {
+  await alterarJsonAtomico<GroupEntry[]>(GROUPS_CONFIG, [], (groups) => {
     if (!Array.isArray(groups)) throw new Error('groups.config inválido');
     for (const g of groups) {
       if (set.has(g.id)) g.watch = watch;

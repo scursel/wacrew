@@ -669,7 +669,7 @@ async function readEdits(slugs: string | string[]): Promise<Map<string, EditReco
         const e = JSON.parse(trimmed) as EditRecord;
         if (e.targetId) {
           const prev = byTarget.get(e.targetId);
-          if (!prev || (e.editedAt ?? '') >= (prev.editedAt ?? '')) byTarget.set(e.targetId, e);
+          if (!prev || (e.timestamp ?? '') >= (prev.timestamp ?? '')) byTarget.set(e.targetId, e);
         }
       } catch {
         // linha corrompida

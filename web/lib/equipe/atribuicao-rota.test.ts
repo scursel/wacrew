@@ -29,7 +29,7 @@ describe('rota de atribuição', () => {
     vi.clearAllMocks();
     vi.mocked(quemAtendeDoPedido).mockResolvedValue({ id: 'ana', nome: 'Ana', papel: 'atendente' });
     vi.mocked(atendenteDoPedido).mockResolvedValue({
-      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '' },
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
       chats: new Set([telefone, lid]),
     });
     vi.mocked(slugsExistentes).mockResolvedValue(new Set([telefone, lid]));
@@ -70,7 +70,7 @@ describe('rota de atribuição', () => {
     expect((await POST(pedido({ slug: '../etc', acao: 'assumir' }))).status).toBe(400);
     expect((await POST(pedido({ slug: 'nao-existe', acao: 'assumir' }))).status).toBe(404);
     vi.mocked(atendenteDoPedido).mockResolvedValueOnce({
-      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '' },
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
       chats: new Set([telefone]),
     });
     expect((await POST(pedido({ slug: lid, acao: 'assumir' }))).status).toBe(404);
