@@ -498,7 +498,10 @@ export function Timeline({
     pollRef.current = ctrl;
     try {
       const res = checarSessao(
-        await fetch(rotas.mensagens(slug, { incluirUltimoAtendimento: true }), { cache: "no-store", signal: ctrl.signal }),
+        await fetch(rotas.mensagens(slug, { incluirUltimoAtendimento: true }), {
+          cache: "no-store",
+          signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(10_000)]),
+        }),
         rotas,
       );
       if (!res.ok) return;

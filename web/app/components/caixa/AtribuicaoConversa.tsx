@@ -19,6 +19,8 @@ export interface AtribuicaoConversaProps {
   ultimoAtendimento?: UltimoAtendimento | null;
   /** Conversa em modo autônomo (IA respondendo sozinha). */
   autonomo?: boolean;
+  /** Estado otimista local: quem está olhando acabou de clicar em "Assumir atendimento". */
+  assumidoLocal?: boolean;
 }
 
 const ROTA = "/api/atendimento/atribuicao";
@@ -51,7 +53,16 @@ export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rot
  * soltar e delegar (a uma pessoa, com departamento opcional). Sem responsável, mostra
  * quem atendeu por último. Cada ação recarrega a página para mostrar o estado novo.
  */
-export function AtribuicaoConversa({ slug, eu, inicial, departamentos, equipe, ultimoAtendimento, autonomo = false }: AtribuicaoConversaProps) {
+export function AtribuicaoConversa({
+  slug,
+  eu,
+  inicial,
+  departamentos,
+  equipe,
+  ultimoAtendimento,
+  autonomo = false,
+  assumidoLocal = false,
+}: AtribuicaoConversaProps) {
   const router = useRouter();
   const rotas = useRotas();
   const [ocupado, setOcupado] = useState(false);
@@ -77,8 +88,8 @@ export function AtribuicaoConversa({ slug, eu, inicial, departamentos, equipe, u
     }
   };
 
-  const meu = inicial.responsavel === eu;
-  const livre = inicial.responsavel === null;
+  const meu = inicial.responsavel === eu || assumidoLocal;
+  const livre = inicial.responsavel === null && !assumidoLocal;
   const nomeResponsavel = meu ? "você" : (inicial.responsavelNome ?? inicial.responsavel);
 
   return (
@@ -132,7 +143,14 @@ export function AtribuicaoConversa({ slug, eu, inicial, departamentos, equipe, u
             </Button>
           )}
           {equipe.length > 0 && (
-            <Button size="sm" variant="ghost" aria-expanded={delegando} onClick={() => setDelegando((v) => !v)} disabled={ocupado}>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={delegando}
+              title="Delegar para outra pessoa da equipe (também desliga a IA autônoma nesta conversa)"
+              onClick={() => setDelegando((v) => !v)}
+              disabled={ocupado}
+            >
               Delegar
             </Button>
           )}
@@ -140,7 +158,12 @@ export function AtribuicaoConversa({ slug, eu, inicial, departamentos, equipe, u
       </div>
 
       {delegando && (
-        <div className={cn("flex flex-wrap items-center gap-2 rounded-control border border-line-2 bg-surface-2 p-2")}>
+        <div
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setDelegando(false);
+          }}
+          className={cn("flex flex-wrap items-center gap-2 rounded-control border border-line-2 bg-surface-2 p-2")}
+        >
           <Select tamanho="sm" aria-label="Delegar para" value={paraDelegar} onChange={(e) => setParaDelegar(e.target.value)}>
             <option value="">Escolha a pessoa</option>
             {equipe.map((p) => (
@@ -161,6 +184,7 @@ export function AtribuicaoConversa({ slug, eu, inicial, departamentos, equipe, u
           )}
           <input
             type="text"
+            aria-label="Nota interna opcional para quem vai assumir"
             value={notaDelegar}
             onChange={(e) => setNotaDelegar(e.target.value)}
             placeholder="Nota interna opcional para quem vai assumir…"

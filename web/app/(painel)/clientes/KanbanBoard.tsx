@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
@@ -39,8 +39,12 @@ export function KanbanBoard({
 }) {
   // Otimista: aplica local na hora e reconcilia com a resposta do servidor.
   const [kanban, setKanban] = useState<KanbanState>(inicial);
-  // Quando a página refaz os dados do servidor (router.refresh), o quadro acompanha o que veio.
-  useEffect(() => setKanban(inicial), [inicial]);
+  const [erroKanban, setErroKanban] = useState<string | null>(null);
+  const salvandoRef = useRef(0);
+  // Quando a página refaz os dados do servidor (router.refresh), acompanha o que veio se não houver gravação em voo.
+  useEffect(() => {
+    if (salvandoRef.current === 0) setKanban(inicial);
+  }, [inicial]);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [sobre, setSobre] = useState<string | null>(null);
   const [renomeando, setRenomeando] = useState<string | null>(null);
@@ -60,11 +64,21 @@ export function KanbanBoard({
 
   async function aplicar(otimista: KanbanState, body: Record<string, unknown>) {
     const anterior = kanban;
+    setErroKanban(null);
     setKanban(otimista);
-    const real = await postKanban(body);
-    // Sem resposta do servidor a mudança não foi gravada: volta ao estado de antes, senão o cartão
-    // fica mostrado numa coluna que some no próximo carregamento.
-    setKanban(real ?? anterior);
+    salvandoRef.current += 1;
+    try {
+      const real = await postKanban(body);
+      if (real) {
+        setKanban(real);
+      } else {
+        // Sem resposta do servidor a mudança não foi gravada: volta ao estado de antes e avisa.
+        setKanban(anterior);
+        setErroKanban("Não foi possível salvar a alteração no quadro. Tente de novo.");
+      }
+    } finally {
+      salvandoRef.current -= 1;
+    }
   }
 
   function soltar(colunaId: string) {
@@ -79,6 +93,14 @@ export function KanbanBoard({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
+      {erroKanban && (
+        <div role="alert" className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger-bg px-8 py-2 text-[12.5px] text-danger max-[860px]:px-4">
+          <span>{erroKanban}</span>
+          <button type="button" onClick={() => setErroKanban(null)} className="text-[12px] underline underline-offset-2">
+            Fechar
+          </button>
+        </div>
+      )}
       {aguardando.length > 0 && (
         <section aria-label="Esperando resposta" className="border-b border-line px-8 py-4 max-[860px]:px-4">
           <h2 className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-fg">
@@ -228,40 +250,19 @@ export function KanbanBoard({
                     className={arrastando === c.slug ? "opacity-40" : ""}
                   >
                     <CartaoCliente c={c} conhecidas={conhecidas} />
-                    <div className="mt-1 flex justify-end">
-                      <MenuMoverColuna
-                        colunas={kanban.colunas}
-                        atualId={col.id}
-                        onMover={(colunaId) =>
-                          void aplicar(moverCartao(kanban, c.slug, colunaId), {
-                            acao: "mover",
-                            slug: c.slug,
-                            colunaId,
-                          })
-                        }
-                      />
-                    </div>
                     {kanban.colunas.length > 1 && (
-                      <div className="mt-1 hidden px-1 max-[860px]:block">
-                        <select
-                          aria-label={`Mover ${c.nome} para coluna`}
-                          value={col.id}
-                          onChange={(e) => {
-                            const colunaId = e.target.value;
-                            if (colunaId === col.id) return;
-                            const cartoes = { ...kanban.cartoes };
-                            if (colunaId === kanban.colunas[0]?.id) delete cartoes[c.slug];
-                            else cartoes[c.slug] = colunaId;
-                            void aplicar({ ...kanban, cartoes }, { acao: "mover", slug: c.slug, colunaId });
-                          }}
-                          className="w-full rounded-[6px] border border-line bg-surface-2 px-2 py-1 text-[11.5px] text-fg-dim"
-                        >
-                          {kanban.colunas.map((dest) => (
-                            <option key={dest.id} value={dest.id}>
-                              {dest.id === col.id ? `Coluna: ${dest.nome}` : `Mover para ${dest.nome}`}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="mt-1 flex justify-end">
+                        <MenuMoverColuna
+                          colunas={kanban.colunas}
+                          atualId={col.id}
+                          onMover={(colunaId) =>
+                            void aplicar(moverCartao(kanban, c.slug, colunaId), {
+                              acao: "mover",
+                              slug: c.slug,
+                              colunaId,
+                            })
+                          }
+                        />
                       </div>
                     )}
                   </div>

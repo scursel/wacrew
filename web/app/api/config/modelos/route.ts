@@ -17,17 +17,18 @@ export async function GET(req: Request) {
   const atualizar = url.searchParams.get("atualizar") === "1";
   const cfg = await lerConfigIA();
   const pub = configPublica(cfg);
-  if (soConfig || !pub.temChave) return NextResponse.json({ ...pub, combos: [], fala: [] });
+  const orcamentoVisaoAtivo = process.env.WAC_ORCAMENTO_VISAO === "1";
+  if (soConfig || !pub.temChave) return NextResponse.json({ ...pub, orcamentoVisaoAtivo, combos: [], fala: [] });
   try {
     const { combos, fala } = await listarModelos9router({
       baseUrl: cfg.baseUrl,
       chave: cfg.chave,
       ignorarCache: atualizar,
     });
-    return NextResponse.json({ ...pub, combos, fala });
+    return NextResponse.json({ ...pub, orcamentoVisaoAtivo, combos, fala });
   } catch (err) {
     const erroLista = err instanceof Error ? err.message : "falha ao listar os modelos do 9router";
-    return NextResponse.json({ ...pub, combos: [], fala: [], erroLista });
+    return NextResponse.json({ ...pub, orcamentoVisaoAtivo, combos: [], fala: [], erroLista });
   }
 }
 

@@ -22,6 +22,7 @@ interface ConfigModelosPublica {
   temChave: boolean;
   chaveFinal: string | null;
   funcoes: Partial<Record<FuncaoIA, string>>;
+  orcamentoVisaoAtivo?: boolean;
 }
 
 interface RespostaModelos extends ConfigModelosPublica {
@@ -276,6 +277,13 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
       return;
     }
     const chaveTrim = chaveInput.trim();
+    const urlSalva = normalizarUrl(dados.baseUrl || URL_9ROUTER_PADRAO);
+    const urlMudou = validacao.url !== urlSalva;
+    if (urlMudou && !chaveTrim) {
+      setTrocandoChave(true);
+      setErroChave("Ao trocar a URL, informe a chave novamente para testar (por segurança a chave salva não é enviada para outro endereço).");
+      return;
+    }
     if (trocandoChave && !chaveTrim) {
       setErroChave("Digite a nova chave para testar ou clique em Cancelar.");
       return;
@@ -672,6 +680,7 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
               const fb = feedbackLinha[f.id];
               const resultado = testeLinha[f.id];
               const selectId = `modelos-funcao-${f.id}`;
+              const desligadoNoServidor = f.id === "orcamento" && dados.orcamentoVisaoAtivo === false;
 
               return (
                 <li key={f.id} className="border-b border-line py-3 last:border-b-0">
@@ -681,7 +690,11 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
                         {f.rotulo}
                       </label>
                       <p className="mt-0.5 text-[12px] text-fg-faint">
-                        {valorAtual ? `9router: ${valorAtual}` : "Sem modelo escolhido: função desligada"}
+                        {desligadoNoServidor
+                          ? "Desligado no servidor (defina WAC_ORCAMENTO_VISAO=1 para ativar)"
+                          : valorAtual
+                            ? `9router: ${valorAtual}`
+                            : "Sem modelo escolhido: função desligada"}
                       </p>
                     </div>
 
@@ -690,7 +703,7 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
                         id={selectId}
                         tamanho="sm"
                         value={valorAtual}
-                        disabled={!dados.temChave || salvando || testando}
+                        disabled={desligadoNoServidor || !dados.temChave || salvando || testando}
                         onChange={(e) => void aoTrocarModelo(f.id, e.target.value)}
                         className="min-w-[210px] max-[860px]:min-w-0 max-[860px]:flex-1"
                       >
@@ -710,13 +723,15 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
                         size="sm"
                         variant="subtle"
                         loading={testando}
-                        disabled={!dados.temChave || !valorAtual || salvando}
+                        disabled={desligadoNoServidor || !dados.temChave || !valorAtual || salvando}
                         title={
-                          !dados.temChave
-                            ? "Salve a chave do 9router para testar"
-                            : !valorAtual
-                              ? "Escolha um modelo do 9router para testar"
-                              : undefined
+                          desligadoNoServidor
+                            ? "Função desligada no servidor (WAC_ORCAMENTO_VISAO=1)"
+                            : !dados.temChave
+                              ? "Salve a chave do 9router para testar"
+                              : !valorAtual
+                                ? "Escolha um modelo do 9router para testar"
+                                : undefined
                         }
                         onClick={() => void testarFuncao(f.id)}
                       >

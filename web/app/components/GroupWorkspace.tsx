@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { podeAssumirConversa, type PainelCliente as DadosPainel } from "@/lib/caixa";
 import type { MessageView } from "@/lib/data";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
@@ -123,6 +123,35 @@ export function GroupWorkspace({
   const [snoozeAberto, setSnoozeAberto] = useState(false);
   const [snoozeAte, setSnoozeAte] = useState<string | null>(snoozedUntilInicial);
   const [snoozeCustom, setSnoozeCustom] = useState("");
+  const [menuMaisAberto, setMenuMaisAberto] = useState(false);
+  const [erroAcao, setErroAcao] = useState<string | null>(null);
+  const snoozeRef = useRef<HTMLDivElement | null>(null);
+  const menuMaisRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!snoozeAberto && !menuMaisAberto) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSnoozeAberto(false);
+        setMenuMaisAberto(false);
+      }
+    };
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (snoozeAberto && snoozeRef.current && target && !snoozeRef.current.contains(target)) {
+        setSnoozeAberto(false);
+      }
+      if (menuMaisAberto && menuMaisRef.current && target && !menuMaisRef.current.contains(target)) {
+        setMenuMaisAberto(false);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [snoozeAberto, menuMaisAberto]);
 
   useEffect(() => {
     setReaberta(false);
@@ -143,23 +172,28 @@ export function GroupWorkspace({
   }, [slug]);
 
   const aplicarSnooze = useCallback(async (untilIso: string | null) => {
+    setErroAcao(null);
     setSnoozeAte(untilIso);
     setSnoozeAberto(false);
+    setMenuMaisAberto(false);
     try {
       await triagem("snooze", untilIso);
       router.refresh();
     } catch {
       setSnoozeAte(snoozedUntilInicial);
+      setErroAcao("Não foi possível atualizar o adiamento. Tente de novo.");
     }
   }, [triagem, router, snoozedUntilInicial]);
 
   const marcarNaoLida = useCallback(async () => {
+    setErroAcao(null);
+    setMenuMaisAberto(false);
     try {
       await triagem("markedUnread", true);
       router.push(rotas.caixa);
       router.refresh();
     } catch {
-      /* ignora */
+      setErroAcao("Não foi possível marcar como não lida. Tente de novo.");
     }
   }, [triagem, router, rotas.caixa]);
 
@@ -223,6 +257,8 @@ export function GroupWorkspace({
   }, [resolucao]);
 
   const silenciar = useCallback(async () => {
+    setErroAcao(null);
+    setMenuMaisAberto(false);
     const novo = !silenciado;
     setSilenciado(novo);
     try {
@@ -230,6 +266,7 @@ export function GroupWorkspace({
       router.refresh();
     } catch {
       setSilenciado(!novo);
+      setErroAcao("Não foi possível atualizar o silenciamento. Tente de novo.");
     }
   }, [silenciado, triagem, router]);
 
@@ -242,21 +279,19 @@ export function GroupWorkspace({
 
   const acoesComposer = verde ? (
     <>
-      <Button
-        size="sm"
-        variant="sucesso"
-        onClick={resolver}
-        loading={resolucao === "salvando"}
-        title="Resolvida. Volta para amarelo quando o cliente escrever de novo (E marca de novo)"
+      <span
+        role="status"
+        className="inline-flex h-8 items-center gap-1.5 rounded-control border border-ok/30 bg-ok/10 px-2.5 text-[12.5px] font-medium text-ok"
+        title="Conversa resolvida. Volta para a fila se o cliente escrever de novo."
       >
-        {resolucao !== "salvando" && <Icone nome="check" tamanho={14} />}
+        <Icone nome="check" tamanho={14} />
         Resolvida
-      </Button>
+      </span>
       <Button
         size="sm"
         variant="ghost"
         onClick={reabrir}
-        disabled={resolucao === "salvando"}
+        loading={resolucao === "salvando"}
         title="Reabrir conversa manualmente"
       >
         Reabrir
@@ -315,13 +350,13 @@ export function GroupWorkspace({
         </span>
       )}
       {dono && (
-        <div className="relative max-[860px]:hidden">
+        <div ref={snoozeRef} className="relative max-[860px]:hidden">
           <IconButton
             size="sm"
-            aria-pressed={Boolean(snoozeAte)}
+            aria-expanded={snoozeAberto}
             active={Boolean(snoozeAte)}
             onClick={() => setSnoozeAberto((v) => !v)}
-            title={snoozeAte ? `Adiada até ${new Date(snoozeAte).toLocaleString("pt-BR")}` : "Adiar conversa (Snooze)"}
+            title={snoozeAte ? `Adiada até ${new Date(snoozeAte).toLocaleString("pt-BR")}` : "Adiar conversa"}
             aria-label="Adiar conversa"
           >
             <Icone nome="clock" />
@@ -417,6 +452,92 @@ export function GroupWorkspace({
           <Icone nome="mute" />
         </IconButton>
       )}
+      {dono && (
+        <div ref={menuMaisRef} className="relative hidden max-[1020px]:block">
+          <IconButton
+            size="sm"
+            aria-expanded={menuMaisAberto}
+            aria-haspopup="menu"
+            active={menuMaisAberto}
+            onClick={() => setMenuMaisAberto((v) => !v)}
+            title="Mais ações da conversa"
+            aria-label="Mais ações da conversa"
+            className="max-[860px]:h-10 max-[860px]:w-10"
+          >
+            <span aria-hidden className="text-[16px] leading-none">⋯</span>
+          </IconButton>
+          {menuMaisAberto && (
+            <div
+              role="menu"
+              className="pop-in absolute right-0 top-full z-40 mt-1.5 w-56 rounded-[10px] border border-line bg-surface p-1.5 [box-shadow:var(--float)]"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void marcarNaoLida()}
+                className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2"
+              >
+                Marcar como não lida
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void silenciar()}
+                className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2"
+              >
+                {silenciado ? "Deixar de silenciar" : "Silenciar conversa"}
+              </button>
+              <div className="my-1 border-t border-line" />
+              <p className="px-2.5 py-1 text-[11px] font-medium text-fg-faint">Adiar conversa</p>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => void aplicarSnooze(new Date(Date.now() + 3_600_000).toISOString())}
+                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+              >
+                Em 1 hora
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const d = new Date();
+                  d.setDate(d.getDate() + 1);
+                  d.setHours(9, 0, 0, 0);
+                  void aplicarSnooze(d.toISOString());
+                }}
+                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+              >
+                Amanhã às 9h
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const d = new Date();
+                  const diff = ((1 + 7 - d.getDay()) % 7) || 7;
+                  d.setDate(d.getDate() + diff);
+                  d.setHours(9, 0, 0, 0);
+                  void aplicarSnooze(d.toISOString());
+                }}
+                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+              >
+                Próxima segunda às 9h
+              </button>
+              {snoozeAte && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void aplicarSnooze(null)}
+                  className="mt-1 block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg"
+                >
+                  Remover adiamento
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <IconButton
         size="sm"
         data-alterna-painel
@@ -435,6 +556,14 @@ export function GroupWorkspace({
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <section aria-label={`Conversa com ${groupName}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {erroAcao && (
+          <div role="alert" className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger-bg px-5 py-1.5 text-[12px] text-danger max-[860px]:px-3">
+            <span>{erroAcao}</span>
+            <button type="button" onClick={() => setErroAcao(null)} className="shrink-0 underline underline-offset-2">
+              Fechar
+            </button>
+          </div>
+        )}
         <AtribuicaoConversa
           slug={slug}
           eu={atribuicao.eu}
@@ -443,6 +572,7 @@ export function GroupWorkspace({
           equipe={atribuicao.equipe}
           ultimoAtendimento={ultimoAtendimento}
           autonomo={autonomo}
+          assumidoLocal={assumidoLocal}
         />
         <Timeline
           slug={slug}

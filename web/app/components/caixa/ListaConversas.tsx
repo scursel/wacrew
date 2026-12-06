@@ -268,26 +268,58 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     setLimiteRender(PAGE_SIZE);
   }, [vista, filtro, tipoFiltro, etiquetasSel, ordenacao]);
 
+  const [bulkErro, setBulkErro] = useState<string | null>(null);
+
   async function executarBulk(op: "resolver" | "silenciar" | "etiquetar" | "naoLida") {
     const slugs = [...selecionadas];
     if (slugs.length === 0 || bulkOcupado) return;
     if (op === "etiquetar" && !bulkTag.trim()) return;
     setBulkOcupado(true);
+    setBulkErro(null);
     try {
-      const res = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "bulk",
-          value: { slugs, op, ...(op === "etiquetar" ? { etiqueta: bulkTag.trim() } : {}) },
-        }),
-      });
-      // Falhou: nada mudou no servidor. Mantém a seleção para a pessoa tentar de novo.
-      if (!res.ok) return;
+      if (op === "resolver") {
+        const resultados = await Promise.allSettled(
+          slugs.map(async (slug) => {
+            const res = await fetch("/api/atendimento/atribuicao", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ slug, acao: "resolver" }),
+            });
+            if (!res.ok) throw new Error(slug);
+            return slug;
+          }),
+        );
+        const falhas = slugs.filter((_, i) => resultados[i]?.status === "rejected");
+        if (falhas.length > 0) {
+          setSelecionadas(new Set(falhas));
+          setBulkErro(
+            falhas.length === slugs.length
+              ? "Não foi possível resolver as conversas selecionadas. Tente de novo."
+              : `Não foi possível resolver ${falhas.length} de ${slugs.length} conversas. Elas continuam selecionadas.`,
+          );
+          await buscarFila();
+          return;
+        }
+      } else {
+        const res = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "bulk",
+            value: { slugs, op, ...(op === "etiquetar" ? { etiqueta: bulkTag.trim() } : {}) },
+          }),
+        });
+        if (!res.ok) {
+          setBulkErro("Não foi possível aplicar a ação em massa. Tente de novo.");
+          return;
+        }
+      }
       setSelecionadas(new Set());
       setModoBulk(false);
       setBulkTag("");
       await buscarFila();
+    } catch {
+      setBulkErro("Erro de conexão ao aplicar a ação em massa. Tente de novo.");
     } finally {
       setBulkOcupado(false);
     }
@@ -323,6 +355,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                 onClick={() => {
                   setModoBulk((v) => !v);
                   setSelecionadas(new Set());
+                  setBulkErro(null);
                 }}
               >
                 {modoBulk ? "Cancelar" : "Selecionar"}
@@ -473,6 +506,15 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
         </div>
       )}
 
+      {bulkErro && (
+        <div role="alert" className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger-bg px-4 py-2 text-[12px] text-danger">
+          <span>{bulkErro}</span>
+          <button type="button" onClick={() => setBulkErro(null)} className="shrink-0 underline underline-offset-2">
+            Fechar
+          </button>
+        </div>
+      )}
+
       <nav
         aria-label="Conversas da fila"
         className="min-h-0 flex-1 overflow-y-auto"
@@ -531,6 +573,18 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           ) : vista === "ia" ? (
             <Vazio titulo="A IA não está cuidando de nenhuma conversa">
               <p>Respostas agendadas ou saindo e perguntas esperando o seu OK aparecem aqui.</p>
+            </Vazio>
+          ) : vista === "nao_lidas" ? (
+            <Vazio titulo="Nenhuma conversa não lida">
+              <p>Quando houver mensagens novas ou conversas marcadas como não lidas, elas aparecem aqui.</p>
+            </Vazio>
+          ) : vista === "adiadas" ? (
+            <Vazio titulo="Nenhuma conversa adiada">
+              <p>Conversas que você adiar para responder depois aparecem aqui.</p>
+            </Vazio>
+          ) : vista === "resolvidas" ? (
+            <Vazio titulo="Nenhuma conversa resolvida">
+              <p>Conversas encerradas aparecem aqui e voltam para a fila se o cliente escrever de novo.</p>
             </Vazio>
           ) : dono ? (
             <Vazio titulo="Nenhuma conversa ainda">
