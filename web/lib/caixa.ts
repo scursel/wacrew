@@ -175,6 +175,15 @@ const TITULO: Record<IdSecao, string> = {
   arquivadas: 'Arquivadas',
 };
 
+/**
+ * Assumir aparece quando a conversa não é de quem olha (ou é de outro colega) e a IA
+ * não está no autônomo: a IA autônoma não some da barra só por ter responsável. Resolvida
+ * (verde) não oferece assumir.
+ */
+export function podeAssumirConversa({ verde, meu, autonomo }: { verde: boolean; meu: boolean; autonomo: boolean }): boolean {
+  return !verde && (!meu || autonomo);
+}
+
 export function normalizar(texto: string): string {
   return texto
     .normalize('NFD')

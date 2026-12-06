@@ -11,6 +11,7 @@ import {
   horaCurta,
   ligarEntregas,
   midiaDaConversa,
+  podeAssumirConversa,
   rotuloDosBaloes,
   montarFila,
   pessoasDaConversa,
@@ -741,5 +742,21 @@ describe('ultimoGroupJid', () => {
     expect(ultimoGroupJid([{ groupJid: '1@g.us' }, { groupJid: '2@g.us' }, { groupJid: '' }])).toBe('2@g.us');
     expect(ultimoGroupJid([{ groupJid: '' }])).toBeNull();
     expect(ultimoGroupJid([])).toBeNull();
+  });
+});
+
+describe('podeAssumirConversa', () => {
+  it('oferece assumir quando a conversa é de outro colega (sem IA autônoma)', () => {
+    expect(podeAssumirConversa({ verde: false, meu: false, autonomo: false })).toBe(true);
+  });
+
+  it('não oferece assumir na conversa que já é minha, a menos que a IA esteja autônoma', () => {
+    expect(podeAssumirConversa({ verde: false, meu: true, autonomo: false })).toBe(false);
+    expect(podeAssumirConversa({ verde: false, meu: true, autonomo: true })).toBe(true);
+  });
+
+  it('nunca oferece assumir numa conversa resolvida', () => {
+    expect(podeAssumirConversa({ verde: true, meu: false, autonomo: false })).toBe(false);
+    expect(podeAssumirConversa({ verde: true, meu: false, autonomo: true })).toBe(false);
   });
 });
