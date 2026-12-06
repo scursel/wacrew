@@ -18,7 +18,8 @@ import { CONTROL_URL, DATA_DIR } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
 import { classificarPendentes } from '@/lib/equipe/classificar-departamento';
 import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
-import { canonicoGlobal } from '@/lib/equipe/quem';
+import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
+import type { Quem } from '@/lib/equipe/autenticar';
 import { lerUsuarios } from '@/lib/equipe/usuarios';
 import { readTriage, type TriageState } from './triage';
 
@@ -195,7 +196,25 @@ function comEsperasSemConversa(
 }
 
 /** Fila do dono: quem espera, as conversas e o que a IA está fazendo. */
-export async function filaDoDono(): Promise<DadosFila> {
+/**
+ * Quem olha a Caixa da área do dono: o dono (`@dono`) ou a conta com acesso de administrador
+ * que entrou. Atribuição e "Você" gravam o login dela, então a Caixa precisa usar o mesmo.
+ * `donoLogin` é quem aparece como "Você" nas mensagens enviadas pelo painel.
+ */
+export function identidadeDaCaixa(
+  quem: Pick<Quem, 'papel' | 'login'> | null,
+  panelUser: string | null,
+): { eu: string; donoLogin: string | null } {
+  if (!quem || quem.papel === 'dono') return { eu: DONO, donoLogin: panelUser };
+  return { eu: quem.login, donoLogin: quem.login };
+}
+
+export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string | null }> {
+  const quem = await quemNoPainel().catch(() => null);
+  return identidadeDaCaixa(quem, process.env.PANEL_USER?.trim() || null);
+}
+
+export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
   const [inbox, grupos, ia, ctx, canonicoDe, triage] = await Promise.all([
     buildInbox(),
     conversasDaRequisicao(),
@@ -218,10 +237,10 @@ export async function filaDoDono(): Promise<DadosFila> {
     ),
     entregas: ia.entregas,
     aguardandoOk: ia.aguardandoOk,
-    eu: DONO,
+    eu,
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
-    // O dono escolhe qualquer departamento: todos são dele.
-    meusDepartamentos: ctx.departamentos.map((d) => d.id),
+    // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
+    meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
     geradoEm: agora,
   };
   // A IA classifica em segundo plano: a fila não espera por ela (a função não lança).

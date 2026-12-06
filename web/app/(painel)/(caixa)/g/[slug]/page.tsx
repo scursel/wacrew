@@ -1,11 +1,10 @@
 import { redirect } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
-import { atribuicaoDaConversaAberta, conversasDaRequisicao } from "@/lib/caixa-dados";
+import { atribuicaoDaConversaAberta, conversasDaRequisicao, quemOlhaACaixa } from "@/lib/caixa-dados";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
 import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
-import { DONO } from "@/lib/equipe/atribuicoes";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { readTriage } from "@/lib/triage";
 import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
@@ -42,7 +41,8 @@ export default async function GroupPage({
     triage,
   );
   // A atribuição mora no slug canônico (DM partida em telefone × LID é uma conversa só).
-  const atribuicao = await atribuicaoDaConversaAberta(canonico, DONO);
+  const { eu, donoLogin } = await quemOlhaACaixa();
+  const atribuicao = await atribuicaoDaConversaAberta(canonico, eu);
 
   return (
     <GroupWorkspace
@@ -54,7 +54,7 @@ export default async function GroupPage({
       total={total}
       painel={painel}
       agora={Date.now()}
-      donoLogin={process.env.PANEL_USER?.trim() || null}
+      donoLogin={donoLogin}
       jidReserva={g?.jid ?? null}
       atribuicao={atribuicao}
       resolvida={await estaResolvida(irmaos, triage.resolved, registros)}
