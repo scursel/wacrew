@@ -23,6 +23,7 @@ export function SuggestionCard({
   followup = false,
   manual = false,
   onUseDraft,
+  onEncerrar,
 }: {
   slug: string;
   messageId: string;
@@ -31,6 +32,8 @@ export function SuggestionCard({
   /** true = pedido explícito no compositor: funciona mesmo com copiloto desligado e sem atraso. */
   manual?: boolean;
   onUseDraft?: (text: string) => void;
+  /** Usado ou descartado: quem pediu o rascunho solta o pedido, para o copiloto voltar a agir. */
+  onEncerrar?: () => void;
 }) {
   const [text, setText] = useState("");
   const [grounded, setGrounded] = useState<boolean | null>(null);
@@ -145,6 +148,7 @@ export function SuggestionCard({
     dismissedSuggestions.add(messageId);
     abortRef.current?.abort();
     setDismissed(true);
+    onEncerrar?.();
   }
 
   const hasText = text.trim().length > 0;

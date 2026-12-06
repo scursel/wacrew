@@ -90,3 +90,12 @@ describe('autonomoDosIrmaos', () => {
     expect(autonomoDosIrmaos({}, ['dm-tel'])).toBe(false);
   });
 });
+
+describe('fundirMensagens: ordem por instante', () => {
+  it('ordena pelo instante real, mesmo com fusos diferentes (localeCompare errava)', () => {
+    // 09:00 em -02:00 é 11:00Z: vem depois de 10:00Z, apesar de "09" < "10" no texto.
+    const a = { id: 'a', timestamp: '2026-11-25T10:00:00.000Z' } as MessageView;
+    const b = { id: 'b', timestamp: '2026-11-25T09:00:00-02:00' } as MessageView;
+    expect(fundirMensagens([[b], [a]]).map((m) => m.id)).toEqual(['a', 'b']);
+  });
+});
