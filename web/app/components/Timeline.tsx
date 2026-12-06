@@ -489,7 +489,10 @@ export function Timeline({
   const lastBodyRef = useRef<string>("");
   // Um poll novo cancela o anterior ainda em voo: a resposta atrasada não sobrescreve a mais nova.
   const pollRef = useRef<AbortController | null>(null);
-  const poll = useCallback(async () => {
+  // Um poll por vez: o tique do intervalo não empilha atrás de um pedido lento (senão nunca atualiza).
+  // Um aviso (envio, evento do SSE) cancela o que está em voo, porque o que chega depois é mais novo.
+  const poll = useCallback(async (urgente = false) => {
+    if (pollRef.current && !urgente) return;
     pollRef.current?.abort();
     const ctrl = new AbortController();
     pollRef.current = ctrl;
@@ -513,6 +516,8 @@ export function Timeline({
       setMessages((cur) => mesclarCaudaMensagens(cur, tail));
     } catch {
       /* coletor ou painel reiniciando, ou poll substituído por outro */
+    } finally {
+      if (pollRef.current === ctrl) pollRef.current = null;
     }
   }, [slug, rotas]);
 
@@ -526,7 +531,7 @@ export function Timeline({
   // Responder assume a conversa no servidor: além das mensagens, refaz a página para o cabeçalho
   // (responsável e departamento) mostrar o estado novo.
   const aoEnviar = useCallback(() => {
-    void poll();
+    void poll(true);
     router.refresh();
   }, [poll, router]);
 
@@ -609,7 +614,7 @@ export function Timeline({
       if (ev.slug !== slug) return;
       if (ev.tipo === "message" || ev.tipo === "reaction" || ev.tipo === "receipt" || ev.tipo === "edit" || ev.tipo === "delete") {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void poll(), 120);
+        timer = setTimeout(() => void poll(true), 120);
       } else if (ev.tipo === "atribuicao") {
         void carregarColaboracao();
       }
