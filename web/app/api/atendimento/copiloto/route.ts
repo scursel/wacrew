@@ -84,7 +84,6 @@ export async function POST(req: Request) {
           controller.enqueue(frame("[DONE]"));
         } catch (err) {
           if ((err as Error)?.name === "AbortError") {
-            controller.close();
             return;
           }
           const message = err instanceof Error ? err.message : "falha no copiloto";

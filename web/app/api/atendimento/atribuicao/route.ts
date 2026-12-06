@@ -96,8 +96,8 @@ export async function POST(req: Request) {
       const contatos = await contatosDeIdentidade();
       const agora = new Date().toISOString();
       for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, agora);
-    } else if (acao === 'assumir') {
-      // Quem assume o atendimento assume no lugar da IA: desliga o modo autônomo no chat (e irmãos de DM).
+    } else if (acao === 'assumir' || acao === 'delegar') {
+      // Quem assume ou delega o atendimento assume no lugar da IA: desliga o modo autônomo no chat (e irmãos de DM).
       const contatos = await contatosDeIdentidade();
       for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setAutonomo(irmao, false);
     }
