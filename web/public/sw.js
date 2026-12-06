@@ -37,12 +37,21 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || "/inbox";
+  // client.url vem absoluta (com origem); comparar com o alvo relativo nunca bate. Compara caminho + busca.
+  const destino = new URL(targetUrl, self.location.origin);
+  const caminhoDe = (url) => {
+    const u = new URL(url, self.location.origin);
+    return u.pathname + u.search;
+  };
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if ("focus" in client) {
-          if ("navigate" in client && client.url !== targetUrl) {
-            return client.navigate(targetUrl).then((c) => (c ? c.focus() : client.focus()));
+          if ("navigate" in client && caminhoDe(client.url) !== destino.pathname + destino.search) {
+            return client
+              .navigate(targetUrl)
+              .then((c) => (c ? c.focus() : client.focus()))
+              .catch(() => self.clients.openWindow(targetUrl));
           }
           return client.focus();
         }

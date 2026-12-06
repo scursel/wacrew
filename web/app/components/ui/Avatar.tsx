@@ -85,7 +85,11 @@ function FotoAmpliavel({ nome, fotoUrl, forma, children }: { nome: string; fotoU
     <>
       <button
         type="button"
-        onClick={() => ref.current?.showModal()}
+        onClick={() => {
+          // showModal num dialog já aberto lança InvalidStateError: só abre se estiver fechado.
+          const d = ref.current;
+          if (d && !d.open) d.showModal();
+        }}
         title={`Ver foto de ${nome}`}
         aria-label={`Ver foto de ${nome} maior`}
         className={cn("focus-ring shrink-0 cursor-zoom-in transition-opacity hover:opacity-85", forma)}
@@ -98,6 +102,10 @@ function FotoAmpliavel({ nome, fotoUrl, forma, children }: { nome: string; fotoU
         // Clique no fundo (fora da foto) fecha: o alvo é o próprio <dialog>, não o conteúdo.
         onClick={(e) => {
           if (e.target === e.currentTarget) e.currentTarget.close();
+        }}
+        // Esc fecha só a foto: não sobe para atalhos da tela (ex.: fechar painel/conversa).
+        onKeyDown={(e) => {
+          if (e.key === "Escape") e.stopPropagation();
         }}
         className="m-auto max-h-none max-w-none overflow-visible bg-transparent p-0 backdrop:bg-black/70 backdrop:backdrop-blur-sm"
       >
