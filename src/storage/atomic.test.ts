@@ -2,7 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { writeJsonAtomicNode } from './atomic.js';
+import { serializarArquivo, writeJsonAtomicNode } from './atomic.js';
 
 describe('writeJsonAtomicNode', () => {
   let dir: string;
@@ -15,6 +15,25 @@ describe('writeJsonAtomicNode', () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
+  });
+
+  it('serializa operações no mesmo arquivo e continua após erro', async () => {
+    const path = join(dir, 'fila.json');
+    const ordem: number[] = [];
+    let liberar!: () => void;
+    const espera = new Promise<void>((resolve) => { liberar = resolve; });
+    const primeira = serializarArquivo(path, async () => {
+      await espera;
+      ordem.push(1);
+      throw new Error('falha');
+    });
+    const segunda = serializarArquivo(path, async () => { ordem.push(2); });
+    await Promise.resolve();
+    expect(ordem).toEqual([]);
+    liberar();
+    await expect(primeira).rejects.toThrow('falha');
+    await segunda;
+    expect(ordem).toEqual([1, 2]);
   });
 
   it('grava o JSON com quebra de linha final', async () => {

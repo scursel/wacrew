@@ -1,7 +1,8 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { GroupInfo } from '../core/message.js';
 import { logger } from '../logger.js';
+import { serializarArquivo, writeJsonAtomicNode } from '../storage/atomic.js';
 import { slugify } from '../storage/paths.js';
 
 const GroupEntrySchema = z.object({
@@ -103,6 +104,6 @@ export class GroupConfig {
 
   private async persist(): Promise<void> {
     const ordered = [...this.entries.values()].sort((a, b) => a.name.localeCompare(b.name));
-    await writeFile(this.path, `${JSON.stringify(ordered, null, 2)}\n`, 'utf8');
+    await serializarArquivo(this.path, () => writeJsonAtomicNode(this.path, ordered));
   }
 }

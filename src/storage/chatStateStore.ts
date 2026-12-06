@@ -1,5 +1,5 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { serializarArquivo, writeJsonAtomicNode } from './atomic.js';
 
 /**
  * Sidecar volátil de ESTADO DE CHAT, persistido como JSON em `<DATA_DIR>/.chats.json`.
@@ -101,10 +101,8 @@ export class ChatStateStore {
     if (!this.dirty) return;
     this.dirty = false;
     try {
-      await mkdir(dirname(this.path), { recursive: true });
-      const tmp = `${this.path}.${process.pid}.tmp`;
-      await writeFile(tmp, `${JSON.stringify(this.snapshot(), null, 2)}\n`, 'utf8');
-      await rename(tmp, this.path);
+      const snapshot = this.snapshot();
+      await serializarArquivo(this.path, () => writeJsonAtomicNode(this.path, snapshot));
     } catch {
       // Falha de escrita não derruba o coletor — tenta de novo no próximo flush.
       this.dirty = true;
