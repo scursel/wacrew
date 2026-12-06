@@ -206,6 +206,7 @@ addFloor('fin-plant-w', 'AIO_PLANT_FERN', 1, 22);
 addFloor('fin-plant-e', 'AIO_PLANT_FICUS', 12, 22);
 addFloor('out-desk', 'AIO_DESK_WOOD_1', 18, 20);
 addFloor('seat-out-1', 'AIO_CHAIR_BACK_BLACK', 18, 21);
+addFloor('seat-out-2', 'AIO_CHAIR_BACK_BLUE', 19, 21);
 addFloor('out-filing', 'AIO_FILING_CABINET', 21, 20);
 addFloor('out-shelf', 'AIO_BINDER_SHELF', 20, 22);
 

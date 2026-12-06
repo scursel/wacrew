@@ -12,7 +12,8 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const forceFresh = url.searchParams.get('fresh') === '1';
-    const estado = await carregarEstadoEscritorio(forceFresh);
+    const incluirAutocenter = url.searchParams.get('tema') === 'autocenter';
+    const estado = await carregarEstadoEscritorio(forceFresh, incluirAutocenter);
     return NextResponse.json(estado);
   } catch (err) {
     return NextResponse.json(

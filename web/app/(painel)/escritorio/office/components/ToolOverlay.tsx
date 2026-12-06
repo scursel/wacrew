@@ -62,13 +62,29 @@ export function ToolOverlay({
   const [, setTick] = useState(0);
   useEffect(() => {
     let rafId = 0;
-    const tick = () => {
-      setTick((n) => n + 1);
+    let lastSig = '';
+    let lastCheck = 0;
+    const tick = (now: number) => {
+      if (now - lastCheck >= 50) {
+        lastCheck = now;
+        const el = containerRef.current;
+        let sig = `${Math.round(panRef.current.x)},${Math.round(panRef.current.y)},${el?.clientWidth ?? 0},${el?.clientHeight ?? 0},${officeState.selectedAgentId ?? ''},${officeState.hoveredAgentId ?? ''}`;
+        for (const ch of officeState.characters.values()) {
+          const tb = ch.toolBubble ? `${ch.toolBubble.text}:${Math.round(ch.toolBubble.timer * 10)}` : '';
+          if (tb || ch.id === officeState.selectedAgentId || ch.id === officeState.hoveredAgentId) {
+            sig += `|${ch.id}:${Math.round(ch.x)},${Math.round(ch.y)},${ch.state},${tb}`;
+          }
+        }
+        if (sig !== lastSig) {
+          lastSig = sig;
+          setTick((n) => n + 1);
+        }
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [officeState, containerRef, panRef]);
 
   const el = containerRef.current;
   if (!el) return null;

@@ -245,7 +245,11 @@ export interface EstadoEscritorioPayload {
 const CACHE_FRESH_MS = 3_000;
 const CACHE_STALE_MS = 60_000;
 
-let estadoCache: { atualizadoEm: number; payload: EstadoEscritorioPayload } | null = null;
+let estadoCache: {
+  atualizadoEm: number;
+  payload: EstadoEscritorioPayload;
+  temAutocenter: boolean;
+} | null = null;
 let refreshInFlight: Promise<EstadoEscritorioPayload> | null = null;
 
 function resolverContatosDoProjeto(
@@ -594,7 +598,8 @@ export function montarClientesAutocenter(
     ocultosSet,
   };
 
-  const slugsPorAtividade = [...allSlugs].sort((a, b) => {
+  const allSlugsArr = [...allSlugs];
+  const slugsPorAtividade = allSlugsArr.slice().sort((a, b) => {
     const ta = summaryBySlug.get(a)?.lastTimestamp ?? caixaBySlug.get(a)?.ultima?.quando ?? '';
     const tb = summaryBySlug.get(b)?.lastTimestamp ?? caixaBySlug.get(b)?.ultima?.quando ?? '';
     return tb.localeCompare(ta);
@@ -627,7 +632,7 @@ export function montarClientesAutocenter(
 
     const base = construirClienteEscritorio(slug, ctxMontagem);
     const g = summary ? summary : groupSummaryMinimo(slug, base.nome, summary);
-    const triageCanon = triageDoCanonico(slug, canonico, triage, canonicoDe, [...allSlugs]);
+    const triageCanon = triageDoCanonico(slug, canonico, triage, canonicoDe, allSlugsArr);
     const conv = paraConversa(g, ctx, canonico, triageCanon, agora);
     const zonaAutocenter = zonaDeAtribuicao(
       {
@@ -787,18 +792,23 @@ function montarCardsEscritorio(
   };
 }
 
-async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
+async function computarEstadoEscritorio(
+  incluirAutocenter = false,
+): Promise<EstadoEscritorioPayload> {
   ensureRootCloudEnv();
   const agora = Date.now();
   const desde30d = new Date(agora - 30 * 24 * 60 * 60_000).toISOString();
-  const [assentos, catalogo, ctx, canonicoDe, cfgZonas] = await Promise.all([
+  const [assentos, catalogo] = await Promise.all([
     lerConfigAssentos(),
     lerCatalogoEscritorio(),
-    contextoAtribuicao(),
-    canonicoGlobal(),
-    lerConfigZonasAutocenter(),
   ]);
-  const autocenter = { ctx, canonicoDe, cfgZonas };
+  const autocenter = incluirAutocenter
+    ? await Promise.all([
+        contextoAtribuicao(),
+        canonicoGlobal(),
+        lerConfigZonasAutocenter(),
+      ]).then(([ctx, canonicoDe, cfgZonas]) => ({ ctx, canonicoDe, cfgZonas }))
+    : undefined;
 
   if (cloudEnabled()) {
     try {
@@ -820,7 +830,7 @@ async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
         catalogo,
         autocenter,
       );
-      estadoCache = { atualizadoEm: agora, payload };
+      estadoCache = { atualizadoEm: agora, payload, temAutocenter: incluirAutocenter };
       return payload;
     } catch {
       // fallback abaixo
@@ -847,23 +857,26 @@ async function computarEstadoEscritorio(): Promise<EstadoEscritorioPayload> {
     catalogo,
     autocenter,
   );
-  estadoCache = { atualizadoEm: agora, payload };
+  estadoCache = { atualizadoEm: agora, payload, temAutocenter: incluirAutocenter };
   return payload;
 }
 
 export async function carregarEstadoEscritorio(
   forceFresh = false,
+  incluirAutocenter = false,
 ): Promise<EstadoEscritorioPayload> {
   const agora = Date.now();
+  const precisaAutocenter = incluirAutocenter && !estadoCache?.temAutocenter;
 
-  if (!forceFresh && estadoCache) {
+  if (!forceFresh && !precisaAutocenter && estadoCache) {
     const idade = agora - estadoCache.atualizadoEm;
     if (idade < CACHE_FRESH_MS) {
       return estadoCache.payload;
     }
     if (idade < CACHE_STALE_MS) {
       if (!refreshInFlight) {
-        refreshInFlight = computarEstadoEscritorio().finally(() => {
+        const manterAutocenter = incluirAutocenter || estadoCache.temAutocenter;
+        refreshInFlight = computarEstadoEscritorio(manterAutocenter).finally(() => {
           refreshInFlight = null;
         });
       }
@@ -871,15 +884,15 @@ export async function carregarEstadoEscritorio(
     }
   }
 
-  if (forceFresh) {
-    refreshInFlight = computarEstadoEscritorio().finally(() => {
+  if (forceFresh || precisaAutocenter) {
+    refreshInFlight = computarEstadoEscritorio(incluirAutocenter).finally(() => {
       refreshInFlight = null;
     });
     return refreshInFlight;
   }
 
   if (!refreshInFlight) {
-    refreshInFlight = computarEstadoEscritorio().finally(() => {
+    refreshInFlight = computarEstadoEscritorio(incluirAutocenter).finally(() => {
       refreshInFlight = null;
     });
   }

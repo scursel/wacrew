@@ -32,6 +32,7 @@ import type {
 import { EditTool } from '../office/types';
 import { TileType } from '../office/types';
 import { vscode } from '../vscodeApi';
+import { updateCachedLayout } from './useOfficeAssets';
 
 export interface EditorActions {
   isEditMode: boolean;
@@ -93,6 +94,7 @@ export function useEditorActions(
   // Debounced layout save
   const saveLayout = useCallback((layout: OfficeLayout) => {
     const temaNoAgendamento = getTema();
+    updateCachedLayout(temaNoAgendamento, layout);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
       vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoAgendamento });
@@ -357,6 +359,7 @@ export function useEditorActions(
     }
     const os = getOfficeState();
     const layout = os.getLayout();
+    updateCachedLayout(temaNoSave, layout);
     lastSavedLayoutRef.current = structuredClone(layout);
     vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoSave });
     editorState.isDirty = false;
@@ -369,6 +372,7 @@ export function useEditorActions(
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
     const layout = getOfficeState().getLayout();
+    updateCachedLayout(temaNoFlush, layout);
     vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoFlush });
   }, [getOfficeState, getTema]);
 

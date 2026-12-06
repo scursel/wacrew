@@ -5,7 +5,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ClienteEscritorio, DmDisponivelEscritorio } from '@/lib/escritorio-estado';
 import { computeContadoresEscritorio, chaveClienteNotificacao } from '@/lib/escritorio-contadores';
 import { FreioPorChat, interpretarEventoMensagem } from '@/lib/escritorio-notificacao';
-import { criarMemoriaOcupacao, syncAutocenterOccupancy } from '@/lib/escritorio-occupancy-autocenter';
+import {
+  ATTENDANT_FINANCEIRO_ID,
+  ATTENDANT_VENDAS_ID,
+  criarMemoriaOcupacao,
+  syncAutocenterOccupancy,
+} from '@/lib/escritorio-occupancy-autocenter';
 import type { PresenceView } from '@/lib/presence';
 import {
   CHAVE_TEMA_ESCRITORIO,
@@ -270,7 +275,11 @@ export function EscritorioView({
   // Atualização periódica e via tempo real (SSE) do estado dos clientes
   const refreshEstado = useCallback(async (forceFresh = false) => {
     try {
-      const url = forceFresh ? '/api/escritorio/estado?fresh=1' : '/api/escritorio/estado';
+      const params = new URLSearchParams();
+      if (forceFresh) params.set('fresh', '1');
+      if (temaRef.current === 'autocenter') params.set('tema', 'autocenter');
+      const qs = params.toString();
+      const url = qs ? `/api/escritorio/estado?${qs}` : '/api/escritorio/estado';
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as {
@@ -677,8 +686,9 @@ export function EscritorioView({
     >();
 
     clientesVisiveis.forEach((c, idx) => {
-      const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
-      const palette = paletteForSlug(c.slug);
+      const chave = tema === 'autocenter' ? c.canonico || c.slug : c.slug;
+      const id = getIdForSlug(chave);
+      const palette = paletteForSlug(chave);
       const baiaIndex = idx + 1;
       ids.push(id);
       byId.set(id, { cliente: c, palette, baiaIndex });
@@ -772,7 +782,7 @@ export function EscritorioView({
 
   // Aplica adições/remoções e mantém TODOS os NPCs sentados em suas respectivas mesas!
   useEffect(() => {
-    if (!layoutReady || tema !== 'saas') return;
+    if (!layoutReady || tema !== 'saas' || appliedTema !== 'saas') return;
     const os = getOfficeState();
     const targetSet = new Set(activeAgentIds);
 
@@ -878,11 +888,11 @@ export function EscritorioView({
         }
       }
     }
-  }, [layoutReady, tema, activeAgentIds, idToCliente, presencas, getOfficeState]);
+  }, [layoutReady, tema, appliedTema, activeAgentIds, idToCliente, presencas, getOfficeState]);
 
   // Pausa periódica para Café & Lounge de personagens 'Em dia'
   useEffect(() => {
-    if (!layoutReady || aba !== 'mapa' || tema !== 'saas') return;
+    if (!layoutReady || aba !== 'mapa' || tema !== 'saas' || appliedTema !== 'saas') return;
     const interval = setInterval(() => {
       const os = getOfficeState();
       // Candidatos: personagens 'em dia' (não aguardando, sem presença ativa) que estejam sentados na mesa
@@ -1159,8 +1169,9 @@ export function EscritorioView({
       soltarNpcsDoTema(getOfficeState(), alvo);
       setSelectedAgentId(null);
       void reloadLayout();
+      if (alvo === 'autocenter') void refreshEstado();
     },
-    [editor, getOfficeState, reloadLayout],
+    [editor, getOfficeState, reloadLayout, refreshEstado],
   );
 
   const officeState = getOfficeState();
@@ -2122,7 +2133,7 @@ export function EscritorioView({
                   })}
 
                   {/* Seção de Projetos Pausados / Fora de Desenvolvimento (Mesas Vazias) */}
-                  {escopo === 'em_dev' && clientesPausados.length > 0 && (
+                  {tema !== 'autocenter' && escopo === 'em_dev' && clientesPausados.length > 0 && (
                     <div className="bg-surface-2">
                       <button
                         type="button"
@@ -2232,8 +2243,20 @@ export function EscritorioView({
 
                   <AgentLabels
                     officeState={officeState}
-                    agents={activeAgentIds}
-                    agentMeta={agentMeta}
+                    agents={
+                      appliedTema === 'autocenter'
+                        ? [...activeAgentIds, ATTENDANT_VENDAS_ID, ATTENDANT_FINANCEIRO_ID]
+                        : activeAgentIds
+                    }
+                    agentMeta={
+                      appliedTema === 'autocenter'
+                        ? {
+                            ...agentMeta,
+                            [ATTENDANT_VENDAS_ID]: { nome: 'Vendas', dotColor: '#3b82f6' },
+                            [ATTENDANT_FINANCEIRO_ID]: { nome: 'Financeiro', dotColor: '#22c55e' },
+                          }
+                        : agentMeta
+                    }
                     containerRef={containerRef}
                     zoom={editor.zoom}
                     panRef={editor.panRef}

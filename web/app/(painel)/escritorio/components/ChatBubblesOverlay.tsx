@@ -45,13 +45,32 @@ export function ChatBubblesOverlay({
   useEffect(() => {
     if (!visible) return;
     let rafId = 0;
-    const tick = () => {
-      setTick((n) => n + 1);
+    let lastSig = '';
+    let lastCheck = 0;
+    const tick = (now: number) => {
+      if (now - lastCheck >= 50) {
+        lastCheck = now;
+        const el = containerRef.current;
+        const epochNow = Date.now();
+        let sig = `${Math.round(panRef.current.x)},${Math.round(panRef.current.y)},${el?.clientWidth ?? 0},${el?.clientHeight ?? 0},${officeState.selectedAgentId ?? ''},${officeState.hoveredAgentId ?? ''}`;
+        for (const idStr of Object.keys(bubbles)) {
+          const id = Number(idStr);
+          const ch = officeState.characters.get(id);
+          if (!ch) continue;
+          const b = bubbles[id];
+          const flashOn = b?.flash && b.flash.ate > epochNow ? 1 : 0;
+          sig += `|${id}:${Math.round(ch.x)},${Math.round(ch.y)},${ch.state},${ch.matrixEffect ?? ''},${flashOn}`;
+        }
+        if (sig !== lastSig) {
+          lastSig = sig;
+          setTick((n) => n + 1);
+        }
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [visible]);
+  }, [visible, officeState, bubbles, containerRef, panRef]);
 
   if (!visible) return null;
   const el = containerRef.current;
