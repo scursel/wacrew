@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import { fundirConversa } from '../storage/fundir-conversa.js';
+import type { CoordenadorHistorico } from './coordenador-historico.js';
 import {
   type Buraco,
   detectarBuraco,
@@ -41,6 +42,9 @@ export interface ReconcilerDeps {
   saveAvatarDm(slug: string, url: string | null): Promise<boolean>;
   /** Snapshot opcional do backfill sob demanda de grupos (sidecars). */
   backfillGrupos?(): unknown;
+  backfillEmAndamento?(jid: string): boolean;
+  coordenadorHistorico?: CoordenadorHistorico;
+  fundirDuplicatas?(canonico: string, duplicado: string, maxRecentMs: number): Promise<boolean>;
 }
 
 export interface ReconcilerResumo {
@@ -90,6 +94,7 @@ export function comTeto<T>(p: Promise<T>, ms: number, rotulo: string): Promise<T
 
 export class Reconciler {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
   private rodando = false;
   private rodandoDesde = 0;
   private ancorasTentadas: Record<string, string> = {};
@@ -127,8 +132,10 @@ export class Reconciler {
   }
 
   private async agendar(): Promise<void> {
+    if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     const intervalo = await this.intervaloMin();
+    if (this.stopped) return;
     const proxima = proximaExecucaoMs(Date.now(), intervalo);
     this.timer = setTimeout(() => {
       void this.tickNow('auto').catch((err) =>
@@ -199,7 +206,7 @@ export class Reconciler {
           const tail = await this.lerTail(dir.name);
           const lastJid = [...tail].reverse().find((record) => record.groupJid)?.groupJid;
           const lastPhone = lastJid?.endsWith('@lid')
-            ? this.deps.phoneOf(lastJid.split('@')[0] ?? '')
+            ? this.deps.phoneOf((lastJid.split('@')[0] ?? '').split(':')[0] ?? '')
             : null;
           const jid = lastPhone
             ? `${lastPhone}@s.whatsapp.net`
@@ -236,22 +243,31 @@ export class Reconciler {
     buraco: Extract<Buraco, { tipo: 'com_ancora' }>,
     resumo: ReconcilerResumo,
   ): Promise<void> {
-    // Mesma âncora de antes = o celular não tinha mais nada; não insiste.
-    if (this.ancorasTentadas[slug] === buraco.ancora.id) return;
-    try {
-      const ok = await comTeto(
-        this.deps.fetchHistoryBefore(jid, buraco.ancora),
-        TETO_CHAMADA_MS,
-        'fetchHistoryBefore',
-      );
-      if (ok) {
-        this.ancorasTentadas[slug] = buraco.ancora.id;
-        resumo.pedidosBackfill++;
-        logger.info({ slug, ancora: buraco.ancora.id }, '🕳️  Backfill pedido ao celular.');
+    const pedir = async (): Promise<boolean> => {
+      // Recheca depois de adquirir a exclusão: o backfill pode ter começado enquanto esperávamos.
+      if (this.stopped || this.deps.backfillEmAndamento?.(jid)) return false;
+      if (this.ancorasTentadas[slug] === buraco.ancora.id) return false;
+      try {
+        const ok = await comTeto(
+          this.deps.fetchHistoryBefore(jid, buraco.ancora),
+          TETO_CHAMADA_MS,
+          'fetchHistoryBefore',
+        );
+        if (ok) {
+          this.ancorasTentadas[slug] = buraco.ancora.id;
+          resumo.pedidosBackfill++;
+          logger.info({ slug, ancora: buraco.ancora.id }, '🕳️  Backfill pedido ao celular.');
+        }
+        return ok;
+      } catch (err) {
+        logger.warn({ err, slug }, 'Reconciliador: fetchMessageHistory falhou.');
+        return false;
       }
-    } catch (err) {
-      logger.warn({ err, slug }, 'Reconciliador: fetchMessageHistory falhou.');
-    }
+    };
+    if (this.deps.coordenadorHistorico) {
+      // A resposta chega depois do retorno do pedido; reserva a janela de recepção da página.
+      await this.deps.coordenadorHistorico.executar(jid, pedir, (ok) => (ok ? 45_000 : 0));
+    } else await pedir();
   }
 
   /**
@@ -275,14 +291,21 @@ export class Reconciler {
       if (!fone || fone === id) continue;
       const alvo = `dm-${fone}`;
       if (alvo === dir) continue;
-      try {
-        const s = await stat(join(this.deps.dataDir, dir, 'messages.jsonl'));
-        if (Date.now() - s.mtimeMs < ESCRITA_RECENTE_MS) continue;
-      } catch {
-        // sem jsonl — fusão vira mover simples, segue
+      let ok: boolean;
+      if (this.deps.fundirDuplicatas) {
+        ok = await this.deps.fundirDuplicatas(alvo, dir, ESCRITA_RECENTE_MS);
+      } else {
+        let recente = false;
+        for (const slug of [dir, alvo]) {
+          const info = await stat(join(this.deps.dataDir, slug, 'messages.jsonl')).catch(
+            () => null,
+          );
+          if (info && Date.now() - info.mtimeMs < ESCRITA_RECENTE_MS) recente = true;
+        }
+        if (recente) continue;
+        ok = (await fundirConversa(this.deps.dataDir, alvo, dir)).ok;
       }
-      const r = await fundirConversa(this.deps.dataDir, alvo, dir);
-      if (r.ok) {
+      if (ok) {
         resumo.duplicatasFundidas++;
         logger.info({ de: dir, para: alvo }, '🧬 DM duplicada fundida.');
       }
@@ -388,6 +411,7 @@ export class Reconciler {
   private async agendarComResumo(resumo: ReconcilerResumo): Promise<void> {
     if (this.timer) clearTimeout(this.timer);
     const intervalo = await this.intervaloMin();
+    if (this.stopped) return;
     const proximaMs = proximaExecucaoMs(Date.now(), intervalo);
     this.timer = setTimeout(() => {
       void this.tickNow('auto').catch((err) =>
@@ -417,6 +441,7 @@ export class Reconciler {
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }

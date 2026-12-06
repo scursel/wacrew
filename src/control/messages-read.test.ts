@@ -19,7 +19,12 @@ describe('readRecentMessages', () => {
     const slug = 'dm-123';
     await mkdir(join(dataDir, slug), { recursive: true });
     const linhas = [
-      JSON.stringify({ fromMe: false, text: 'oi', timestamp: '2026-07-19T00:00:00.000Z', senderName: 'Lead' }),
+      JSON.stringify({
+        fromMe: false,
+        text: 'oi',
+        timestamp: '2026-07-19T00:00:00.000Z',
+        senderName: 'Lead',
+      }),
       'lixo-nao-json',
       JSON.stringify({ fromMe: true, text: 'opa', timestamp: '2026-07-19T00:01:00.000Z' }),
     ].join('\n');

@@ -61,6 +61,7 @@ export interface PedidoEnvio {
   mentions?: string[];
   urgencia?: Urgencia;
   origem: OrigemTicket;
+  regimeAntiFlood?: 'painel' | 'automacao';
   decorrido_s?: number;
   latenciaMaxima_s?: number;
   /** Estimativa do agente de quanto uma pessoa levaria para chegar a esta resposta. */
@@ -71,6 +72,7 @@ export interface DepsFila {
   dataDir: string;
   gateway: Pick<WhatsAppGateway, 'entregarHumano' | 'marcarLido' | 'sendPresence'>;
   conectado(): boolean;
+  antesDeEntregar?(ticket: Ticket): void;
   agora?: () => number;
   rng?: () => number;
 }
@@ -228,6 +230,7 @@ export class FilaEnvio extends EventEmitter {
       baloes,
       origem: p.origem,
       opts: {
+        regimeAntiFlood: p.regimeAntiFlood === 'painel' ? 'painel' : 'automacao',
         typos: p.typos === true,
         umBalao: p.umBalao === true,
         urgencia: p.urgencia ?? 'normal',
@@ -410,6 +413,7 @@ export class FilaEnvio extends EventEmitter {
     this.controllers.set(t.id, ac);
     let fechadoFora = false;
     try {
+      this.deps.antesDeEntregar?.(t);
       const perfil = await loadPerfilEnvio(t.slug, this.deps.dataDir);
       const ultima = ultimaDoCliente(
         await lerHistorico(this.deps.dataDir, t.slug),
@@ -438,7 +442,9 @@ export class FilaEnvio extends EventEmitter {
     } catch (err) {
       const m = /\((\d+) enviado/.exec(err instanceof Error ? err.message : '');
       fechadoFora = terminal(t);
-      marcarFalha(this.estado, t.id, m ? Number(m[1]) : 0, this.agora());
+      if (err instanceof RecusaEnvio)
+        interromper(this.estado, { ticket: t.id }, 'falha', this.agora());
+      else marcarFalha(this.estado, t.id, m ? Number(m[1]) : 0, this.agora());
       logger.warn({ err, ticket: t.id, jid: t.jid, estado: t.estado }, '⚠️ Entrega falhou.');
     } finally {
       this.controllers.delete(t.id);

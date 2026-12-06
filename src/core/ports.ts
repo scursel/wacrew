@@ -150,7 +150,7 @@ export interface MessageStore {
   /** Grava a mídia a partir de um stream. Retorna o caminho relativo salvo. */
   saveMedia(groupSlug: string, kind: MediaKind, fileName: string, data: Readable): Promise<string>;
   /** Anexa o registro ao log do grupo (jsonl + md). */
-  saveRecord(groupSlug: string, record: MessageRecord): Promise<void>;
+  saveRecord(groupSlug: string, record: MessageRecord): Promise<boolean>;
   /** Anexa uma reação ao reactions.jsonl do grupo. */
   saveReaction(groupSlug: string, reaction: ReactionRecord): Promise<void>;
   /** Anexa um receipt (entrega/leitura) ao receipts.jsonl do grupo. */

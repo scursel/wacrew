@@ -74,6 +74,7 @@ const TAIL_BYTES = 16 * 1024;
 
 export class Radar {
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
   private digest: { enviadoEm: string | null; hash: string | null } = {
     enviadoEm: null,
     hash: null,
@@ -119,13 +120,21 @@ export class Radar {
   }
 
   private async agendar(): Promise<void> {
+    if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
     const cfg = await this.config();
+    if (this.stopped) return;
     const min = Math.max(1, cfg.intervaloMin);
     this.timer = setTimeout(() => {
       void this.tickNow('auto').catch((err) => logger.error({ err }, 'radar: tick falhou'));
     }, min * 60_000);
     this.timer.unref?.();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
   }
 
   async tickNow(motivo: 'auto' | 'manual'): Promise<RadarResumo> {

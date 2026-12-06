@@ -202,18 +202,20 @@ describe('entregarHumano — v2', () => {
     expect(sock.presencas.filter((p) => p === 'composing').length).toBeGreaterThanOrEqual(4);
   });
 
-  it('citar: o balão sai com quoted da mensagem recebida em cache; id desconhecido envia sem quote', async () => {
+  it('citar: usa mensagem em cache e recusa id desconhecido', async () => {
     const { gw, sock } = await makeGateway();
     (gw as unknown as { lembrarRecebida(jid: string, wa: unknown): void }).lembrarRecebida(JID, {
       key: { id: 'ABC', remoteJid: JID, fromMe: false },
       message: { conversation: 'oi' },
     });
-    await gw.entregarHumano(JID, [
-      { tipo: 'enviar', texto: 'resp', citar: 'ABC' },
-      { tipo: 'enviar', texto: 'sem', citar: 'NOPE' },
-    ]);
+    await expect(
+      gw.entregarHumano(JID, [
+        { tipo: 'enviar', texto: 'resp', citar: 'ABC' },
+        { tipo: 'enviar', texto: 'sem', citar: 'NOPE' },
+      ]),
+    ).rejects.toThrow('histórico recente');
     expect((sock.quotes[0] as { key: { id: string } }).key.id).toBe('ABC');
-    expect(sock.quotes[1]).toBeUndefined();
+    expect(sock.enviadas).toEqual(['resp']);
   });
 
   it('marcarLido lê a última recebida do jid; sendPresence repassa available/unavailable', async () => {

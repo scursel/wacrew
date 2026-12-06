@@ -1,5 +1,6 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { serializarArquivo, writeJsonAtomicNode } from './atomic.js';
 
 /**
  * Registro server-side de enquetes, persistido como sidecar JSON em
@@ -81,16 +82,16 @@ export class PollStore {
 
   /** Grava o sidecar atomicamente (tmp + rename) se houver mudanças. */
   async flush(): Promise<void> {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      await serializarArquivo(this.path, async () => {});
+      return;
+    }
     this.dirty = false;
     try {
-      await mkdir(dirname(this.path), { recursive: true });
       const polls: Record<string, PollEntry> = {};
       for (const [id, entry] of this.polls) polls[id] = entry;
       const snapshot: PollSidecar = { version: 1, updatedAt: new Date().toISOString(), polls };
-      const tmp = `${this.path}.${process.pid}.tmp`;
-      await writeFile(tmp, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
-      await rename(tmp, this.path);
+      await serializarArquivo(this.path, () => writeJsonAtomicNode(this.path, snapshot));
     } catch {
       this.dirty = true;
     }

@@ -7,7 +7,8 @@ describe('quebrarEmBaloes', () => {
   });
 
   it('parágrafos (linha em branco) viram balões', () => {
-    const t = 'primeiro pensamento aqui, com um pouco mais de corpo pra passar do limite\n\nsegundo pensamento, outro assunto';
+    const t =
+      'primeiro pensamento aqui, com um pouco mais de corpo pra passar do limite\n\nsegundo pensamento, outro assunto';
     expect(quebrarEmBaloes(t)).toEqual([
       'primeiro pensamento aqui, com um pouco mais de corpo pra passar do limite',
       'segundo pensamento, outro assunto',
@@ -26,7 +27,10 @@ describe('quebrarEmBaloes', () => {
   });
 
   it('nunca passa de 3 balões (excedente funde no último)', () => {
-    const t = Array.from({ length: 8 }, (_, i) => `pensamento numero ${i} com corpo suficiente aqui`).join('\n\n');
+    const t = Array.from(
+      { length: 8 },
+      (_, i) => `pensamento numero ${i} com corpo suficiente aqui`,
+    ).join('\n\n');
     expect(quebrarEmBaloes(t).length).toBe(3);
   });
 
@@ -68,14 +72,20 @@ describe('quebrarEmBaloes', () => {
   });
 
   it('fusão por excesso de parágrafos preserva conteúdo', () => {
-    const partes = Array.from({ length: 5 }, (_, i) => `pensamento ${i} com corpo suficiente aqui dentro`);
+    const partes = Array.from(
+      { length: 5 },
+      (_, i) => `pensamento ${i} com corpo suficiente aqui dentro`,
+    );
     const baloes = quebrarEmBaloes(partes.join('\n\n'));
     expect(baloes.length).toBe(3);
     expect(baloes.join('\n\n')).toBe(partes.join('\n\n'));
   });
 
   it('excedente de parágrafos funde com linha em branco, não colado por espaço', () => {
-    const partes = Array.from({ length: 5 }, (_, i) => `pensamento ${i} com corpo suficiente aqui dentro`);
+    const partes = Array.from(
+      { length: 5 },
+      (_, i) => `pensamento ${i} com corpo suficiente aqui dentro`,
+    );
     const ultimo = quebrarEmBaloes(partes.join('\n\n'))[2] as string;
     // os parágrafos 3, 4 e 5 caem todos no último balão: cada um precisa
     // continuar sendo uma frase separada, senão o leitor recebe um parágrafo

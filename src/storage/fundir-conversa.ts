@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -24,17 +25,16 @@ export async function fundirConversa(
   for (const entry of await readdir(dupDir, { withFileTypes: true })) {
     const src = join(dupDir, entry.name);
     if (entry.isFile() && entry.name.endsWith('.jsonl')) {
-      const conteudo = (await readFile(src, 'utf8')).replaceAll(
-        `${duplicado}/`,
-        `${canonico}/`,
-      );
+      const conteudo = (await readFile(src, 'utf8')).replaceAll(`${duplicado}/`, `${canonico}/`);
       const dest = join(canonDir, entry.name);
       const atual = existsSync(dest) ? await readFile(dest, 'utf8') : '';
       const merged =
         entry.name === 'messages.jsonl'
           ? mergeMessagesById(atual, conteudo)
           : mergeDedupLines(atual, conteudo);
-      await writeFile(dest, merged, 'utf8');
+      const tmp = `${dest}.${randomUUID()}.tmp`;
+      await writeFile(tmp, merged, 'utf8');
+      await rename(tmp, dest);
       continue;
     }
     if (entry.isDirectory()) {

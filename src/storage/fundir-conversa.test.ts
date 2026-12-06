@@ -29,7 +29,10 @@ describe('fundirConversa', () => {
 
     expect(r.ok).toBe(true);
     const jsonl = await readFile(join(base, 'dm-5511999', 'messages.jsonl'), 'utf8');
-    const ids = jsonl.trim().split('\n').map((l) => JSON.parse(l).id);
+    const ids = jsonl
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l).id);
     expect(ids.sort()).toEqual(['a', 'b']); // dedup por id
     expect(jsonl).toContain('dm-5511999/audio/x.ogg'); // mediaPath reescrito
     const arquivos = await readdir(join(base, 'dm-5511999', 'audio'));

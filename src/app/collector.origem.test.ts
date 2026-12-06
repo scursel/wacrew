@@ -1,9 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { GroupConfig } from '../config/groups.js';
 import type { InboundMessage, MessageRecord } from '../core/message.js';
 import type { MessageStore } from '../core/ports.js';
 import type { PresenceStore } from '../storage/presenceStore.js';
 import { Collector } from './collector.js';
+import { dispararWebhookCollector } from './webhooks.js';
+
+vi.mock('./webhooks.js', () => ({
+  dispararWebhookCollector: vi.fn().mockResolvedValue(undefined),
+}));
 
 function msg(over: Partial<InboundMessage>): InboundMessage {
   return {
@@ -53,4 +58,16 @@ describe('Collector grava origem', () => {
     await collector(gravadas).handle(msg({ origem: 'coletor', ator: 'painel', usuario: 'ana' }));
     expect(gravadas[0]).toMatchObject({ origem: 'coletor', ator: 'painel', usuario: 'ana' });
   });
+});
+
+it('não dispara webhook para duplicatas ou histórico', async () => {
+  const saveRecord = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  const store = { saveRecord } as unknown as MessageStore;
+  const groups = { isWatched: () => true } as unknown as GroupConfig;
+  const c = new Collector(store, groups, {} as PresenceStore, '/dados');
+  await c.handle(msg({}));
+  await c.handle(msg({ historico: true }));
+  expect(dispararWebhookCollector).not.toHaveBeenCalled();
+  await c.handle(msg({}));
+  expect(dispararWebhookCollector).toHaveBeenCalledTimes(1);
 });

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -33,6 +33,16 @@ afterEach(async () => {
 });
 
 describe('FileStore dedup na escrita', () => {
+  it('retorna se gravou e permite tentar de novo após erro de escrita', async () => {
+    const store = new FileStore(dataDir);
+    const path = join(dataDir, 'teste', 'messages.jsonl');
+    await mkdir(path, { recursive: true });
+    await expect(store.saveRecord('teste', makeRecord('a'))).rejects.toThrow();
+    await rm(path, { recursive: true });
+    await expect(store.saveRecord('teste', makeRecord('a'))).resolves.toBe(true);
+    await expect(store.saveRecord('teste', makeRecord('a'))).resolves.toBe(false);
+  });
+
   it('ignora record.id repetido na mesma instância (inclusive em chamadas concorrentes)', async () => {
     const store = new FileStore(dataDir);
     await Promise.all([

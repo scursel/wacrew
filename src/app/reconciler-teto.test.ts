@@ -8,7 +8,9 @@ describe('comTeto', () => {
 
   it('rejeita quando a promessa nunca resolve', async () => {
     const nunca = new Promise<number>(() => {});
-    await expect(comTeto(nunca, 20, 'avatarUrl')).rejects.toThrow('avatarUrl: sem resposta em 20 ms');
+    await expect(comTeto(nunca, 20, 'avatarUrl')).rejects.toThrow(
+      'avatarUrl: sem resposta em 20 ms',
+    );
   });
 
   it('repassa a rejeição original', async () => {

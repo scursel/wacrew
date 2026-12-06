@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -62,10 +62,10 @@ function gatewayFalso(
   return { gw, estado };
 }
 
-async function subir(gw: WhatsAppGateway): Promise<string> {
+async function subir(gw: WhatsAppGateway, allowedDirs: string[] = []): Promise<string> {
   const fila = await FilaEnvio.carregar({ dataDir, gateway: gw, conectado: () => true });
   filas.push(fila);
-  const server = startControlServer(gw, 0, [], undefined, undefined, fila);
+  const server = startControlServer(gw, 0, allowedDirs, undefined, undefined, fila);
   servers.push(server);
   await new Promise<void>((r) => server.once('listening', () => r()));
   const { port } = server.address() as AddressInfo;
@@ -278,4 +278,39 @@ describe('control /send humano — ticket', () => {
     expect((await post(base, '/send', { jid: JID, humano: true, text: 'x' })).status).toBe(503);
     expect((await post(base, '/send', { jid: JID, text: 'x' })).status).toBe(200);
   });
+});
+
+describe('control: URL malformada', () => {
+  it('rejeita escapes inválidos e continua atendendo', async () => {
+    const { gw } = gatewayFalso();
+    const base = await subir(gw);
+    expect((await fetch(`${base}/messages/%E0`)).status).toBe(400);
+    expect((await fetch(`${base}/entregas/%E0`)).status).toBe(400);
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+  });
+});
+
+it('recusa arquivos ocultos dentro do diretório de dados', async () => {
+  const { gw } = gatewayFalso();
+  await mkdir(join(dataDir, '.google'));
+  const path = join(dataDir, '.google', 'token.json');
+  await writeFile(path, 'secret');
+  const base = await subir(gw, [dataDir, tmpdir()]);
+  const res = await post(base, '/send-media', { jid: JID, kind: 'document', fileName: 'x', path });
+  expect(res.status).toBe(400);
+});
+
+it('preserva o regime de painel no ticket criado pela API', async () => {
+  const { gw } = gatewayFalso();
+  const base = await subir(gw);
+  const resp = await post(base, '/send', {
+    jid: JID,
+    text: 'mensagem',
+    humano: true,
+    ator: 'painel',
+    usuario: 'ana',
+  });
+  expect(resp.status).toBe(202);
+  const arquivo = JSON.parse(await readFile(join(dataDir, '.fila-envio.json'), 'utf8'));
+  expect(arquivo.tickets[0].opts.regimeAntiFlood).toBe('painel');
 });

@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
+import type { AntiFlood } from '../app/anti-flood.js';
+import type { Regime } from '../app/anti-flood-core.js';
 import { env } from '../config/env.js';
 import type { MetaEnvio, OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
@@ -12,10 +14,19 @@ import { RecusaEnvio } from '../humano/fila-core.js';
 import { logger } from '../logger.js';
 import { slugify } from '../storage/paths.js';
 import { criarResolvedorDeJid, NumeroInexistente } from '../whatsapp/jid-canonico.js';
-import { assertPublicHttpUrl } from './safe-url.js';
+import { DownloadError, downloadPublicUrl } from './safe-url.js';
 
 /** Teto de download do /send-media-url (16 MB) — evita estourar a RAM do container. */
 const MAX_MEDIA_URL_BYTES = 16 * 1024 * 1024;
+
+/** `decodeURIComponent` que devolve null em vez de lançar com escape malformado (`%E0`). */
+function decodificar(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
 
 /** True se `path` (resolvido) está dentro de algum diretório permitido. */
 function isWithin(path: string, allowedDirs: string[]): boolean {
@@ -118,6 +129,34 @@ function parseOutboundMedia(
   // Sem isso, qualquer processo local que alcance :4310 exfiltraria arquivo arbitrário.
   if (!isWithin(path, allowedDirs)) return { error: 'path fora do diretório permitido' };
   if (!existsSync(path)) return { error: `arquivo não encontrado: ${path}` };
+  const dataDir = allowedDirs[0];
+  if (dataDir) {
+    const oculto = (root: string, target: string) => {
+      const rel = relative(root, target);
+      return (
+        rel !== '' &&
+        !rel.startsWith(`..${sep}`) &&
+        rel !== '..' &&
+        rel.split(sep).some((part) => part.startsWith('.'))
+      );
+    };
+    if (oculto(dataDir, resolve(path)) || oculto(realpathSync(dataDir), realpathSync(path))) {
+      return { error: 'arquivos ocultos do diretório de dados não são permitidos' };
+    }
+  }
+  if (
+    !isWithin(
+      realpathSync(path),
+      allowedDirs.map((dir) => {
+        try {
+          return realpathSync(dir);
+        } catch {
+          return dir;
+        }
+      }),
+    )
+  )
+    return { error: 'path fora do diretório permitido' };
   switch (kind) {
     case 'image':
       return { media: { kind: 'image', path, caption } };
@@ -140,7 +179,10 @@ function readJson(req: import('node:http').IncomingMessage): Promise<unknown> {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 1_000_000) reject(new Error('payload muito grande'));
+      if (Buffer.byteLength(raw) > 1_000_000) {
+        reject(new Error('payload muito grande'));
+        req.destroy();
+      }
     });
     req.on('end', () => {
       try {
@@ -218,13 +260,62 @@ export function startControlServer(
   reconciler?: { tickNow(motivo: 'auto' | 'manual'): Promise<unknown> },
   radar?: { tickNow(motivo: 'auto' | 'manual'): Promise<unknown> },
   fila?: FilaEnvio,
+  antiFlood?: AntiFlood,
 ): import('node:http').Server {
   const allowed = allowedDirs.map((d) => resolve(d));
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
-  const server = createServer((req, res) => {
+  const atender = (req: IncomingMessage, res: ServerResponse) => {
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
+    };
+
+    /** Anti-flood: true = pode enviar; false = já respondeu 429 com o motivo. */
+    const passaAntiFlood = (p: {
+      jid: string;
+      regime: Regime;
+      citar?: string;
+      slug?: string;
+      texto?: string;
+      ignorarTicket?: string;
+    }): boolean => {
+      if (!antiFlood) return true;
+      const d = antiFlood.verificar(p);
+      if (d.ok) return true;
+      const requerRevisao = d.regra === 'bloqueado';
+      const liberar = {
+        tool: 'liberar_anti_flood',
+        args: { grupo: p.jid },
+        api: { metodo: 'POST', rota: '/api/anti-flood', corpo: { alvo: p.jid } },
+      };
+      json(429, {
+        error:
+          `anti-flood (${d.regra}): ${d.mensagem} Nada foi enviado.` +
+          (requerRevisao
+            ? ` requer_revisao=true. Se a revisão confirmar uma resposta pendente, libere só este chat com ` +
+              `liberar_anti_flood(${JSON.stringify(liberar.args)}) ou POST /api/anti-flood ` +
+              `${JSON.stringify(liberar.api.corpo)}.`
+            : ''),
+        anti_flood: {
+          regra: d.regra,
+          requer_revisao: requerRevisao,
+          limite: d.limite,
+          atual: d.atual,
+          ...(d.liberaEm ? { libera_em: new Date(d.liberaEm).toISOString() } : {}),
+          ...(requerRevisao
+            ? {
+                ler: { tool: 'ler_mensagens', args: { grupo: p.slug ?? p.jid, limite: 20 } },
+                liberar,
+                orientacao:
+                  'Confira as mensagens recentes e o que já saiu. Se há uma resposta legítima pendente, ' +
+                  'libere só este chat sem pedir aprovação de desbloqueio e faça uma tentativa, ' +
+                  'respeitando o modo de envio do chat. ' +
+                  'Se a conta estiver repetindo respostas ou respondendo o histórico em sequência, mantenha o bloqueio.',
+              }
+            : {}),
+        },
+      });
+      return false;
     };
 
     if (req.method === 'GET' && req.url === '/health') {
@@ -453,7 +544,7 @@ export function startControlServer(
     if (req.method === 'GET' && req.url?.startsWith('/messages/')) {
       const path = req.url.split('?')[0] ?? '';
       const rawSlug = path.slice('/messages/'.length);
-      const slug = rawSlug ? decodeURIComponent(rawSlug) : '';
+      const slug = rawSlug ? (decodificar(rawSlug) ?? '') : '';
       if (!slug || slug.includes('/') || slug.includes('..')) {
         json(400, { error: 'slug inválido' });
         return;
@@ -480,34 +571,26 @@ export function startControlServer(
             });
             return;
           }
-          let safeUrl: URL;
-          try {
-            safeUrl = await assertPublicHttpUrl(url);
-          } catch (e) {
-            json(400, {
-              error: e instanceof Error ? e.message : 'url inválida',
-            });
-            return;
-          }
           const destino = await resolverJid(jid);
-          const download = await fetch(safeUrl);
-          if (!download.ok) {
-            json(502, { error: `download falhou: HTTP ${download.status}` });
-            return;
-          }
-          const declared = Number(download.headers.get('content-length') ?? 0);
-          if (declared > MAX_MEDIA_URL_BYTES) {
-            json(413, { error: 'arquivo excede o limite de 16 MB' });
-            return;
-          }
-          const buffer = Buffer.from(await download.arrayBuffer());
-          if (buffer.length > MAX_MEDIA_URL_BYTES) {
-            json(413, { error: 'arquivo excede o limite de 16 MB' });
-            return;
-          }
-          const tmpPath = resolve(tmpdir(), `wac-${slugify(fileName ?? 'anexo')}-${randomUUID()}`);
-          await writeFile(tmpPath, buffer);
+          let buffer: Buffer;
           try {
+            buffer = await downloadPublicUrl(url, { maxBytes: MAX_MEDIA_URL_BYTES });
+          } catch (e) {
+            if (e instanceof DownloadError) json(e.status, { error: e.message });
+            else throw e;
+            return;
+          }
+          if (!passaAntiFlood({ jid: destino.jid, regime: 'automacao', texto: caption })) return;
+          const reserva = randomUUID();
+          antiFlood?.registrar({
+            jid: destino.jid,
+            regime: 'automacao',
+            citou: false,
+            ticket: reserva,
+          });
+          const tmpPath = resolve(tmpdir(), `wac-${slugify(fileName ?? 'anexo')}-${randomUUID()}`);
+          try {
+            await writeFile(tmpPath, buffer);
             const media: OutboundMedia =
               kind === 'document'
                 ? {
@@ -533,6 +616,9 @@ export function startControlServer(
               jid: destino.jid,
               ...(destino.corrigidoDe ? { jid_corrigido_de: destino.corrigidoDe } : {}),
             });
+          } catch (err) {
+            antiFlood?.estornar(reserva);
+            throw err;
           } finally {
             await unlink(tmpPath).catch(() => {});
           }
@@ -579,32 +665,52 @@ export function startControlServer(
               '🔎 JID de envio corrigido pelo WhatsApp.',
             );
           }
-          if (humano) {
-            if (!fila) {
-              json(503, { error: 'fila de entregas indisponível' });
-              return;
-            }
+          const regime: Regime = metaDoCorpo(body) ? 'painel' : 'automacao';
+          const citar = typeof body.citar === 'string' && body.citar ? body.citar : undefined;
+          const substituido = humano
+            ? fila?.listar().find((t) => t.jid === jid && t.enviados === 0)?.id
+            : undefined;
+          if (
+            !passaAntiFlood({ jid, regime, texto: text, citar, slug, ignorarTicket: substituido })
+          )
+            return;
+          if (humano && !fila) {
+            json(503, { error: 'fila de entregas indisponível' });
+            return;
+          }
+          const reserva = randomUUID();
+          antiFlood?.registrar({ jid, regime, citou: !!citar, ticket: reserva });
+          if (humano && fila) {
             const urgencia =
               body.urgencia === 'agora' || body.urgencia === 'calma' ? body.urgencia : 'normal';
-            const { ticket, descartados, ...substituicao } = await fila.enfileirar({
-              jid,
-              slug,
-              texto: text,
-              origem: 'api',
-              urgencia,
-              typos: typos === true,
-              umBalao: umBalao === true,
-              ...(baloes.length ? { baloes } : {}),
-              ...(Array.isArray(mentions) && mentions.length ? { mentions } : {}),
-              ...(typeof body.citar === 'string' && body.citar ? { citar: body.citar } : {}),
-              ...(typeof body.decorrido_s === 'number' ? { decorrido_s: body.decorrido_s } : {}),
-              ...(typeof body.latenciaMaxima_s === 'number'
-                ? { latenciaMaxima_s: body.latenciaMaxima_s }
-                : {}),
-              ...(typeof body.tempoHumano_s === 'number' && body.tempoHumano_s >= 0
-                ? { tempoHumano_s: body.tempoHumano_s }
-                : {}),
-            });
+            const { ticket, descartados, ...substituicao } = await fila
+              .enfileirar({
+                jid,
+                slug,
+                texto: text,
+                origem: 'api',
+                regimeAntiFlood: regime,
+                urgencia,
+                typos: typos === true,
+                umBalao: umBalao === true,
+                ...(baloes.length ? { baloes } : {}),
+                ...(Array.isArray(mentions) && mentions.length ? { mentions } : {}),
+                ...(typeof body.citar === 'string' && body.citar ? { citar: body.citar } : {}),
+                ...(typeof body.decorrido_s === 'number' ? { decorrido_s: body.decorrido_s } : {}),
+                ...(typeof body.latenciaMaxima_s === 'number'
+                  ? { latenciaMaxima_s: body.latenciaMaxima_s }
+                  : {}),
+                ...(typeof body.tempoHumano_s === 'number' && body.tempoHumano_s >= 0
+                  ? { tempoHumano_s: body.tempoHumano_s }
+                  : {}),
+              })
+              .catch((err) => {
+                antiFlood?.estornar(reserva);
+                throw err;
+              });
+            antiFlood?.estornar(reserva);
+            if (substituido) antiFlood?.estornar(substituido);
+            antiFlood?.registrar({ jid, regime, citou: !!citar, ticket: ticket.id });
             if (body.aguardar === true) {
               // Formato v1: segura a conexão até terminar; cliente que some cancela o ticket.
               const ac = new AbortController();
@@ -632,13 +738,18 @@ export function startControlServer(
             });
             return;
           }
-          await gateway.sendText(
-            jid,
-            text,
-            Array.isArray(mentions) ? mentions : undefined,
-            metaDoCorpo(body),
-            typeof body.citar === 'string' && body.citar ? body.citar : undefined,
-          );
+          await gateway
+            .sendText(
+              jid,
+              text,
+              Array.isArray(mentions) ? mentions : undefined,
+              metaDoCorpo(body),
+              typeof body.citar === 'string' && body.citar ? body.citar : undefined,
+            )
+            .catch((err) => {
+              antiFlood?.estornar(reserva);
+              throw err;
+            });
           logger.info({ jid }, '📤 Mensagem enviada via API de controle.');
           json(200, { ok: true });
         })
@@ -659,9 +770,12 @@ export function startControlServer(
       const url = new URL(req.url, 'http://localhost');
       const partes = url.pathname.split('/').filter(Boolean);
       if (partes.length === 2) {
-        const t = fila.status({
-          ticket: decodeURIComponent(partes[1] as string),
-        });
+        const ticket = decodificar(partes[1] as string);
+        if (ticket === null) {
+          json(400, { error: 'ticket inválido' });
+          return;
+        }
+        const t = fila.status({ ticket });
         if (!t) json(404, { error: 'ticket não encontrado' });
         else json(200, { ok: true, entrega: resumoTicket(t) });
         return;
@@ -697,6 +811,7 @@ export function startControlServer(
             json(200, { ok: true, cancelado: false });
             return;
           }
+          if (t.enviados === 0) antiFlood?.estornar(t.id);
           logger.warn(
             { jid: t.jid, ticket: t.id },
             '📵 Cancelamento de envio pedido pelo operador.',
@@ -707,6 +822,31 @@ export function startControlServer(
             ticket: t.id,
             enviados: t.enviados,
           });
+        })
+        .catch((err) => json(400, { error: err instanceof Error ? err.message : 'erro' }));
+      return;
+    }
+
+    // Anti-flood: lista os chats bloqueados e libera (pela IA, painel ou script).
+    if (req.method === 'GET' && req.url === '/anti-flood') {
+      json(200, { ok: true, bloqueados: antiFlood?.bloqueados() ?? [] });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/anti-flood/liberar') {
+      readJson(req)
+        .then((parsed) => {
+          const { alvo } = (parsed ?? {}) as { alvo?: string };
+          if (!alvo?.trim()) {
+            json(400, { error: 'alvo é obrigatório (jid, slug, número ou "todos")' });
+            return;
+          }
+          if (!antiFlood) {
+            json(503, { error: 'anti-flood indisponível' });
+            return;
+          }
+          const liberados = antiFlood.liberar(alvo);
+          if (liberados.length) logger.info({ liberados }, '🚦 Anti-flood liberado pela API.');
+          json(200, { ok: true, liberados, bloqueados: antiFlood.bloqueados() });
         })
         .catch((err) => json(400, { error: err instanceof Error ? err.message : 'erro' }));
       return;
@@ -723,14 +863,36 @@ export function startControlServer(
           const { media } = result;
           const bodyMedia = parsed as SendMediaBody;
           const destino = await resolverJid(bodyMedia.jid as string);
-          await gateway.sendMedia(
-            destino.jid,
-            media,
-            metaDoCorpo(bodyMedia),
-            typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
-              ? bodyMedia.quotedId
-              : undefined,
-          );
+          const regimeMidia: Regime = metaDoCorpo(bodyMedia) ? 'painel' : 'automacao';
+          if (
+            !passaAntiFlood({
+              jid: destino.jid,
+              regime: regimeMidia,
+              texto: bodyMedia.caption,
+              citar: bodyMedia.quotedId,
+            })
+          )
+            return;
+          const reserva = randomUUID();
+          antiFlood?.registrar({
+            jid: destino.jid,
+            regime: regimeMidia,
+            citou: !!bodyMedia.quotedId,
+            ticket: reserva,
+          });
+          await gateway
+            .sendMedia(
+              destino.jid,
+              media,
+              metaDoCorpo(bodyMedia),
+              typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
+                ? bodyMedia.quotedId
+                : undefined,
+            )
+            .catch((err) => {
+              antiFlood?.estornar(reserva);
+              throw err;
+            });
           logger.info({ kind: media.kind }, '📎 Mídia enviada via API de controle.');
           json(200, {
             ok: true,
@@ -850,6 +1012,20 @@ export function startControlServer(
     }
 
     json(404, { error: 'rota não encontrada' });
+  };
+
+  // Erro síncrono num handler não pode derrubar o processo (e a conexão do
+  // WhatsApp junto): vira 500 só para aquela requisição.
+  const server = createServer((req, res) => {
+    try {
+      atender(req, res);
+    } catch (err) {
+      logger.error({ err, url: req.url }, 'Erro na API de controle.');
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'erro interno' }));
+      }
+    }
   });
 
   server.listen(port, '127.0.0.1', () => {

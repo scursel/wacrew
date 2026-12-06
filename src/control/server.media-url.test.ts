@@ -4,8 +4,9 @@ import type { OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { startControlServer } from './server.js';
 
-vi.mock('node:dns/promises', () => ({
-  lookup: vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]),
+vi.mock('./safe-url.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./safe-url.js')>()),
+  downloadPublicUrl: vi.fn(async () => Buffer.from([1, 2, 3, 4])),
 }));
 
 const servers: import('node:http').Server[] = [];
@@ -45,25 +46,11 @@ afterEach(async () => {
 
 describe('control /send-media-url e /pair-code', () => {
   it('aceita video, gif e audio e resolve o JID canônico (9º dígito)', async () => {
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.startsWith('https://cdn.example.com/')) {
-        return Promise.resolve(
-          new Response(new Uint8Array([1, 2, 3, 4]), {
-            status: 200,
-            headers: { 'content-length': '4' },
-          }),
-        );
-      }
-      return realFetch(input, init);
-    });
-
     const { gw, sentMedia } = gatewayMock();
     const base = await subir(gw);
 
     for (const kind of ['video', 'gif', 'audio'] as const) {
-      const res = await realFetch(`${base}/send-media-url`, {
+      const res = await fetch(`${base}/send-media-url`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({

@@ -30,9 +30,10 @@ import type {
   WASocket,
 } from 'baileys';
 import makeWASocket, {
+  DEFAULT_CONNECTION_CONFIG,
   DisconnectReason,
   decryptPollVote,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   getContentType,
   getKeyAuthor,
   jidNormalizedUser,
@@ -59,6 +60,7 @@ import type {
   ReceiptStatus,
 } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
+import { RecusaEnvio } from '../humano/fila-core.js';
 import type { Passo } from '../humano/plano.js';
 import { dormir as dormirAbortavel } from '../humano/tempo.js';
 import { baileysLogger, logger } from '../logger.js';
@@ -79,6 +81,7 @@ import {
   toMillis,
 } from './mapper.js';
 import { MIME_BY_EXT } from './mime.js';
+import { lerOndas } from './ondas.js';
 
 type ConnectionUpdate = BaileysEventMap['connection.update'];
 type MessagesUpsert = BaileysEventMap['messages.upsert'];
@@ -117,7 +120,7 @@ const MAX_SEEN_IDS = 50_000;
 /** Reenvio é pedido segundos ou minutos depois do envio: guardar o recente basta. */
 const MAX_ENVIADAS_RECENTES = 1000;
 /** Mensagens recebidas lembradas por chat (pra citar no envio). */
-const MAX_RECEBIDAS_POR_CHAT = 50;
+const MAX_RECEBIDAS_POR_CHAT = 400;
 /** Reconexão: backoff exponencial com teto. */
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30_000;
@@ -197,7 +200,6 @@ export class BaileysGateway implements WhatsAppGateway {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** Serializa transições de socket (connect/reconnect/resetSession/repair) para evitar 2 sockets simultâneos. */
   private connQueue: Promise<unknown> = Promise.resolve();
-  private emTransicao = false;
   /** Mapa LID↔telefone↔nome persistido em `<DATA_DIR>/.contacts.json`. */
   private readonly contacts: ContactStore;
   /**
@@ -332,22 +334,15 @@ export class BaileysGateway implements WhatsAppGateway {
   async stop(): Promise<void> {
     this.stopping = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    await this.contacts.flush(); // garante o último estado do mapa em disco
-    await this.polls.flush(); // garante o registro de enquetes em disco
-    await this.chatStates.flush(); // garante o estado de chats em disco
-    this.sock?.end(undefined);
+    this.teardownSocket();
+    await this.connQueue;
+    await this.contacts.flush();
+    await this.polls.flush();
+    await this.chatStates.flush();
   }
 
   private serializarConexao<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.emTransicao) return fn();
-    const passo = this.connQueue.then(async () => {
-      this.emTransicao = true;
-      try {
-        return await fn();
-      } finally {
-        this.emTransicao = false;
-      }
-    });
+    const passo = this.connQueue.then(fn);
     this.connQueue = passo.catch(() => undefined);
     return passo;
   }
@@ -399,7 +394,7 @@ export class BaileysGateway implements WhatsAppGateway {
         qr: null,
         pairingCode: null,
       } satisfies GatewayStatus);
-      await this.connect(true);
+      await this.connectInner(true);
     });
   }
 
@@ -434,16 +429,7 @@ export class BaileysGateway implements WhatsAppGateway {
       }
       // Fecha socket e remove creds.update ANTES de arquivar authDir.
       this.teardownSocket();
-      // Limpa estado em memória da sessão anterior para evitar contaminação em troca de conta.
-      this.groups.clear();
-      this.seenIds.clear();
-      this.receipts.clear();
-      this.lastIncomingKey.clear();
-      this.recebidasRecentes.clear();
-      this.enviadasRecentes.clear();
-      this.groupsReady = new Promise<void>((resolve) => {
-        this.markGroupsReady = resolve;
-      });
+      this.limparSessao();
       this.emitter.emit('status', {
         connection: 'connecting',
         qr: null,
@@ -451,7 +437,19 @@ export class BaileysGateway implements WhatsAppGateway {
       } satisfies GatewayStatus);
       const backup = await archiveAuthDir(this.authDir);
       if (backup) logger.warn({ backup }, '🗄️  Credenciais antigas arquivadas.');
-      await this.connect(true);
+      await this.connectInner(true);
+    });
+  }
+
+  private limparSessao(): void {
+    this.groups.clear();
+    this.seenIds.clear();
+    this.receipts.clear();
+    this.lastIncomingKey.clear();
+    this.recebidasRecentes.clear();
+    this.enviadasRecentes.clear();
+    this.groupsReady = new Promise<void>((resolve) => {
+      this.markGroupsReady = resolve;
     });
   }
 
@@ -462,9 +460,13 @@ export class BaileysGateway implements WhatsAppGateway {
 
   private resolveQuoted(jid: string, quotedId?: string): WAMessage | undefined {
     if (!quotedId) return undefined;
-    const recente = this.recebidasRecentes.get(jid)?.find((m) => m.key.id === quotedId);
-    if (recente) return recente;
-    return { key: { remoteJid: jid, id: quotedId } } as WAMessage;
+    const alvo = isDirectJid(jid) ? this.canonicalSlug(jid) : jid;
+    for (const [chat, mensagens] of this.recebidasRecentes) {
+      if ((isDirectJid(chat) ? this.canonicalSlug(chat) : chat) !== alvo) continue;
+      const recente = mensagens.find((m) => m.key.id === quotedId);
+      if (recente) return recente;
+    }
+    throw new RecusaEnvio('A mensagem a citar não está no histórico recente deste chat.');
   }
 
   async sendText(
@@ -516,9 +518,10 @@ export class BaileysGateway implements WhatsAppGateway {
     }
     const oggPath = await toOggOpus(media.path);
     try {
+      const ondas = await lerOndas(oggPath);
       const sent = await this.sock.sendMessage(
         jid,
-        toMessageContent({ ...media, path: oggPath }),
+        { ...toMessageContent({ ...media, path: oggPath }), ...ondas },
         opts,
       );
       this.echoSent(jid, sent, meta);
@@ -646,9 +649,7 @@ export class BaileysGateway implements WhatsAppGateway {
               break;
             }
             try {
-              const quoted = passo.citar
-                ? this.recebidasRecentes.get(jid)?.find((m) => m.key.id === passo.citar)
-                : undefined;
+              const quoted = this.resolveQuoted(jid, passo.citar);
               const sent = await this.enviarBalao(jid, passo.texto, quoted, signal, passo.mentions);
               if (!sent) {
                 cancelado = true;
@@ -811,17 +812,17 @@ export class BaileysGateway implements WhatsAppGateway {
       // Nova conexão = novas subscriptions de presença (o servidor não lembra as antigas).
       this.presenceSubscribed.clear();
       const { state, saveCreds } = await useMultiFileAuthState(this.authDir);
-      let version: Awaited<ReturnType<typeof fetchLatestBaileysVersion>>['version'] | undefined;
+      if (this.stopping) return;
+      let version = DEFAULT_CONNECTION_CONFIG.version;
       try {
-        ({ version } = await fetchLatestBaileysVersion());
+        const atual = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(5_000) });
+        if (atual.isLatest) version = atual.version;
       } catch (err) {
-        logger.warn(
-          { err },
-          'Falha ao buscar versão mais recente do Baileys; usando padrão embutido.',
-        );
+        logger.warn({ err }, 'Falha ao buscar versão do WhatsApp Web; usando padrão embutido.');
       }
+      if (this.stopping) return;
       const sock = makeWASocket({
-        ...(version ? { version } : {}),
+        version,
         auth: state,
         logger: baileysLogger,
         markOnlineOnConnect: false,
@@ -929,7 +930,7 @@ export class BaileysGateway implements WhatsAppGateway {
     if (jid.endsWith('@lid')) {
       const phone = alt?.endsWith('@s.whatsapp.net')
         ? alt.split('@')[0]?.split(':')[0]
-        : this.contacts.phoneOf(jid.split('@')[0] ?? '');
+        : this.contacts.phoneOf((jid.split('@')[0] ?? '').split(':')[0] ?? '');
       if (phone) return `dm-${phone}`;
     }
     return resolveConversation(jid, this.groups.get(jid) ?? jid, null).conversationSlug;
@@ -1356,9 +1357,10 @@ export class BaileysGateway implements WhatsAppGateway {
       if (this.stopping) return;
       try {
         this.teardownSocket();
+        this.limparSessao();
         const backup = await archiveAuthDir(this.authDir);
         if (backup) logger.warn({ backup }, '🗄️  Credenciais antigas arquivadas.');
-        await this.connect(false);
+        await this.connectInner(false);
       } catch (err) {
         logger.error({ err }, 'Falha ao voltar ao modo de pareamento após logout.');
       }
@@ -1418,10 +1420,11 @@ export class BaileysGateway implements WhatsAppGateway {
    * decide; se a mídia de history não baixar, o registro vai sem arquivo.
    */
   private async onHistorySet(messages: HistorySet['messages']): Promise<void> {
-    const sock = this.sock;
-    if (!sock || !messages?.length) return;
+    if (!messages?.length) return;
     // Mesmo motivo do tempo real: sem os nomes carregados o slug sai do JID cru.
     await this.groupsReady;
+    const sock = this.sock;
+    if (!sock) return;
     for (const wa of messages) {
       const jid = wa.key?.remoteJid;
       if (!jid || !(jid.endsWith('@g.us') || isDirectJid(jid))) continue;
@@ -1434,6 +1437,7 @@ export class BaileysGateway implements WhatsAppGateway {
       if (mapped)
         this.emitMessageDeduped({
           ...mapped,
+          historico: true,
           conversationSlug: this.canonicalSlug(jid, wa.key.remoteJidAlt),
         });
     }

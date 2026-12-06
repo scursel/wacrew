@@ -19,9 +19,11 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AntiFlood } from './app/anti-flood.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
+import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { Despacho } from './app/despacho.js';
 import { githubIssues } from './app/github-issues.js';
 import { Radar } from './app/radar.js';
@@ -69,11 +71,18 @@ async function main(): Promise<void> {
     void status.setConnection(s.connection, s.qr, s.pairingCode);
   });
 
+  const antiFlood = new AntiFlood({
+    dataDir: env.DATA_DIR,
+    selfJid: () => gateway.selfJid(),
+    sendText: (jid, text) => gateway.sendText(jid, text),
+  });
+
   // Fila de entregas humanizadas: tickets com latência humana, retomados no boot.
   const fila = await FilaEnvio.carregar({
     dataDir: env.DATA_DIR,
     gateway,
     conectado: () => conectado,
+    antesDeEntregar: (ticket) => antiFlood.revalidarTicket(ticket),
   });
   fila.on('entrega', (t) => {
     if (t.estado === 'interrompido') {
@@ -85,7 +94,9 @@ async function main(): Promise<void> {
   });
 
   // Backfill sob demanda: ao ligar watch, pede histórico recente ao celular.
+  const coordenadorHistorico = new CoordenadorHistorico();
   const backfillGrupos = new BackfillGrupos({
+    coordenadorHistorico,
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     slugOf: (jid) => groupConfig.slugOf(jid),
@@ -100,6 +111,7 @@ async function main(): Promise<void> {
 
   // Reconciliador: nomes + buracos de histórico, no intervalo do painel.
   const reconciler = new Reconciler({
+    coordenadorHistorico,
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     refreshGroups: () => gateway.refreshGroups(),
@@ -110,6 +122,9 @@ async function main(): Promise<void> {
     avatarUrl: (jid) => gateway.getAvatarUrl(jid),
     saveAvatarDm: (slug, url) => collector.saveAvatarDm(slug, url),
     backfillGrupos: () => backfillGrupos.resumo(),
+    backfillEmAndamento: (jid) => backfillGrupos.emAndamento(jid),
+    fundirDuplicatas: (canonico, duplicado, maxRecentMs) =>
+      store.fundirDuplicatas(canonico, duplicado, maxRecentMs),
   });
   void reconciler.start();
 
@@ -121,7 +136,7 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => gateway.sendText(jid, text),
+    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
     // Vigia de upstream do Baileys: commits novos na master / versão nova no npm → self-chat.
@@ -137,7 +152,7 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     connected: () => conectado,
     selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => gateway.sendText(jid, text),
+    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     sendHumano: async (jid, texto, slug) => {
       await fila.enfileirar({ jid, slug, texto, origem: 'despacho' });
     },
@@ -172,6 +187,10 @@ async function main(): Promise<void> {
 
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
+    if (!msg.historico) {
+      antiFlood.observar(msg);
+      void antiFlood.onMensagem(msg);
+    }
     void collector.handle(msg);
     void despacho.onMensagem(msg);
     fila.aoMensagem(msg);
@@ -215,8 +234,26 @@ async function main(): Promise<void> {
   });
 
   watchGroupsConfig(env.GROUPS_CONFIG, groupConfig, status, backfillGrupos);
-  startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila);
-  registerShutdown(gateway, despacho, fila, backfillGrupos);
+  const server = startControlServer(
+    gateway,
+    env.CONTROL_PORT,
+    [env.DATA_DIR, tmpdir()],
+    reconciler,
+    radar,
+    fila,
+    antiFlood,
+  );
+  registerShutdown(
+    gateway,
+    despacho,
+    fila,
+    backfillGrupos,
+    reconciler,
+    radar,
+    presence,
+    server,
+    antiFlood,
+  );
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -288,6 +325,11 @@ function registerShutdown(
   despacho: Despacho,
   fila: FilaEnvio,
   backfill: BackfillGrupos,
+  reconciler: Reconciler,
+  radar: Radar,
+  presence: PresenceStore,
+  server: import('node:http').Server,
+  antiFlood: AntiFlood,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -296,8 +338,13 @@ function registerShutdown(
     logger.info({ signal }, '🛑 Encerrando...');
     backfill.stop();
     despacho.stop();
+    reconciler.stop();
+    radar.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();
     await gateway.stop();
+    await presence.flush();
+    await antiFlood.flush();
     process.exit(0);
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
