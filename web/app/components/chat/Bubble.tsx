@@ -6,6 +6,7 @@ import { corDoMatiz, matizDoNome } from "@/lib/aparencia";
 import { type Autoria, agruparReacoes, horaCurta } from "@/lib/caixa";
 import type { MessageView, PollView } from "@/lib/data";
 import { instanteLongo } from "@/lib/formatar-data";
+import { descricaoImagem } from "@/lib/midia-imagem";
 import { LiveAudio } from "../LiveAudio";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Avatar, Button, cn, Icone, ScanShimmer } from "../ui";
@@ -741,10 +742,12 @@ function MediaLightbox({
 /** Imagem que não chegou a este painel vira um aviso no lugar do quadro quebrado. */
 function Imagem({
   src,
+  alt,
   className,
   ampliavel = false,
 }: {
   src: string;
+  alt: string;
   className: string;
   ampliavel?: boolean;
 }) {
@@ -757,11 +760,11 @@ function Imagem({
       </div>
     );
   }
-  const img = (
+const img = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
-      alt=""
+      alt={alt}
       loading="lazy"
       ref={(el) => {
         if (el?.complete && el.naturalWidth === 0 && el.currentSrc) setFalhou(true);
@@ -836,9 +839,9 @@ function Media({ slug, m }: { slug: string; m: MessageView }) {
         <video src={src} autoPlay loop muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />
       );
     case "image":
-      return <Imagem src={src} ampliavel className="mb-2 w-[320px] max-w-full rounded-[8px] border border-line" />;
+return <Imagem src={src} ampliavel alt={descricaoImagem(m.type, m.text, m.senderName)} className="mb-2 w-[320px] max-w-full rounded-[8px] border border-line" />;
     case "sticker":
-      return <Imagem src={src} className="h-28 w-28 object-contain" />;
+      return <Imagem src={src} alt={descricaoImagem(m.type, m.text, m.senderName)} className="h-28 w-28 object-contain" />;
     case "document":
       return (
         <div className="mb-2 space-y-1.5">
