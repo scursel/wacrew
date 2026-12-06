@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { env } from '../config/env.js';
@@ -12,10 +12,19 @@ import { RecusaEnvio } from '../humano/fila-core.js';
 import { logger } from '../logger.js';
 import { slugify } from '../storage/paths.js';
 import { criarResolvedorDeJid, NumeroInexistente } from '../whatsapp/jid-canonico.js';
-import { assertPublicHttpUrl } from './safe-url.js';
+import { DownloadError, downloadPublicUrl } from './safe-url.js';
 
 /** Teto de download do /send-media-url (16 MB) — evita estourar a RAM do container. */
 const MAX_MEDIA_URL_BYTES = 16 * 1024 * 1024;
+
+/** `decodeURIComponent` que devolve null em vez de lançar com escape malformado (`%E0`). */
+function decodificar(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
 
 /** True se `path` (resolvido) está dentro de algum diretório permitido. */
 function isWithin(path: string, allowedDirs: string[]): boolean {
@@ -140,7 +149,10 @@ function readJson(req: import('node:http').IncomingMessage): Promise<unknown> {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 1_000_000) reject(new Error('payload muito grande'));
+      if (Buffer.byteLength(raw) > 1_000_000) {
+        reject(new Error('payload muito grande'));
+        req.destroy();
+      }
     });
     req.on('end', () => {
       try {
@@ -221,7 +233,7 @@ export function startControlServer(
 ): import('node:http').Server {
   const allowed = allowedDirs.map((d) => resolve(d));
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
-  const server = createServer((req, res) => {
+  const atender = (req: IncomingMessage, res: ServerResponse) => {
     const json = (code: number, body: unknown) => {
       res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
@@ -453,7 +465,7 @@ export function startControlServer(
     if (req.method === 'GET' && req.url?.startsWith('/messages/')) {
       const path = req.url.split('?')[0] ?? '';
       const rawSlug = path.slice('/messages/'.length);
-      const slug = rawSlug ? decodeURIComponent(rawSlug) : '';
+      const slug = rawSlug ? (decodificar(rawSlug) ?? '') : '';
       if (!slug || slug.includes('/') || slug.includes('..')) {
         json(400, { error: 'slug inválido' });
         return;
@@ -480,31 +492,15 @@ export function startControlServer(
             });
             return;
           }
-          let safeUrl: URL;
+          let buffer: Buffer;
           try {
-            safeUrl = await assertPublicHttpUrl(url);
+            buffer = await downloadPublicUrl(url, { maxBytes: MAX_MEDIA_URL_BYTES });
           } catch (e) {
-            json(400, {
-              error: e instanceof Error ? e.message : 'url inválida',
-            });
+            if (e instanceof DownloadError) json(e.status, { error: e.message });
+            else throw e;
             return;
           }
           const destino = await resolverJid(jid);
-          const download = await fetch(safeUrl);
-          if (!download.ok) {
-            json(502, { error: `download falhou: HTTP ${download.status}` });
-            return;
-          }
-          const declared = Number(download.headers.get('content-length') ?? 0);
-          if (declared > MAX_MEDIA_URL_BYTES) {
-            json(413, { error: 'arquivo excede o limite de 16 MB' });
-            return;
-          }
-          const buffer = Buffer.from(await download.arrayBuffer());
-          if (buffer.length > MAX_MEDIA_URL_BYTES) {
-            json(413, { error: 'arquivo excede o limite de 16 MB' });
-            return;
-          }
           const tmpPath = resolve(tmpdir(), `wac-${slugify(fileName ?? 'anexo')}-${randomUUID()}`);
           await writeFile(tmpPath, buffer);
           try {
@@ -659,9 +655,12 @@ export function startControlServer(
       const url = new URL(req.url, 'http://localhost');
       const partes = url.pathname.split('/').filter(Boolean);
       if (partes.length === 2) {
-        const t = fila.status({
-          ticket: decodeURIComponent(partes[1] as string),
-        });
+        const ticket = decodificar(partes[1] as string);
+        if (ticket === null) {
+          json(400, { error: 'ticket inválido' });
+          return;
+        }
+        const t = fila.status({ ticket });
         if (!t) json(404, { error: 'ticket não encontrado' });
         else json(200, { ok: true, entrega: resumoTicket(t) });
         return;
@@ -850,6 +849,20 @@ export function startControlServer(
     }
 
     json(404, { error: 'rota não encontrada' });
+  };
+
+  // Erro síncrono num handler não pode derrubar o processo (e a conexão do
+  // WhatsApp junto): vira 500 só para aquela requisição.
+  const server = createServer((req, res) => {
+    try {
+      atender(req, res);
+    } catch (err) {
+      logger.error({ err, url: req.url }, 'Erro na API de controle.');
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'erro interno' }));
+      }
+    }
   });
 
   server.listen(port, '127.0.0.1', () => {
