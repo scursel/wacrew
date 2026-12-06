@@ -1,6 +1,8 @@
-import { createWriteStream } from 'node:fs';
-import { access, appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { access, appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type {
@@ -15,13 +17,55 @@ import type {
   ReceiptRecord,
 } from '../core/message.js';
 import type { MessageStore } from '../core/ports.js';
+import { logger } from '../logger.js';
 import { serializarArquivo } from './atomic.js';
 import { fundirConversa } from './fundir-conversa.js';
 
 const MAX_SEEN_IDS_PER_GROUP = 50_000;
 
+/**
+ * receipts.jsonl cresce rápido em grupo grande: cada leitura de cada participante
+ * grava uma linha com a lista inteira de quem já leu. Passou deste tamanho, o
+ * arquivo é compactado para a última linha de cada mensagem (é o que o leitor usa).
+ */
+const RECEIPTS_COMPACTAR_BYTES = 64 * 1024 * 1024;
+/** Quanto anexar antes de conferir o tamanho de novo. */
+const RECEIPTS_CONFERIR_A_CADA = 8 * 1024 * 1024;
+
+/** Reescreve o arquivo só com a última linha de cada targetId, na ordem da última aparição. */
+export async function compactarReceipts(path: string): Promise<{ antes: number; depois: number }> {
+  const ultima = new Map<string, string>();
+  const entrada = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const linha of entrada) {
+    const t = linha.trim();
+    if (!t) continue;
+    try {
+      const id = (JSON.parse(t) as { targetId?: string }).targetId;
+      if (!id) continue;
+      ultima.delete(id);
+      ultima.set(id, t);
+    } catch {
+      // linha corrompida: descarta
+    }
+  }
+  const antes = (await stat(path)).size;
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  const saida = createWriteStream(tmp, 'utf8');
+  for (const linha of ultima.values()) {
+    if (!saida.write(`${linha}\n`)) await new Promise((r) => saida.once('drain', r));
+  }
+  await new Promise<void>((resolve, reject) =>
+    saida.end((err?: Error | null) => (err ? reject(err) : resolve())),
+  );
+  await rename(tmp, path);
+  return { antes, depois: (await stat(path)).size };
+}
+
+const MAX_CACHED_GROUPS = 256;
+
 /** Persiste conteúdo em disco, organizado por grupo. */
 export class FileStore implements MessageStore {
+  private readonly receiptsAnexados = new Map<string, number>();
   private readonly seenByGroup = new Map<string, Promise<Set<string>>>();
 
   constructor(private readonly dataDir: string) {}
@@ -32,7 +76,11 @@ export class FileStore implements MessageStore {
 
   private getSeenIds(groupSlug: string): Promise<Set<string>> {
     const cached = this.seenByGroup.get(groupSlug);
-    if (cached) return cached;
+    if (cached) {
+      this.seenByGroup.delete(groupSlug);
+      this.seenByGroup.set(groupSlug, cached);
+      return cached;
+    }
     const loading = (async () => {
       const seen = new Set<string>();
       try {
@@ -58,6 +106,10 @@ export class FileStore implements MessageStore {
       return seen;
     })();
     this.seenByGroup.set(groupSlug, loading);
+    if (this.seenByGroup.size > MAX_CACHED_GROUPS) {
+      const oldest = this.seenByGroup.keys().next().value;
+      if (oldest !== undefined) this.seenByGroup.delete(oldest);
+    }
     return loading;
   }
 
@@ -67,6 +119,7 @@ export class FileStore implements MessageStore {
     duplicado: string,
     maxRecentMs: number,
   ): Promise<boolean> {
+    if (canonico === duplicado) return false;
     const slugs = [canonico, duplicado].sort();
     return serializarArquivo(this.groupDir(slugs[0]!), () =>
       serializarArquivo(this.groupDir(slugs[1]!), async () => {
@@ -140,7 +193,18 @@ export class FileStore implements MessageStore {
     return serializarArquivo(this.groupDir(groupSlug), async () => {
       const dir = this.groupDir(groupSlug);
       await mkdir(dir, { recursive: true });
-      await appendFile(join(dir, 'receipts.jsonl'), `${JSON.stringify(receipt)}\n`, 'utf8');
+      const path = join(dir, 'receipts.jsonl');
+      const linha = `${JSON.stringify(receipt)}\n`;
+      await appendFile(path, linha, 'utf8');
+      const anexados = (this.receiptsAnexados.get(groupSlug) ?? RECEIPTS_CONFERIR_A_CADA) + Buffer.byteLength(linha);
+      if (anexados < RECEIPTS_CONFERIR_A_CADA) { this.receiptsAnexados.set(groupSlug, anexados); return; }
+      this.receiptsAnexados.set(groupSlug, 0);
+      if ((await stat(path)).size < RECEIPTS_COMPACTAR_BYTES) return;
+      try {
+        const resultado = await compactarReceipts(path);
+        logger.info({ group: groupSlug, ...resultado }, 'receipts.jsonl compactado');
+      } catch (err) { logger.warn({ err, group: groupSlug }, 'Falha ao compactar receipts.jsonl.'); }
+
     });
   }
 
