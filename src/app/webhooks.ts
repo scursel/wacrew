@@ -1,6 +1,21 @@
 import { createHmac } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { postPublicUrl } from '../control/safe-url.js';
+
+const MAX_CONCORRENCIA = 8;
+let ativos = 0;
+const fila: Array<() => void> = [];
+async function limitar<T>(fn: () => Promise<T>): Promise<T> {
+  if (ativos >= MAX_CONCORRENCIA) await new Promise<void>((resolve) => fila.push(resolve));
+  else ativos++;
+  try { return await fn(); }
+  finally {
+    const proximo = fila.shift();
+    if (proximo) proximo();
+    else ativos--;
+  }
+}
 
 interface WebhookConfigMinimal {
   id: string;
@@ -51,27 +66,22 @@ export async function dispararWebhookCollector(
 
   const payload = JSON.stringify({ evento, timestamp: new Date().toISOString(), dados });
   await Promise.all(
-    hooks.map(async (wh) => {
+    hooks.map((wh) => limitar(async () => {
       const sig = `sha256=${createHmac('sha256', wh.secret || '')
         .update(payload)
         .digest('hex')}`;
       for (let tentativa = 0; tentativa < 2; tentativa++) {
         try {
-          const res = await fetch(wh.url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Wacrew-Event': evento,
-              'X-Wacrew-Signature-256': sig,
-            },
-            body: payload,
-            signal: AbortSignal.timeout(5000),
-          });
-          if (res.ok || res.status < 500) break;
+          const status = await postPublicUrl(wh.url, payload, {
+            'Content-Type': 'application/json',
+            'X-Wacrew-Event': evento,
+            'X-Wacrew-Signature-256': sig,
+          }, 5000);
+          if (status < 500) break;
         } catch {
           /* ignora erro de entrega */
         }
       }
-    }),
+    })),
   );
 }

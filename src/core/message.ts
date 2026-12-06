@@ -67,6 +67,8 @@ export interface StructuredLocation {
 
 /** Mensagem normalizada (independente do Baileys), pronta para ser processada. */
 export interface InboundMessage {
+  /** Mensagem entregue pelo history sync, não um evento ao vivo. */
+  historico?: boolean;
   /** ID da mensagem (key.id) — usado para dedup. */
   id: string;
   groupJid: string;

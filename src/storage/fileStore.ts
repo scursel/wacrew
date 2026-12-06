@@ -109,10 +109,13 @@ export class FileStore implements MessageStore {
     });
   }
 
-  async saveRecord(groupSlug: string, record: MessageRecord): Promise<void> {
+  async saveRecord(groupSlug: string, record: MessageRecord): Promise<boolean> {
     return serializarArquivo(this.groupDir(groupSlug), async () => {
       const seen = await this.getSeenIds(groupSlug);
-      if (record.id && seen.has(record.id)) return;
+      if (record.id && seen.has(record.id)) return false;
+      const dir = this.groupDir(groupSlug);
+      await mkdir(dir, { recursive: true });
+      await appendFile(join(dir, 'messages.jsonl'), `${JSON.stringify(record)}\n`, 'utf8');
       if (record.id) {
         seen.add(record.id);
         if (seen.size > MAX_SEEN_IDS_PER_GROUP) {
@@ -120,10 +123,8 @@ export class FileStore implements MessageStore {
           if (oldest !== undefined) seen.delete(oldest);
         }
       }
-      const dir = this.groupDir(groupSlug);
-      await mkdir(dir, { recursive: true });
-      await appendFile(join(dir, 'messages.jsonl'), `${JSON.stringify(record)}\n`, 'utf8');
       await appendFile(join(dir, 'log.md'), this.renderMarkdown(record), 'utf8');
+      return true;
     });
   }
 

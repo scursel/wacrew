@@ -196,11 +196,13 @@ function get(
   url: URL,
   blocked: (ip: string) => boolean,
   signal: AbortSignal,
+  post?: { body: string; headers: Record<string, string> },
 ): Promise<IncomingMessage> {
   const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = request(url, {
-      method: 'GET',
+      method: post ? 'POST' : 'GET',
+      headers: post?.headers,
       signal,
       lookup: (hostname, options, cb) => {
         lookupCb(hostname, { ...options, all: true }, (err, addresses) => {
@@ -223,7 +225,7 @@ function get(
       else if (signal.aborted) reject(new DownloadError('download excedeu o tempo limite', 504));
       else reject(new DownloadError(`download falhou: ${err.message}`, 502));
     });
-    req.end();
+    req.end(post?.body);
   });
 }
 
@@ -256,4 +258,18 @@ async function readCapped(
     throw new DownloadError('download interrompido', 502);
   }
   return Buffer.concat(chunks);
+}
+
+/** Envia webhook sem seguir redirects; valida o IP usado pela conexão. */
+export async function postPublicUrl(
+  raw: string, body: string, headers: Record<string, string>, timeoutMs: number,
+): Promise<number> {
+  let url: URL;
+  try { url = parseHttpUrl(raw); }
+  catch (err) { throw new DownloadError(err instanceof Error ? err.message : 'url inválida', 400); }
+  const host = bareHost(url);
+  if (isIP(host) && isBlockedIp(host)) throw new DownloadError('url aponta pra endereço interno/privado', 400);
+  const response = await get(url, isBlockedIp, AbortSignal.timeout(timeoutMs), { body, headers });
+  response.resume();
+  return response.statusCode ?? 0;
 }

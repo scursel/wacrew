@@ -110,9 +110,10 @@ export class Collector {
     };
 
     try {
-      await this.store.saveRecord(slug, record);
+      const gravado = await this.store.saveRecord(slug, record);
+      if (!gravado) return;
       if (!msg.isDirect) this.hooks.onGrupoGravado?.(msg.groupJid);
-      if (this.dataDir) {
+      if (this.dataDir && !msg.historico) {
         void dispararWebhookCollector(
           this.dataDir,
           record.fromMe ? 'message.sent' : 'message.received',

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { assertPublicHttpUrl, downloadPublicUrl, isBlockedIp } from './safe-url';
+import { assertPublicHttpUrl, downloadPublicUrl, isBlockedIp, postPublicUrl } from './safe-url';
 
 describe('isBlockedIp', () => {
   it('bloqueia loopback, privadas, link-local/metadados e CGNAT', () => {
@@ -146,4 +146,8 @@ describe('downloadPublicUrl', () => {
       downloadPublicUrl(`${base}/a`, { maxBytes: 1000, maxRedirects: 2, isBlocked: soLocal }),
     ).rejects.toMatchObject({ status: 502, message: 'redirects demais' });
   });
+});
+
+it('bloqueia POST de webhook para loopback antes de conectar', async () => {
+  await expect(postPublicUrl('http://127.0.0.1:1234/', '{}', {}, 1000)).rejects.toMatchObject({ status: 400 });
 });

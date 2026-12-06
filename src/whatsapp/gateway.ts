@@ -1430,6 +1430,7 @@ export class BaileysGateway implements WhatsAppGateway {
       if (mapped)
         this.emitMessageDeduped({
           ...mapped,
+          historico: true,
           conversationSlug: this.canonicalSlug(jid, wa.key.remoteJidAlt),
         });
     }
