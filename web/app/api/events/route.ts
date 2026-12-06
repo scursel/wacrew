@@ -75,12 +75,19 @@ export async function GET(req: Request) {
 
   const enc = new TextEncoder();
   let handle: StreamHandle | null = null;
+  let fechado = false;
+  let fechar = () => {
+    if (fechado) return;
+    fechado = true;
+    req.signal.removeEventListener('abort', fechar);
+    handle?.close();
+  };
   const stream = new ReadableStream({
     start(controller) {
-      let fechado = false;
-      const fechar = () => {
+      fechar = () => {
         if (fechado) return;
         fechado = true;
+        req.signal.removeEventListener('abort', fechar);
         handle?.close();
         try {
           controller.close();
@@ -90,10 +97,13 @@ export async function GET(req: Request) {
       };
       const descobrirSlugs = modoTodos
         ? async () => {
-            const entries = await readdir(DATA_DIR, { withFileTypes: true }).catch(() => []);
+            const [entries, t] = await Promise.all([
+              readdir(DATA_DIR, { withFileTypes: true }).catch(() => []),
+              readTriage(),
+            ]);
             const out: string[] = [];
             for (const e of entries) {
-              if (!e.isDirectory() || e.name.startsWith('.')) continue;
+              if (!e.isDirectory() || e.name.startsWith('.') || t.muted[e.name]) continue;
               try {
                 safeDataPath(e.name, 'messages.jsonl');
                 out.push(e.name);
@@ -116,17 +126,18 @@ export async function GET(req: Request) {
           descobrirSlugs,
         },
         (frame) => {
-        if (fechado) return;
-        try {
-          controller.enqueue(enc.encode(frame));
-        } catch {
-          fechar();
-        }
-      });
+          if (fechado) return;
+          try {
+            controller.enqueue(enc.encode(frame));
+          } catch {
+            fechar();
+          }
+        },
+      );
       req.signal.addEventListener('abort', fechar);
     },
     cancel() {
-      handle?.close();
+      fechar();
     },
   });
 
