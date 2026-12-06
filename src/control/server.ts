@@ -133,16 +133,30 @@ function parseOutboundMedia(
   if (dataDir) {
     const oculto = (root: string, target: string) => {
       const rel = relative(root, target);
-      return rel !== '' && !rel.startsWith(`..${sep}`) && rel !== '..' &&
-        rel.split(sep).some((part) => part.startsWith('.'));
+      return (
+        rel !== '' &&
+        !rel.startsWith(`..${sep}`) &&
+        rel !== '..' &&
+        rel.split(sep).some((part) => part.startsWith('.'))
+      );
     };
     if (oculto(dataDir, resolve(path)) || oculto(realpathSync(dataDir), realpathSync(path))) {
       return { error: 'arquivos ocultos do diretório de dados não são permitidos' };
     }
   }
-  if (!isWithin(realpathSync(path), allowedDirs.map((dir) => {
-    try { return realpathSync(dir); } catch { return dir; }
-  }))) return { error: 'path fora do diretório permitido' };
+  if (
+    !isWithin(
+      realpathSync(path),
+      allowedDirs.map((dir) => {
+        try {
+          return realpathSync(dir);
+        } catch {
+          return dir;
+        }
+      }),
+    )
+  )
+    return { error: 'path fora do diretório permitido' };
   switch (kind) {
     case 'image':
       return { media: { kind: 'image', path, caption } };
@@ -557,6 +571,7 @@ export function startControlServer(
             });
             return;
           }
+          const destino = await resolverJid(jid);
           let buffer: Buffer;
           try {
             buffer = await downloadPublicUrl(url, { maxBytes: MAX_MEDIA_URL_BYTES });
@@ -565,10 +580,14 @@ export function startControlServer(
             else throw e;
             return;
           }
-          const destino = await resolverJid(jid);
           if (!passaAntiFlood({ jid: destino.jid, regime: 'automacao', texto: caption })) return;
           const reserva = randomUUID();
-          antiFlood?.registrar({ jid: destino.jid, regime: 'automacao', citou: false, ticket: reserva });
+          antiFlood?.registrar({
+            jid: destino.jid,
+            regime: 'automacao',
+            citou: false,
+            ticket: reserva,
+          });
           const tmpPath = resolve(tmpdir(), `wac-${slugify(fileName ?? 'anexo')}-${randomUUID()}`);
           try {
             await writeFile(tmpPath, buffer);
@@ -648,33 +667,46 @@ export function startControlServer(
           }
           const regime: Regime = metaDoCorpo(body) ? 'painel' : 'automacao';
           const citar = typeof body.citar === 'string' && body.citar ? body.citar : undefined;
-          const substituido = humano ? fila?.listar().find((t) => t.jid === jid && t.enviados === 0)?.id : undefined;
-          if (!passaAntiFlood({ jid, regime, texto: text, citar, slug, ignorarTicket: substituido })) return;
-          if (humano && !fila) { json(503, { error: 'fila de entregas indisponível' }); return; }
+          const substituido = humano
+            ? fila?.listar().find((t) => t.jid === jid && t.enviados === 0)?.id
+            : undefined;
+          if (
+            !passaAntiFlood({ jid, regime, texto: text, citar, slug, ignorarTicket: substituido })
+          )
+            return;
+          if (humano && !fila) {
+            json(503, { error: 'fila de entregas indisponível' });
+            return;
+          }
           const reserva = randomUUID();
           antiFlood?.registrar({ jid, regime, citou: !!citar, ticket: reserva });
           if (humano && fila) {
             const urgencia =
               body.urgencia === 'agora' || body.urgencia === 'calma' ? body.urgencia : 'normal';
-            const { ticket, descartados, ...substituicao } = await fila.enfileirar({
-              jid,
-              slug,
-              texto: text,
-              origem: 'api',
-              urgencia,
-              typos: typos === true,
-              umBalao: umBalao === true,
-              ...(baloes.length ? { baloes } : {}),
-              ...(Array.isArray(mentions) && mentions.length ? { mentions } : {}),
-              ...(typeof body.citar === 'string' && body.citar ? { citar: body.citar } : {}),
-              ...(typeof body.decorrido_s === 'number' ? { decorrido_s: body.decorrido_s } : {}),
-              ...(typeof body.latenciaMaxima_s === 'number'
-                ? { latenciaMaxima_s: body.latenciaMaxima_s }
-                : {}),
-              ...(typeof body.tempoHumano_s === 'number' && body.tempoHumano_s >= 0
-                ? { tempoHumano_s: body.tempoHumano_s }
-                : {}),
-            }).catch((err) => { antiFlood?.estornar(reserva); throw err; });
+            const { ticket, descartados, ...substituicao } = await fila
+              .enfileirar({
+                jid,
+                slug,
+                texto: text,
+                origem: 'api',
+                urgencia,
+                typos: typos === true,
+                umBalao: umBalao === true,
+                ...(baloes.length ? { baloes } : {}),
+                ...(Array.isArray(mentions) && mentions.length ? { mentions } : {}),
+                ...(typeof body.citar === 'string' && body.citar ? { citar: body.citar } : {}),
+                ...(typeof body.decorrido_s === 'number' ? { decorrido_s: body.decorrido_s } : {}),
+                ...(typeof body.latenciaMaxima_s === 'number'
+                  ? { latenciaMaxima_s: body.latenciaMaxima_s }
+                  : {}),
+                ...(typeof body.tempoHumano_s === 'number' && body.tempoHumano_s >= 0
+                  ? { tempoHumano_s: body.tempoHumano_s }
+                  : {}),
+              })
+              .catch((err) => {
+                antiFlood?.estornar(reserva);
+                throw err;
+              });
             antiFlood?.estornar(reserva);
             if (substituido) antiFlood?.estornar(substituido);
             antiFlood?.registrar({ jid, regime, citou: !!citar, ticket: ticket.id });
@@ -705,13 +737,18 @@ export function startControlServer(
             });
             return;
           }
-          await gateway.sendText(
-            jid,
-            text,
-            Array.isArray(mentions) ? mentions : undefined,
-            metaDoCorpo(body),
-            typeof body.citar === 'string' && body.citar ? body.citar : undefined,
-          ).catch((err) => { antiFlood?.estornar(reserva); throw err; });
+          await gateway
+            .sendText(
+              jid,
+              text,
+              Array.isArray(mentions) ? mentions : undefined,
+              metaDoCorpo(body),
+              typeof body.citar === 'string' && body.citar ? body.citar : undefined,
+            )
+            .catch((err) => {
+              antiFlood?.estornar(reserva);
+              throw err;
+            });
           logger.info({ jid }, '📤 Mensagem enviada via API de controle.');
           json(200, { ok: true });
         })
@@ -826,17 +863,35 @@ export function startControlServer(
           const bodyMedia = parsed as SendMediaBody;
           const destino = await resolverJid(bodyMedia.jid as string);
           const regimeMidia: Regime = metaDoCorpo(bodyMedia) ? 'painel' : 'automacao';
-          if (!passaAntiFlood({ jid: destino.jid, regime: regimeMidia, texto: bodyMedia.caption, citar: bodyMedia.quotedId })) return;
+          if (
+            !passaAntiFlood({
+              jid: destino.jid,
+              regime: regimeMidia,
+              texto: bodyMedia.caption,
+              citar: bodyMedia.quotedId,
+            })
+          )
+            return;
           const reserva = randomUUID();
-          antiFlood?.registrar({ jid: destino.jid, regime: regimeMidia, citou: !!bodyMedia.quotedId, ticket: reserva });
-          await gateway.sendMedia(
-            destino.jid,
-            media,
-            metaDoCorpo(bodyMedia),
-            typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
-              ? bodyMedia.quotedId
-              : undefined,
-          ).catch((err) => { antiFlood?.estornar(reserva); throw err; });
+          antiFlood?.registrar({
+            jid: destino.jid,
+            regime: regimeMidia,
+            citou: !!bodyMedia.quotedId,
+            ticket: reserva,
+          });
+          await gateway
+            .sendMedia(
+              destino.jid,
+              media,
+              metaDoCorpo(bodyMedia),
+              typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
+                ? bodyMedia.quotedId
+                : undefined,
+            )
+            .catch((err) => {
+              antiFlood?.estornar(reserva);
+              throw err;
+            });
           logger.info({ kind: media.kind }, '📎 Mídia enviada via API de controle.');
           json(200, {
             ok: true,

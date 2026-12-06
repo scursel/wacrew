@@ -98,7 +98,10 @@ export class ChatStateStore {
 
   /** Grava o sidecar atomicamente (tmp + rename) se houver mudanças pendentes. */
   async flush(): Promise<void> {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      await serializarArquivo(this.path, async () => {});
+      return;
+    }
     this.dirty = false;
     try {
       const snapshot = this.snapshot();

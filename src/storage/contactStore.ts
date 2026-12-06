@@ -99,16 +99,22 @@ export class ContactStore {
     if (lidKey && lidKey !== key) {
       const old = this.people.get(lidKey);
       if (old) {
-        if (!entry.name || (old.name && isMeaningfulName(old.name) && !isMeaningfulName(entry.name))) entry.name = old.name;
+        if (
+          !entry.name ||
+          (old.name && isMeaningfulName(old.name) && !isMeaningfulName(entry.name))
+        )
+          entry.name = old.name;
         entry.phone ??= old.phone;
         entry.lid ??= old.lid;
         this.people.delete(lidKey);
-        for (const [alias, value] of this.aliasToKey) if (value === lidKey) this.aliasToKey.set(alias, key);
+        for (const [alias, value] of this.aliasToKey)
+          if (value === lidKey) this.aliasToKey.set(alias, key);
       }
     }
     if (phone) entry.phone = phone;
     if (lid) entry.lid = lid;
-    if (name && (!entry.name || (isMeaningfulName(name) && !isMeaningfulName(entry.name)))) entry.name = name;
+    if (name && (!entry.name || (isMeaningfulName(name) && !isMeaningfulName(entry.name))))
+      entry.name = name;
     this.people.set(key, entry);
     if (entry.phone) this.aliasToKey.set(entry.phone, key);
     if (entry.lid) this.aliasToKey.set(entry.lid, key);
@@ -189,7 +195,10 @@ export class ContactStore {
 
   /** Grava o sidecar atomicamente (tmp + rename) se houver mudanças. */
   async flush(): Promise<void> {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      await serializarArquivo(this.path, async () => {});
+      return;
+    }
     this.dirty = false;
     try {
       const snapshot = this.snapshot();

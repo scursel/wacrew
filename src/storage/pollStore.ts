@@ -82,7 +82,10 @@ export class PollStore {
 
   /** Grava o sidecar atomicamente (tmp + rename) se houver mudanças. */
   async flush(): Promise<void> {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      await serializarArquivo(this.path, async () => {});
+      return;
+    }
     this.dirty = false;
     try {
       const polls: Record<string, PollEntry> = {};

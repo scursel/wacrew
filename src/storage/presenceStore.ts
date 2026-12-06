@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { serializarArquivo, writeJsonAtomicNode } from './atomic.js';
 import type { PresenceState } from '../core/message.js';
+import { serializarArquivo, writeJsonAtomicNode } from './atomic.js';
 
 /**
  * Sidecar volátil de PRESENÇA, persistido como JSON em `<DATA_DIR>/.presence.json`.
@@ -93,7 +93,10 @@ export class PresenceStore {
 
   /** Grava o sidecar atomicamente (tmp + rename) se houver mudanças. */
   async flush(): Promise<void> {
-    if (!this.dirty) return;
+    if (!this.dirty) {
+      await serializarArquivo(this.path, async () => {});
+      return;
+    }
     this.dirty = false;
     try {
       const snapshot = this.snapshot();
