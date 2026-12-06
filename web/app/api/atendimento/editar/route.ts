@@ -26,6 +26,7 @@ export async function POST(req: Request) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid, msgId, text: assinado }),
+      signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     if (!res) return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };

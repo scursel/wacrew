@@ -89,7 +89,10 @@ export async function POST(req: Request) {
     const data = (await res.json()) as Record<string, unknown> & { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       return NextResponse.json(
-        { error: data.error ?? "falha no envio" },
+        {
+          error: data.error ?? "falha no envio",
+          ...(data.anti_flood ? { anti_flood: data.anti_flood } : {}),
+        },
         { status: res.status || 502 },
       );
     }

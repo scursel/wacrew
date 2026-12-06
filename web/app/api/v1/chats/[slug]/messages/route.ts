@@ -8,6 +8,7 @@ import {
   rota,
   slugValido,
 } from "@/lib/api-v1";
+import { erroAntiFlood } from "@/lib/anti-flood-feedback";
 import { readGroupMessages } from "@/lib/data";
 import { dsSend, dsTriage } from "@/lib/data-source";
 import { CONTROL_URL } from "@/lib/paths";
@@ -94,10 +95,12 @@ export const POST = rota("write", async ({ req }) => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jid, url, kind, fileName, caption }),
+      signal: AbortSignal.timeout(30_000),
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
-      throw new ErroApi("internal", data.error ?? "falha ao enviar mídia");
+      const message = data.error ?? "falha ao enviar mídia";
+      throw erroAntiFlood(res.status, data, message) ?? new ErroApi("internal", message);
     }
     return respostaOk({ slug, jid, mode, sent: "media" });
   }

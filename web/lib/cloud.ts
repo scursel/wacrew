@@ -1,5 +1,6 @@
 // Acesso READ-ONLY à instância da nuvem (sync de texto + mídia sob demanda).
 
+import { erroAntiFlood } from './anti-flood-feedback';
 import { contaAtiva } from './contas';
 
 /** Base da nuvem (sem barra final). Lida NA HORA da chamada, não no carregamento do
@@ -51,14 +52,10 @@ export async function cloudJson<T>(path: string): Promise<T> {
  * houver — senão só o status. Sem isso, o "HTTP 400" chega ao operador sem a causa
  * (ex.: "arquivo não encontrado"). */
 async function cloudHttpError(path: string, res: Response): Promise<Error> {
-  let detail = '';
-  try {
-    const j = (await res.json()) as { error?: unknown };
-    if (typeof j?.error === 'string' && j.error) detail = `: ${j.error}`;
-  } catch {
-    // corpo não-JSON — fica só com o status
-  }
-  return new Error(`nuvem ${path} -> HTTP ${res.status}${detail}`);
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const detail = typeof body?.error === 'string' && body.error ? `: ${body.error}` : '';
+  const message = `nuvem ${path} -> HTTP ${res.status}${detail}`;
+  return erroAntiFlood(res.status, body, message) ?? new Error(message);
 }
 
 /** POST autenticado com corpo JSON. cloudFetch é GET-only, então fazemos aqui o

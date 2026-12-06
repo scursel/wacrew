@@ -1,5 +1,7 @@
+import { createReadStream } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { createInterface } from 'node:readline';
 import { readGroupsConfig } from './config';
 import { buildContacts, type Contacts, displayNameOf, numberFromJid } from './contacts';
 import { CHATS_FILE, DATA_DIR, safeDataPath } from './paths';
@@ -478,7 +480,9 @@ async function readReactions(slug: string): Promise<Map<string, ReactionView[]>>
 
   // dedup por (alvo, reagente): a última linha vence (cobre troca/remoção).
   const latest = new Map<string, ReactionRecord>();
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -506,7 +510,9 @@ async function readReceipts(
   const byTarget = new Map<string, ReceiptView>();
   if (!(await exists(path))) return byTarget;
 
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -638,7 +644,9 @@ async function readEdits(slug: string): Promise<Map<string, EditRecord>> {
   const path = safeDataPath(slug, 'edits.jsonl');
   const byTarget = new Map<string, EditRecord>();
   if (!(await exists(path))) return byTarget;
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -656,7 +664,9 @@ async function readDeletes(slug: string): Promise<Set<string>> {
   const path = safeDataPath(slug, 'deletes.jsonl');
   const ids = new Set<string>();
   if (!(await exists(path))) return ids;
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -681,7 +691,9 @@ async function readCalls(
   const path = safeDataPath(slug, 'calls.jsonl');
   if (!(await exists(path))) return [];
   const byId = new Map<string, CallRecord>();
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {

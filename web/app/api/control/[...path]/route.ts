@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { igualSeguro } from "@/lib/equipe/autenticar";
 import { CONTROL_URL } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -36,7 +37,7 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
       { status: 503 },
     );
   }
-  if (req.headers.get("authorization") !== `Bearer ${token}`) {
+  if (!igualSeguro(req.headers.get("authorization") ?? "", `Bearer ${token}`)) {
     return NextResponse.json({ error: "não autorizado" }, { status: 401 });
   }
   const route = path.join("/");
@@ -55,6 +56,7 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
     method: req.method,
     headers: { "content-type": "application/json" },
     body: req.method === "GET" ? undefined : await req.text(),
+    signal: AbortSignal.timeout(15_000),
   });
   const body = (await upstream.json().catch(() => ({ error: "resposta inválida" }))) as unknown;
   return NextResponse.json(body, { status: upstream.status });

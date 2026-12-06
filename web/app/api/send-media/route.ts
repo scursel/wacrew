@@ -84,6 +84,7 @@ export async function POST(req: Request) {
         ...(typeof quotedId === "string" && quotedId ? { quotedId } : {}),
         ...(meta ?? {}),
       }),
+      signal: AbortSignal.timeout(15_000),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {

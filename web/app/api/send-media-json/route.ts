@@ -63,8 +63,12 @@ export async function POST(req: Request) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid, kind, path: abs, caption, fileName, mimetype }),
+      signal: AbortSignal.timeout(15_000),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
+    const data = (await res.json()) as { ok?: boolean; error?: string; anti_flood?: unknown };
+    if (res.status === 429 && data.anti_flood) {
+      return NextResponse.json({ error: data.error ?? "envio recusado", anti_flood: data.anti_flood }, { status: 429 });
+    }
     if (!res.ok || !data.ok) {
       return NextResponse.json({ error: data.error ?? "falha no envio" }, { status: 500 });
     }
