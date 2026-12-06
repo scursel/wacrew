@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FilaEnvio } from './fila';
+import { RecusaEnvio } from './fila-core';
 import type { Passo } from './plano';
 
 const JID = '5511000000001@s.whatsapp.net';
@@ -80,6 +81,29 @@ afterEach(async () => {
 });
 
 describe('FilaEnvio', () => {
+  it('revalida a proteção imediatamente antes de entregar um ticket', async () => {
+    const { gw, log } = gatewayFalso();
+    const f = await FilaEnvio.carregar({
+      dataDir,
+      gateway: gw,
+      conectado: () => true,
+      rng: () => 0.5,
+      antesDeEntregar: () => {
+        throw new RecusaEnvio('anti-flood recusou');
+      },
+    });
+    const { ticket } = await f.enfileirar({
+      jid: JID,
+      texto: 'oi',
+      origem: 'mcp',
+      urgencia: 'agora',
+    });
+    await avancar(6000);
+    expect(log).not.toContain('entregar');
+    expect(f.status({ ticket: ticket.id })?.estado).toBe('interrompido');
+    await f.parar();
+  });
+
   it('enfileira, lê no lerEm, entrega no entregarEm, emite eventos e persiste', async () => {
     const { gw, log } = gatewayFalso();
     const f = await fila(gw);

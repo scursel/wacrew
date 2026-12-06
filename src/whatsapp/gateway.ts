@@ -448,7 +448,9 @@ export class BaileysGateway implements WhatsAppGateway {
     this.lastIncomingKey.clear();
     this.recebidasRecentes.clear();
     this.enviadasRecentes.clear();
-    this.groupsReady = new Promise<void>((resolve) => { this.markGroupsReady = resolve; });
+    this.groupsReady = new Promise<void>((resolve) => {
+      this.markGroupsReady = resolve;
+    });
   }
 
   /** Jid normalizado da PRÓPRIA conta (chat "você mesmo") — null sem sessão. */
@@ -647,9 +649,7 @@ export class BaileysGateway implements WhatsAppGateway {
               break;
             }
             try {
-              const quoted = passo.citar
-                ? this.recebidasRecentes.get(jid)?.find((m) => m.key.id === passo.citar)
-                : undefined;
+              const quoted = this.resolveQuoted(jid, passo.citar);
               const sent = await this.enviarBalao(jid, passo.texto, quoted, signal, passo.mentions);
               if (!sent) {
                 cancelado = true;

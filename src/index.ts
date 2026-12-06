@@ -19,9 +19,9 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { AntiFlood } from './app/anti-flood.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
-import { AntiFlood } from './app/anti-flood.js';
 import { Collector } from './app/collector.js';
 import { Despacho } from './app/despacho.js';
 import { githubIssues } from './app/github-issues.js';
@@ -33,6 +33,7 @@ import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
 import type { GroupInfo } from './core/message.js';
 import { FilaEnvio } from './humano/fila.js';
+import { RecusaEnvio } from './humano/fila-core.js';
 import { logger } from './logger.js';
 import { AncorasGruposStore } from './storage/ancorasGruposStore.js';
 import { FileStore } from './storage/fileStore.js';
@@ -70,11 +71,39 @@ async function main(): Promise<void> {
     void status.setConnection(s.connection, s.qr, s.pairingCode);
   });
 
+  const antiFlood = new AntiFlood({
+    dataDir: env.DATA_DIR,
+    selfJid: () => gateway.selfJid(),
+    sendText: (jid, text) => gateway.sendText(jid, text),
+  });
+
   // Fila de entregas humanizadas: tickets com latência humana, retomados no boot.
   const fila = await FilaEnvio.carregar({
     dataDir: env.DATA_DIR,
     gateway,
     conectado: () => conectado,
+    antesDeEntregar: (ticket) => {
+      const pedido = {
+        jid: ticket.jid,
+        regime: 'automacao' as const,
+        citar: ticket.opts.citar,
+        slug: ticket.slug,
+        texto: ticket.texto,
+        ignorarTicket: ticket.id,
+      };
+      const decisao = antiFlood.verificar(pedido);
+      if (!decisao.ok) {
+        antiFlood.estornar(ticket.id);
+        throw new RecusaEnvio(`anti-flood (${decisao.regra}): ${decisao.mensagem}`);
+      }
+      antiFlood.estornar(ticket.id);
+      antiFlood.registrar({
+        jid: ticket.jid,
+        regime: 'automacao',
+        citou: !!ticket.opts.citar,
+        ticket: ticket.id,
+      });
+    },
   });
   fila.on('entrega', (t) => {
     if (t.estado === 'interrompido') {
@@ -174,15 +203,12 @@ async function main(): Promise<void> {
     void refreshAvatars(gateway, collector, groupConfig, groups);
   });
 
-  const antiFlood = new AntiFlood({
-    dataDir: env.DATA_DIR,
-    selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => gateway.sendText(jid, text),
-  });
-
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
-    if (!msg.historico) { antiFlood.observar(msg); void antiFlood.onMensagem(msg); }
+    if (!msg.historico) {
+      antiFlood.observar(msg);
+      void antiFlood.onMensagem(msg);
+    }
     void collector.handle(msg);
     void despacho.onMensagem(msg);
     fila.aoMensagem(msg);
@@ -226,8 +252,26 @@ async function main(): Promise<void> {
   });
 
   watchGroupsConfig(env.GROUPS_CONFIG, groupConfig, status, backfillGrupos);
-  const server = startControlServer(gateway, env.CONTROL_PORT, [env.DATA_DIR, tmpdir()], reconciler, radar, fila, antiFlood);
-  registerShutdown(gateway, despacho, fila, backfillGrupos, reconciler, radar, presence, server, antiFlood);
+  const server = startControlServer(
+    gateway,
+    env.CONTROL_PORT,
+    [env.DATA_DIR, tmpdir()],
+    reconciler,
+    radar,
+    fila,
+    antiFlood,
+  );
+  registerShutdown(
+    gateway,
+    despacho,
+    fila,
+    backfillGrupos,
+    reconciler,
+    radar,
+    presence,
+    server,
+    antiFlood,
+  );
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
