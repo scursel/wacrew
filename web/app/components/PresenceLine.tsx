@@ -53,7 +53,10 @@ export function PresenceLine({
       }
     }
     void poll();
-    const id = setInterval(poll, 5000);
+    // Aba escondida não pergunta presença; ao voltar, o próximo tique já atualiza.
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible") void poll();
+    }, 5000);
     return () => {
       alive = false;
       clearInterval(id);
