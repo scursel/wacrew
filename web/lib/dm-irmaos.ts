@@ -51,6 +51,14 @@ export function slugCanonicoDm(irmaos: string[], c: Contacts): string {
   return [...irmaos].sort()[0] ?? '';
 }
 
+/**
+ * Modo autônomo da conversa: vale se estiver ligado em qualquer irmão. A DM partida
+ * (telefone × LID) pode ter gravado o autônomo só num dos lados.
+ */
+export function autonomoDosIrmaos(autonomo: Record<string, boolean | undefined>, irmaos: readonly string[]): boolean {
+  return irmaos.some((s) => Boolean(autonomo[s]));
+}
+
 /** Junta várias listas por id (sem duplicar) e ordena por timestamp. */
 export function fundirMensagens<T extends Pick<MessageView, 'id' | 'timestamp'>>(listas: T[][]): T[] {
   const porId = new Map<string, T>();

@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
 import { atribuicaoDaConversaAberta, conversasDaRequisicao, quemOlhaACaixa } from "@/lib/caixa-dados";
 import { conversationName, readGroupRecords } from "@/lib/data";
-import { fundirMensagens } from "@/lib/dm-irmaos";
+import { autonomoDosIrmaos, fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
 import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
 import { dadosDoPainel } from "@/lib/painel-cliente";
@@ -37,7 +37,7 @@ export default async function GroupPage({
   const groupName = conversationName(slug, messages.at(-1)?.group ?? slug, messages);
   const g = groups.find((x) => x.slug === slug) ?? groups.find((x) => x.slug === canonico);
   const painel = await dadosDoPainel(
-    { slug: canonico, nome: g?.name ?? groupName, avatarPath: g?.avatarPath ?? null, registros },
+    { slug: canonico, nome: g?.name ?? groupName, avatarPath: g?.avatarPath ?? null, registros, irmaos },
     triage,
   );
   // A atribuição mora no slug canônico (DM partida em telefone × LID é uma conversa só).
@@ -60,6 +60,7 @@ export default async function GroupPage({
       resolvida={await estaResolvida(irmaos, triage.resolved, registros)}
       lastSeenInicial={triage.lastSeen[canonico] ?? triage.lastSeen[slug] ?? null}
       snoozedUntilInicial={triage.snoozedUntil[canonico] ?? triage.snoozedUntil[slug] ?? null}
+      autonomoInicial={autonomoDosIrmaos(triage.autonomo, irmaos)}
     />
   );
 }
