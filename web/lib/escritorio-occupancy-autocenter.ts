@@ -131,11 +131,44 @@ export interface EntradaPlano {
   tileEsperaAtual: Map<string, { col: number; row: number }>;
 }
 
+export function tilesAlcancaveis(
+  startCol: number,
+  startRow: number,
+  tileMap: TileType[][],
+  blocked: Set<string>,
+): Set<string> {
+  const visited = new Set<string>();
+  const startKey = `${startCol},${startRow}`;
+  visited.add(startKey);
+  const queue: Array<{ col: number; row: number }> = [{ col: startCol, row: startRow }];
+  let head = 0;
+  const dirs = [
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+  ];
+  while (head < queue.length) {
+    const cur = queue[head++]!;
+    for (const [dc, dr] of dirs) {
+      const nc = cur.col + dc;
+      const nr = cur.row + dr;
+      const key = `${nc},${nr}`;
+      if (visited.has(key)) continue;
+      if (!isWalkable(nc, nr, tileMap, blocked)) continue;
+      visited.add(key);
+      queue.push({ col: nc, row: nr });
+    }
+  }
+  return visited;
+}
+
 export function tilesEsperaZona(
   zona: ZonaAssento,
   tileMap: TileType[][],
   blocked: Set<string>,
   seatTiles: Set<string>,
+  alcancaveis?: Set<string>,
 ): Array<{ col: number; row: number }> {
   const bbox = AUTOCENTER_ZONA_BBOX[zona as ZonaAutocenterBbox];
   const { c0, r0, w, h } = bbox;
@@ -145,6 +178,7 @@ export function tilesEsperaZona(
       if (tileNaOficina(c, r)) continue;
       const key = `${c},${r}`;
       if (seatTiles.has(key)) continue;
+      if (alcancaveis && !alcancaveis.has(key)) continue;
       if (!isWalkable(c, r, tileMap, blocked)) continue;
       out.push({ col: c, row: r });
     }
@@ -477,11 +511,14 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
   for (const seat of os.seats.values()) {
     seatTiles.add(`${seat.seatCol},${seat.seatRow}`);
   }
+  const alcancaveis = door
+    ? tilesAlcancaveis(door.col, door.row, os.tileMap, os.blockedTiles)
+    : undefined;
   const tilesEspera: Record<ZonaAssento, Array<{ col: number; row: number }>> = {
-    recepcao: tilesEsperaZona('recepcao', os.tileMap, os.blockedTiles, seatTiles),
-    vendas: tilesEsperaZona('vendas', os.tileMap, os.blockedTiles, seatTiles),
-    financeiro: tilesEsperaZona('financeiro', os.tileMap, os.blockedTiles, seatTiles),
-    outros: tilesEsperaZona('outros', os.tileMap, os.blockedTiles, seatTiles),
+    recepcao: tilesEsperaZona('recepcao', os.tileMap, os.blockedTiles, seatTiles, alcancaveis),
+    vendas: tilesEsperaZona('vendas', os.tileMap, os.blockedTiles, seatTiles, alcancaveis),
+    financeiro: tilesEsperaZona('financeiro', os.tileMap, os.blockedTiles, seatTiles, alcancaveis),
+    outros: tilesEsperaZona('outros', os.tileMap, os.blockedTiles, seatTiles, alcancaveis),
   };
 
   const plano = planejarOcupacaoAutocenter({
@@ -595,14 +632,22 @@ export function syncAutocenterOccupancy<C extends PersonagemOcupacao>(
       ch.dir = seat.facingDir;
       return;
     }
-    const path = findPath(
-      ch.tileCol,
-      ch.tileRow,
-      seat.seatCol,
-      seat.seatRow,
-      os.tileMap,
-      os.blockedTiles,
-    );
+    const seatKey = `${seat.seatCol},${seat.seatRow}`;
+    const wasBlocked = os.blockedTiles.has(seatKey);
+    if (wasBlocked) os.blockedTiles.delete(seatKey);
+    let path: Array<{ col: number; row: number }>;
+    try {
+      path = findPath(
+        ch.tileCol,
+        ch.tileRow,
+        seat.seatCol,
+        seat.seatRow,
+        os.tileMap,
+        os.blockedTiles,
+      );
+    } finally {
+      if (wasBlocked) os.blockedTiles.add(seatKey);
+    }
     if (path.length > 0) {
       ch.path = path;
       ch.moveProgress = 0;

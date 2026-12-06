@@ -81,6 +81,11 @@ export class OfficeState {
     this.tileMap = layoutToTileMap(this.layout);
     this.seats = layoutToSeats(this.layout.furniture);
     this.blockedTiles = getBlockedTiles(this.layout.furniture);
+    if (layoutPareceAutocenter(this.layout)) {
+      for (const t of tilesNaOficina()) {
+        this.blockedTiles.add(`${t.col},${t.row}`);
+      }
+    }
     this.furniture = layoutToFurnitureInstances(this.layout.furniture);
     this.walkableTiles = getWalkableTiles(this.tileMap, this.blockedTiles);
     this.spawnLeader();
@@ -901,8 +906,17 @@ export class OfficeState {
       }
 
       // Temporarily unblock own seat so character can pathfind to it
+      const noTypeWithoutSeat = layoutPareceAutocenter(this.layout);
       this.withOwnSeatUnblocked(ch, () =>
-        updateCharacter(ch, dt, this.walkableTiles, this.seats, this.tileMap, this.blockedTiles),
+        updateCharacter(
+          ch,
+          dt,
+          this.walkableTiles,
+          this.seats,
+          this.tileMap,
+          this.blockedTiles,
+          noTypeWithoutSeat,
+        ),
       );
 
       // Tick bubble timer for waiting bubbles

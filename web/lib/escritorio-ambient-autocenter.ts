@@ -23,15 +23,14 @@ const MECANICO_VEL_PX_S = 36;
 const MECANICO_FRAME_S = 0.15;
 const CARRO_VEL_PX_S = 28;
 
-/** Tiles decorativos na oficina — só camada ambient, sem `findPath` do cliente. */
+/** Tiles decorativos na oficina — só camada ambient, fora da pista do carro (rows 22..25). */
 const MECANICO_TILES: Array<{ col: number; row: number }> = [
   { col: 35, row: 20 },
-  { col: 38, row: 22 },
-  { col: 42, row: 18 },
-  { col: 46, row: 22 },
-  { col: 40, row: 26 },
-  { col: 37, row: 24 },
-  { col: 44, row: 24 },
+  { col: 38, row: 20 },
+  { col: 41, row: 20 },
+  { col: 44, row: 20 },
+  { col: 37, row: 19 },
+  { col: 41, row: 19 },
 ];
 
 export function intervaloTrocaCorMs(aleatorio: () => number): number {
@@ -123,7 +122,7 @@ export function criarEstadoAmbient(
   const waypoints = extrairWaypoints(layout.furniture);
   if (waypoints.length < 2) return null;
 
-  const ini0 = centroTile(37, 22);
+  const ini0 = centroTile(35, 20);
   const ini1 = centroTile(44, 20);
   const alvo0 = escolherAlvoMecanico(ini0, aleatorio);
   const alvo1 = escolherAlvoMecanico(ini1, aleatorio);
@@ -168,6 +167,7 @@ export interface SnapshotCarroAmbient {
   x: number;
   y: number;
   zY: number;
+  dir: Direction;
 }
 
 export interface SnapshotMecanicoAmbient {
@@ -184,7 +184,11 @@ export interface SnapshotAmbientAutocenter {
   mecanicos: SnapshotMecanicoAmbient[];
 }
 
-function posicaoCarro(estado: EstadoAmbientAutocenter): { x: number; y: number } {
+function posicaoCarro(estado: EstadoAmbientAutocenter): {
+  x: number;
+  y: number;
+  dir: Direction;
+} {
   const wps = estado.waypoints;
   const a = wps[estado.segIdx]!;
   const b = wps[(estado.segIdx + 1) % wps.length]!;
@@ -194,6 +198,7 @@ function posicaoCarro(estado: EstadoAmbientAutocenter): { x: number; y: number }
   return {
     x: ca.x + (cb.x - ca.x) * t,
     y: ca.y + (cb.y - ca.y) * t,
+    dir: dirEntre(ca.x, ca.y, cb.x, cb.y),
   };
 }
 
@@ -207,6 +212,7 @@ export function snapshotAmbient(estado: EstadoAmbientAutocenter): SnapshotAmbien
       x,
       y,
       zY: y + VEICULO_ALTURA_PX,
+      dir: pos.dir,
     },
     mecanicos: estado.mecanicos.map((m) => ({
       palette: m.palette,

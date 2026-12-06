@@ -3,7 +3,7 @@ import { getCatalogEntry } from '../layout/furnitureCatalog';
 import { getCachedSprite } from '../sprites/spriteCache';
 import { getCharacterSprites } from '../sprites/spriteData';
 import type { Character } from '../types';
-import { CharacterState } from '../types';
+import { CharacterState, Direction } from '../types';
 import { getCharacterSprite } from './characters';
 
 export interface ZDrawableAmbient {
@@ -70,10 +70,19 @@ export function drawablesAmbientAutocenter(
     const cached = getCachedSprite(carEntry.sprite, zoom);
     const fx = Math.round(offsetX + snapshot.carro.x * zoom);
     const fy = Math.round(offsetY + snapshot.carro.y * zoom);
+    const flipX = snapshot.carro.dir === Direction.LEFT;
     out.push({
       zY: snapshot.carro.zY,
       draw: (ctx) => {
-        ctx.drawImage(cached, fx, fy);
+        if (flipX) {
+          ctx.save();
+          ctx.translate(fx + cached.width, fy);
+          ctx.scale(-1, 1);
+          ctx.drawImage(cached, 0, 0);
+          ctx.restore();
+        } else {
+          ctx.drawImage(cached, fx, fy);
+        }
       },
     });
   }
