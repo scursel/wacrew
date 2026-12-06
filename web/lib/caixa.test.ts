@@ -12,6 +12,7 @@ import {
   ligarEntregas,
   midiaDaConversa,
   podeAssumirConversa,
+  vistaSalva,
   rotuloDosBaloes,
   montarFila,
   pessoasDaConversa,
@@ -758,5 +759,26 @@ describe('podeAssumirConversa', () => {
   it('nunca oferece assumir numa conversa resolvida', () => {
     expect(podeAssumirConversa({ verde: true, meu: false, autonomo: false })).toBe(false);
     expect(podeAssumirConversa({ verde: true, meu: false, autonomo: true })).toBe(false);
+  });
+});
+
+describe('vistaSalva', () => {
+  it('restaura a vista salva para o dono, inclusive as só dele', () => {
+    expect(vistaSalva('adiadas', true)).toBe('adiadas');
+    expect(vistaSalva('resolvidas', true)).toBe('resolvidas');
+    expect(vistaSalva('ia', true)).toBe('ia');
+  });
+
+  it('para atendente, ignora as vistas que só o dono vê (cairia numa lista vazia)', () => {
+    expect(vistaSalva('adiadas', false)).toBeNull();
+    expect(vistaSalva('resolvidas', false)).toBeNull();
+    expect(vistaSalva('ia', false)).toBeNull();
+    expect(vistaSalva('minhas', false)).toBe('minhas');
+    expect(vistaSalva('fila', false)).toBe('fila');
+  });
+
+  it('valor desconhecido ou ausente vira null', () => {
+    expect(vistaSalva('lixo', true)).toBeNull();
+    expect(vistaSalva(null, false)).toBeNull();
   });
 });

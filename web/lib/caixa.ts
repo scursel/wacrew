@@ -175,6 +175,17 @@ const TITULO: Record<IdSecao, string> = {
   arquivadas: 'Arquivadas',
 };
 
+export const VISTAS_FILA: readonly VistaFila[] = ['fila', 'esperando', 'departamento', 'minhas', 'ia', 'resolvidas', 'adiadas', 'nao_lidas', 'todas'];
+
+/** Vistas que só o dono enxerga (chips da Caixa). Sem ele, a vista salva cairia numa lista vazia. */
+const VISTAS_SO_DONO: ReadonlySet<VistaFila> = new Set<VistaFila>(['ia', 'adiadas', 'resolvidas']);
+
+/** A vista salva no navegador; "Com a IA", "Adiadas" e "Resolvidas" só existem para o dono. */
+export function vistaSalva(valor: string | null, dono: boolean): VistaFila | null {
+  const v = VISTAS_FILA.find((x) => x === valor);
+  return v === undefined || (!dono && VISTAS_SO_DONO.has(v)) ? null : v;
+}
+
 /**
  * Assumir aparece quando a conversa não é de quem olha (ou é de outro colega) e a IA
  * não está no autônomo: a IA autônoma não some da barra só por ter responsável. Resolvida
