@@ -1,5 +1,7 @@
+import { createReadStream } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { createInterface } from 'node:readline';
 import { readGroupsConfig } from './config';
 import { buildContacts, type Contacts, displayNameOf, numberFromJid } from './contacts';
 import { CHATS_FILE, DATA_DIR, safeDataPath } from './paths';
@@ -470,22 +472,28 @@ async function monitoradosSemMensagem(
   return out;
 }
 
-/** Lê reações do grupo e agrupa por mensagem-alvo (última por reagente vence). */
-async function readReactions(slug: string): Promise<Map<string, ReactionView[]>> {
-  const path = safeDataPath(slug, 'reactions.jsonl');
+/** Lê reações do grupo (ou irmãos de DM) e agrupa por mensagem-alvo (última por reagente vence). */
+async function readReactions(slugs: string | string[]): Promise<Map<string, ReactionView[]>> {
+  const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, ReactionView[]>();
-  if (!(await exists(path))) return byTarget;
-
   // dedup por (alvo, reagente): a última linha vence (cobre troca/remoção).
   const latest = new Map<string, ReactionRecord>();
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const r = JSON.parse(trimmed) as ReactionRecord;
-      latest.set(`${r.targetId}|${r.reactor}`, r);
-    } catch {
-      // linha corrompida
+  for (const slug of lista) {
+    const path = safeDataPath(slug, 'reactions.jsonl');
+    if (!(await exists(path))) continue;
+    // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+    const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+    for await (const line of linhas) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const r = JSON.parse(trimmed) as ReactionRecord;
+        const key = `${r.targetId}|${r.reactor}`;
+        const prev = latest.get(key);
+        if (!prev || (r.timestamp ?? '') >= (prev.timestamp ?? '')) latest.set(key, r);
+      } catch {
+        // linha corrompida
+      }
     }
   }
   for (const r of latest.values()) {
@@ -497,46 +505,58 @@ async function readReactions(slug: string): Promise<Map<string, ReactionView[]>>
   return byTarget;
 }
 
-/** Lê receipts do grupo, dedup por targetId (última linha vence — status só avança). */
+const RECEIPT_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3, played: 4 };
+
+/** Lê receipts do grupo (ou irmãos de DM), dedup por targetId (status mais avançado vence). */
 async function readReceipts(
-  slug: string,
+  slugs: string | string[],
   contacts: Awaited<ReturnType<typeof buildContacts>>,
 ): Promise<Map<string, ReceiptView>> {
-  const path = safeDataPath(slug, 'receipts.jsonl');
+  const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, ReceiptView>();
-  if (!(await exists(path))) return byTarget;
+  for (const slug of lista) {
+    const path = safeDataPath(slug, 'receipts.jsonl');
+    if (!(await exists(path))) continue;
 
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const r = JSON.parse(trimmed) as ReceiptRecord;
+    // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+    const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+    for await (const line of linhas) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const r = JSON.parse(trimmed) as ReceiptRecord;
 
-      // Resolve JIDs (que costumam ser LIDs em grupo) para nomes via o mapa
-      // enriquecido pelo sidecar, filtrando a própria conta ("você"). Cobre quem
-      // só leu (não postou): o sidecar mapeia o LID -> nome/telefone.
-      const jids: string[] = r.readByJids ?? [];
-      const readByNames = jids
-        .map((id) => {
-          const num = numberFromJid(id);
-          if (contacts.ownIds.has(num)) return null; // filtra "você"
-          const name = contacts.names.get(num);
-          if (name && name !== num) return name;
-          // Sem nome conhecido: mostra o telefone real se o sidecar souber,
-          // senão o id cru (LID) como último recurso.
-          const phone = contacts.phones.get(num);
-          return phone ? `+${phone}` : num;
-        })
-        .filter((n): n is string => n !== null);
+        // Resolve JIDs (que costumam ser LIDs em grupo) para nomes via o mapa
+        // enriquecido pelo sidecar, filtrando a própria conta ("você"). Cobre quem
+        // só leu (não postou): o sidecar mapeia o LID -> nome/telefone.
+        const jids: string[] = r.readByJids ?? [];
+        const readByNames = jids
+          .map((id) => {
+            const num = numberFromJid(id);
+            if (contacts.ownIds.has(num)) return null; // filtra "você"
+            const name = contacts.names.get(num);
+            if (name && name !== num) return name;
+            // Sem nome conhecido: mostra o telefone real se o sidecar souber,
+            // senão o id cru (LID) como último recurso.
+            const phone = contacts.phones.get(num);
+            return phone ? `+${phone}` : num;
+          })
+          .filter((n): n is string => n !== null);
 
-      byTarget.set(r.targetId, {
-        status: r.status,
-        readBy: r.readBy ?? 0,
-        deliveredBy: r.deliveredBy ?? 0,
-        readByNames,
-      });
-    } catch {
-      // linha corrompida
+        const prev = byTarget.get(r.targetId);
+        const rankPrev = prev ? (RECEIPT_RANK[prev.status] ?? 0) : 0;
+        const rankCur = RECEIPT_RANK[r.status] ?? 0;
+        if (!prev || rankCur >= rankPrev) {
+          byTarget.set(r.targetId, {
+            status: r.status,
+            readBy: r.readBy ?? 0,
+            deliveredBy: r.deliveredBy ?? 0,
+            readByNames,
+          });
+        }
+      } catch {
+        // linha corrompida
+      }
     }
   }
   return byTarget;
@@ -634,36 +654,49 @@ async function readPolls(
  * editada várias vezes). Aplicado na LEITURA: o messages.jsonl é append-only,
  * então a edição vive no sidecar e troca o texto + marca "editada" aqui.
  */
-async function readEdits(slug: string): Promise<Map<string, EditRecord>> {
-  const path = safeDataPath(slug, 'edits.jsonl');
+async function readEdits(slugs: string | string[]): Promise<Map<string, EditRecord>> {
+  const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, EditRecord>();
-  if (!(await exists(path))) return byTarget;
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const e = JSON.parse(trimmed) as EditRecord;
-      if (e.targetId) byTarget.set(e.targetId, e); // última linha vence
-    } catch {
-      // linha corrompida
+  for (const slug of lista) {
+    const path = safeDataPath(slug, 'edits.jsonl');
+    if (!(await exists(path))) continue;
+    // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+    const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+    for await (const line of linhas) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const e = JSON.parse(trimmed) as EditRecord;
+        if (e.targetId) {
+          const prev = byTarget.get(e.targetId);
+          if (!prev || (e.timestamp ?? '') >= (prev.timestamp ?? '')) byTarget.set(e.targetId, e);
+        }
+      } catch {
+        // linha corrompida
+      }
     }
   }
   return byTarget;
 }
 
 /** Lê revogações (deletes.jsonl) — presença do targetId basta p/ marcar apagada. */
-async function readDeletes(slug: string): Promise<Set<string>> {
-  const path = safeDataPath(slug, 'deletes.jsonl');
+async function readDeletes(slugs: string | string[]): Promise<Set<string>> {
+  const lista = Array.isArray(slugs) ? slugs : [slugs];
   const ids = new Set<string>();
-  if (!(await exists(path))) return ids;
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      const d = JSON.parse(trimmed) as DeleteRecord;
-      if (d.targetId) ids.add(d.targetId);
-    } catch {
-      // linha corrompida
+  for (const slug of lista) {
+    const path = safeDataPath(slug, 'deletes.jsonl');
+    if (!(await exists(path))) continue;
+    // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+    const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+    for await (const line of linhas) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const d = JSON.parse(trimmed) as DeleteRecord;
+        if (d.targetId) ids.add(d.targetId);
+      } catch {
+        // linha corrompida
+      }
     }
   }
   return ids;
@@ -681,7 +714,9 @@ async function readCalls(
   const path = safeDataPath(slug, 'calls.jsonl');
   if (!(await exists(path))) return [];
   const byId = new Map<string, CallRecord>();
-  for (const line of (await readFile(path, 'utf8')).split('\n')) {
+  // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
+  const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+  for await (const line of linhas) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
@@ -749,7 +784,7 @@ export async function countGroupMessages(slug: string): Promise<number> {
  */
 export async function readGroupMessages(
   slug: string,
-  opts: { limit?: number; before?: string } = {},
+  opts: { limit?: number; before?: string; irmaos?: string[] } = {},
 ): Promise<MessageView[]> {
   const jsonlPath = safeDataPath(slug, 'messages.jsonl');
   const all = await cachedByStat(jsonlPath, parseJsonl);
@@ -768,15 +803,16 @@ export async function readGroupMessages(
     inicio = Math.max(0, end - (opts.limit ?? end));
     records = all.slice(inicio, end);
   }
+  const sidecarSlugs = opts.irmaos?.length ? opts.irmaos : [slug];
   const [reactions, contacts] = await Promise.all([
-    readReactions(slug),
+    readReactions(sidecarSlugs),
     buildContacts(),
   ]);
   const [receipts, polls, edits, deletes, calls] = await Promise.all([
-    readReceipts(slug, contacts),
+    readReceipts(sidecarSlugs, contacts),
     readPolls(slug, contacts),
-    readEdits(slug),
-    readDeletes(slug),
+    readEdits(sidecarSlugs),
+    readDeletes(sidecarSlugs),
     readCalls(slug, contacts),
   ]);
   const views = await Promise.all(

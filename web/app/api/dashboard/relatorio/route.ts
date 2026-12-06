@@ -20,7 +20,8 @@ interface LinhaAgenteRelatorio {
 }
 
 function esc(v: string | number | null): string {
-  const s = v === null ? '' : String(v);
+  const raw = v === null ? '' : String(v);
+  const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r;]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }

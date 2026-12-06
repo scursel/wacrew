@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { writeJsonAtomic as writeJsonAtomicBase } from './json-store';
+import { alterarJsonAtomico, writeJsonAtomic } from './json-store';
 import { GROUPS_CONFIG, SETTINGS_FILE, STATUS_FILE, TAGS_FILE, TEAM_FILE } from './paths';
 
 // ---------- Grupos ----------
@@ -62,23 +62,25 @@ export async function setGroupWatch(id: string, watch: boolean): Promise<GroupWi
 
 /** Liga/desliga o monitoramento de vários grupos de uma vez. */
 export async function setManyWatch(ids: string[], watch: boolean): Promise<GroupWithTags[]> {
-  const groups = await readGroupsConfig();
   const set = new Set(ids);
-  for (const g of groups) {
-    if (set.has(g.id)) g.watch = watch;
-  }
-  groups.sort((a, b) => a.name.localeCompare(b.name));
-  await writeJsonAtomic(GROUPS_CONFIG, groups);
+  await alterarJsonAtomico<GroupEntry[]>(GROUPS_CONFIG, [], (groups) => {
+    if (!Array.isArray(groups)) throw new Error('groups.config inválido');
+    for (const g of groups) {
+      if (set.has(g.id)) g.watch = watch;
+    }
+    groups.sort((a, b) => a.name.localeCompare(b.name));
+  });
   return readGroupsWithTags();
 }
 
 /** Define as tags de um grupo (arquivo separado, o coletor não toca). */
 export async function setGroupTags(id: string, tagList: string[]): Promise<GroupWithTags[]> {
-  const tags = await readTags();
   const clean = [...new Set(tagList.map((t) => t.trim().toLowerCase()).filter(Boolean))];
-  if (clean.length) tags[id] = clean;
-  else delete tags[id];
-  await writeJsonAtomic(TAGS_FILE, tags);
+  await alterarJsonAtomico<Record<string, string[]>>(TAGS_FILE, {}, (tags) => {
+    if (!tags || typeof tags !== 'object' || Array.isArray(tags)) throw new Error('tags inválidas');
+    if (clean.length) tags[id] = clean;
+    else delete tags[id];
+  });
   return readGroupsWithTags();
 }
 
@@ -142,13 +144,10 @@ export async function readSettings(): Promise<PanelSettings> {
 }
 
 export async function writeSettings(patch: Partial<PanelSettings>): Promise<PanelSettings> {
-  const current = await readSettings();
-  const next: PanelSettings = {
-    model: patch.model || current.model,
-    language: patch.language || current.language,
-  };
-  await writeJsonAtomic(SETTINGS_FILE, next);
-  return next;
+  return alterarJsonAtomico<PanelSettings>(SETTINGS_FILE, DEFAULT_SETTINGS, (current) => ({
+    model: patch.model || current.model || DEFAULT_SETTINGS.model,
+    language: patch.language || current.language || DEFAULT_SETTINGS.language,
+  }));
 }
 
 // ---------- Time (nós vs cliente) ----------
@@ -165,20 +164,6 @@ export async function readTeam(): Promise<string[]> {
 
 export async function setTeam(ids: string[]): Promise<string[]> {
   const clean = [...new Set(ids.map((i) => i.trim()).filter(Boolean))];
-  await writeJsonAtomic(TEAM_FILE, clean);
+  await alterarJsonAtomico<string[]>(TEAM_FILE, [], () => clean);
   return clean;
-}
-
-// ---------- util ----------
-
-const filasEscrita = new Map<string, Promise<unknown>>();
-
-function writeJsonAtomic(path: string, data: unknown): Promise<void> {
-  const anterior = filasEscrita.get(path) ?? Promise.resolve();
-  const passo = anterior.then(() => writeJsonAtomicBase(path, data));
-  filasEscrita.set(
-    path,
-    passo.catch(() => {}),
-  );
-  return passo;
 }

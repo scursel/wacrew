@@ -9,6 +9,18 @@ export interface PresencaAgente {
 
 const TTL_MS = 15_000;
 const salas = new Map<string, Map<string, PresencaAgente>>();
+let ultimaLimpezaMs = 0;
+
+function limparSalasExpiradas(agoraMs: number): void {
+  if (agoraMs - ultimaLimpezaMs < TTL_MS) return;
+  ultimaLimpezaMs = agoraMs;
+  for (const [slug, sala] of salas.entries()) {
+    for (const [k, v] of sala.entries()) {
+      if (agoraMs - v.atualizadoEm > TTL_MS) sala.delete(k);
+    }
+    if (sala.size === 0) salas.delete(slug);
+  }
+}
 
 export function atualizarPresencaInterna(
   slug: string,
@@ -16,6 +28,7 @@ export function atualizarPresencaInterna(
   estado: EstadoPresencaInterna,
   agoraMs: number = Date.now(),
 ): PresencaAgente[] {
+  limparSalasExpiradas(agoraMs);
   let sala = salas.get(slug);
   if (!sala) {
     sala = new Map();
@@ -46,4 +59,5 @@ export function atualizarPresencaInterna(
 
 export function limparPresencaInterna(): void {
   salas.clear();
+  ultimaLimpezaMs = 0;
 }

@@ -3,7 +3,7 @@ import { fundirMensagens } from '../dm-irmaos';
 
 interface Leitor {
   registros(slug: string): Promise<Array<{ id: string; timestamp: string }>>;
-  mensagens(slug: string, o: { limit: number; before?: string }): Promise<MessageView[]>;
+  mensagens(slug: string, o: { limit: number; before?: string; irmaos?: string[] }): Promise<MessageView[]>;
 }
 
 const PADRAO: Leitor = { registros: readGroupRecords, mensagens: readGroupMessages };
@@ -41,11 +41,20 @@ export async function janelaDaConversa(
 
   const listas = await Promise.all(
     slugs.map(async (s) => {
-      if (!corte || s === dono) return ler.mensagens(s, o);
+      if (!corte || s === dono) return ler.mensagens(s, { ...o, irmaos: slugs });
       const rs = registros.get(s) ?? [];
-      const idx = rs.findIndex((x) => x.timestamp >= (corte as string));
+      const idxSelf = rs.findIndex((x) => x.id === o.before);
+      if (idxSelf >= 0) {
+        if (idxSelf === 0) return [];
+        return ler.mensagens(s, { limit: o.limit, before: o.before, irmaos: slugs });
+      }
+      // Usa `>` em vez de `>=` para não descartar mensagens de outro irmão no mesmo segundo.
+      const idx = rs.findIndex((x) => x.timestamp > (corte as string));
       if (idx === 0) return [];
-      return ler.mensagens(s, idx < 0 ? { limit: o.limit } : { limit: o.limit, before: rs[idx]?.id });
+      return ler.mensagens(
+        s,
+        idx < 0 ? { limit: o.limit, irmaos: slugs } : { limit: o.limit, before: rs[idx]?.id, irmaos: slugs },
+      );
     }),
   );
   return fundirMensagens(listas).slice(-o.limit);

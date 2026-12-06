@@ -30,6 +30,7 @@ async function apagar(req: Request) {
         participant: body.participant,
         fromMe: body.fromMe ?? true,
       }),
+      signal: AbortSignal.timeout(10_000),
     });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {

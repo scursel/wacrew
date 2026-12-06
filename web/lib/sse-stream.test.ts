@@ -183,4 +183,24 @@ describe('abrirStreamEventos', () => {
         frames.some((f) => f.startsWith('event: delete')),
     );
   });
+
+  it('close() imediato antes de iniciar() concluir não emite frames após fechamento', async () => {
+    await mkdir(join(dir, 'a'), { recursive: true });
+    await writeFile(join(dir, 'a', 'messages.jsonl'), linha(evento({ id: '1' })));
+    const frames: string[] = [];
+    const h = abrirStreamEventos(
+      {
+        dataDir: dir,
+        slugs: ['a'],
+        cursor: new Map(),
+        filtro: parseFiltro(new URLSearchParams()),
+        papelDe: () => 'client',
+        incluirEventos: true,
+      },
+      (f) => frames.push(f),
+    );
+    h.close();
+    await h.drainAll();
+    expect(frames).toEqual([]);
+  });
 });

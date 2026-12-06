@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import { slugValido } from '@/lib/api-v1';
 import { slugsIrmaosDeDm } from '@/lib/dm-irmaos';
-import { ErroHttp, respostaDeErro } from '@/lib/equipe/acesso';
+import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from '@/lib/equipe/acesso';
 import { DONO, lerAtribuicoes, lerHistoricoAtribuicoes, registrar, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
 import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { escolherProximoRoundRobin } from '@/lib/equipe/disponibilidade';
@@ -17,9 +18,12 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
-    await quemAtendeDoPedido();
+    const quem = await quemAtendeDoPedido();
     const slug = new URL(req.url).searchParams.get('slug')?.trim() ?? '';
-    if (!slug) throw new ErroHttp(400, 'slug inválido');
+    if (!slugValido(slug)) throw new ErroHttp(400, 'slug inválido');
+    const existentes = await slugsExistentes();
+    if (!existentes.has(slug)) throw new ErroHttp(404, 'não encontrado');
+    if (quem.papel === 'atendente') exigirChat(await atendenteDoPedido(), slug);
     const canonico = (await canonicoGlobal())(slug);
     const [raw, usuarios, deptos, nomeDono] = await Promise.all([
       lerHistoricoAtribuicoes(canonico),
@@ -46,10 +50,11 @@ export async function POST(req: Request) {
   try {
     const quem = await quemAtendeDoPedido();
     const body = await req.json().catch(() => null) as Record<string, unknown> | null;
-    if (!body || typeof body.slug !== 'string' || !body.slug) throw new ErroHttp(400, 'slug inválido');
+    if (!body || typeof body.slug !== 'string' || !slugValido(body.slug)) throw new ErroHttp(400, 'slug inválido');
     const slug = body.slug;
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, 'não encontrado');
+    if (quem.papel === 'atendente') exigirChat(await atendenteDoPedido(), slug);
     const { acao, para, departamento, nota } = body;
     const deptos = await lerDepartamentos();
     const depObj = typeof departamento === 'string' ? deptos.find((d) => d.id === departamento) : undefined;

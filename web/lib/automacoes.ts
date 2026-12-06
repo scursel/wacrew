@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 
 export type GatilhoAutomacao = 'mensagem_recebida' | 'fora_do_expediente' | 'sem_resposta_minutos';
@@ -59,29 +59,34 @@ export async function salvarAutomacao(
 ): Promise<RegraAutomacao> {
   const nome = input.nome.trim();
   if (!nome) throw new Error('nome obrigatório');
-  const lista = await lerAutomacoes(dataDir);
-  const id = input.id?.trim() || `auto-${randomUUID().slice(0, 8)}`;
-  const existente = lista.find((r) => r.id === id);
-  const regra: RegraAutomacao = {
-    id,
-    nome,
-    ativo: input.ativo !== false,
-    gatilho: input.gatilho,
-    condicoes: input.condicoes ?? {},
-    acoes: input.acoes ?? {},
-    criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
-  };
-  const next = existente ? lista.map((r) => (r.id === id ? regra : r)) : [...lista, regra];
-  await writeJsonAtomic(arquivoAutomacoes(dataDir), next);
+  let regra!: RegraAutomacao;
+  await alterarJsonAtomico<RegraAutomacao[]>(arquivoAutomacoes(dataDir), [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('automações inválidas');
+    const id = input.id?.trim() || `auto-${randomUUID().slice(0, 8)}`;
+    const existente = lista.find((r) => r.id === id);
+    regra = {
+      id,
+      nome,
+      ativo: input.ativo !== false,
+      gatilho: input.gatilho,
+      condicoes: input.condicoes ?? {},
+      acoes: input.acoes ?? {},
+      criadoEm: existente?.criadoEm ?? input.criadoEm ?? new Date().toISOString(),
+    };
+    return existente ? lista.map((r) => (r.id === id ? regra : r)) : [...lista, regra];
+  });
   return regra;
 }
 
 export async function removerAutomacao(id: string, dataDir = DATA_DIR): Promise<boolean> {
-  const lista = await lerAutomacoes(dataDir);
-  const next = lista.filter((r) => r.id !== id);
-  if (next.length === lista.length) return false;
-  await writeJsonAtomic(arquivoAutomacoes(dataDir), next);
-  return true;
+  let removeu = false;
+  await alterarJsonAtomico<RegraAutomacao[]>(arquivoAutomacoes(dataDir), [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('automações inválidas');
+    const next = lista.filter((r) => r.id !== id);
+    removeu = next.length < lista.length;
+    return next;
+  });
+  return removeu;
 }
 
 export function avaliarAutomacoes(regras: RegraAutomacao[], ctx: ContextoAutomacao): RegraAutomacao[] {

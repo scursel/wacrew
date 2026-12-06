@@ -40,6 +40,7 @@ export async function POST(req: Request) {
         ...(Array.isArray(body.mentions) && body.mentions.length ? { mentions: body.mentions } : {}),
         ...(typeof body.citar === "string" && body.citar ? { citar: body.citar } : {}),
       }),
+      signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     if (!res) return NextResponse.json({ error: "WhatsApp fora do ar agora — tenta de novo em instantes." }, { status: 502 });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };

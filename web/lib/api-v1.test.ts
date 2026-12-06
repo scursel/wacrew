@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // O núcleo lê os tokens de DATA_DIR/api-tokens.json na primeira chamada, então
 // o diretório precisa existir ANTES do import do módulo.
@@ -150,5 +150,69 @@ describe("validação", () => {
   it("hashDeToken é estável e não devolve o token", () => {
     expect(api.hashDeToken("abc")).toBe(api.hashDeToken("abc"));
     expect(api.hashDeToken("abc")).not.toContain("abc");
+  });
+});
+
+describe("WAC_API_RATE_LIMIT", () => {
+  it.each([
+    [undefined, 120],
+    ["", 120],
+    ["   ", 120],
+    ["abc", 120],
+    ["10abc", 120],
+    ["NaN", 120],
+    ["Infinity", 120],
+    ["0", 120],
+    ["-5", 120],
+    ["1.5", 120],
+    ["10", 10],
+    [" 7 ", 7],
+    ["1", 1],
+  ])("parseRateLimit(%j) = %i", (raw, esperado) => {
+    expect(api.parseRateLimit(raw)).toBe(esperado);
+  });
+
+  const original = process.env.WAC_API_RATE_LIMIT;
+  afterEach(() => {
+    if (original === undefined) delete process.env.WAC_API_RATE_LIMIT;
+    else process.env.WAC_API_RATE_LIMIT = original;
+    vi.restoreAllMocks();
+  });
+
+  async function carregarComLimite(raw: string | undefined) {
+    if (raw === undefined) delete process.env.WAC_API_RATE_LIMIT;
+    else process.env.WAC_API_RATE_LIMIT = raw;
+    vi.resetModules();
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const mod = await import("./api-v1");
+    const h = mod.rota("read", async () => mod.respostaOk({ ok: true }));
+    return { h, aviso };
+  }
+
+  it.each(["abc", "", "0", "-3"])(
+    "valor inválido %j não derruba a API e avisa uma vez",
+    async (raw) => {
+      const { h, aviso } = await carregarComLimite(raw);
+      for (let i = 0; i < 5; i++) {
+        expect((await h(req(TOKEN_LEITURA))).status).toBe(200);
+      }
+      expect(aviso).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("valor válido é aplicado e a primeira requisição da janela conta", async () => {
+    const { h, aviso } = await carregarComLimite("2");
+    expect((await h(req(TOKEN_LEITURA))).status).toBe(200);
+    expect((await h(req(TOKEN_LEITURA))).status).toBe(200);
+    const bloqueada = await h(req(TOKEN_LEITURA));
+    expect(bloqueada.status).toBe(429);
+    expect(bloqueada.headers.get("retry-after")).toBeTruthy();
+    expect(aviso).not.toHaveBeenCalled();
+  });
+
+  it("sem a variável usa 120 e não avisa", async () => {
+    const { h, aviso } = await carregarComLimite(undefined);
+    expect((await h(req(TOKEN_LEITURA))).status).toBe(200);
+    expect(aviso).not.toHaveBeenCalled();
   });
 });

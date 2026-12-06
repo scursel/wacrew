@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR } from '../paths';
-import { writeJsonAtomic } from '../json-store';
+import { alterarJsonAtomico, writeJsonAtomic } from '../json-store';
 
 export interface Departamento { id: string; nome: string; descricao: string; membros: string[]; roundRobin?: boolean }
 export function departamentosFile(): string { return join(DATA_DIR, '.equipe', 'departamentos.json'); }
@@ -46,19 +46,13 @@ export async function lerNomeDono(): Promise<string> {
 }
 
 export async function gravarConfigDono(patch: { nomeDono?: string; assinarMensagens?: boolean }): Promise<void> {
-  let atual: { nomeDono?: string; assinarMensagens?: boolean } = {};
-  try {
-    const parsed = JSON.parse(await readFile(configFile(), 'utf8')) as { nomeDono?: unknown; assinarMensagens?: unknown };
-    if (typeof parsed.nomeDono === 'string') atual.nomeDono = parsed.nomeDono;
-    if (typeof parsed.assinarMensagens === 'boolean') atual.assinarMensagens = parsed.assinarMensagens;
-  } catch {
-    /* arquivo ainda não existe */
-  }
-  const prox = {
-    nomeDono: patch.nomeDono !== undefined ? patch.nomeDono.trim() : (atual.nomeDono ?? ''),
-    assinarMensagens: patch.assinarMensagens !== undefined ? patch.assinarMensagens : (atual.assinarMensagens === true),
-  };
-  await writeJsonAtomic(configFile(), prox);
+  await alterarJsonAtomico<{ nomeDono?: string; assinarMensagens?: boolean }>(configFile(), {}, (atual) => {
+    if (!atual || typeof atual !== 'object' || Array.isArray(atual)) throw new Error('config do dono inválida');
+    return {
+      nomeDono: patch.nomeDono !== undefined ? patch.nomeDono.trim() : (typeof atual.nomeDono === 'string' ? atual.nomeDono : ''),
+      assinarMensagens: patch.assinarMensagens !== undefined ? patch.assinarMensagens : atual.assinarMensagens === true,
+    };
+  });
 }
 
 export async function gravarNomeDono(nome: string): Promise<void> {
