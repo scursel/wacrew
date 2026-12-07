@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const COLS = 50;
 const ROWS = 36;
-const VERSION = 7;
+const VERSION = 8;
 
 const WALL = 0;
 const MARBLE = 1;
@@ -24,7 +24,6 @@ const BLUE_CARPET = { h: 213, s: 32, b: -28, c: 0 };
 const GREY_CORRIDOR = { h: 204, s: 8, b: 20, c: 0 };
 const GREY_CONCRETE = { h: 205, s: 7, b: 2, c: 0 };
 const SERVICE_PAD = { h: 216, s: 12, b: -9, c: 0 };
-const LIFT_BLUE = { h: 219, s: 44, b: -55, c: 12, colorize: true };
 const TOOLBOX_RED = { h: 4, s: 62, b: -45, c: 15, colorize: true };
 const RACK_STEEL = { h: 214, s: 10, b: -33, c: 10, colorize: true };
 
@@ -270,11 +269,10 @@ for (const [id, col, row, car] of [
   ['east-4', 42, 27, 'AC_CAR_SIDE_BLUE'],
 ]) {
   fillRect(col, row, 5, 4, CONCRETE, SERVICE_PAD);
-  addFloor(`ofc-lift-${id}`, 'AC_LIFT_STATIC', col + 2, row + 1, LIFT_BLUE);
+  addFloor(`ofc-lift-${id}`, 'AC_LIFT_STATIC', col, row);
   addFloor(`ofc-car-${id}`, car, col + 1, row + 2);
-  // Os montantes usam a divisória estreita existente com cor de aço.
-  addFloor(`ofc-lift-post-w-${id}`, 'AIO_GLASS_PARTITION_V', col, row + 2, LIFT_BLUE);
-  addFloor(`ofc-lift-post-e-${id}`, 'AIO_GLASS_PARTITION_V', col + 4, row + 2, LIFT_BLUE);
+  addFloor(`ofc-lift-post-w-${id}`, 'AC_LIFT_POST_L', col, row + 1);
+  addFloor(`ofc-lift-post-e-${id}`, 'AC_LIFT_POST_R', col + 4, row + 1);
 }
 
 // Pista em circuito no vão da oficina leste. Cabe um carro de 3×2 tiles.
