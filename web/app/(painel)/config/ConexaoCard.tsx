@@ -6,6 +6,7 @@ import { mensagemDe, pedirJson } from "@/app/components/pedirJson";
 import { haQuanto } from "@/app/components/tempo";
 import { Aviso, Badge, BotaoConfirmar, Button, Card, Icone, Input, Segmentado } from "@/app/components/ui";
 import type { CollectorStatus } from "@/lib/config";
+import { motivoDegradado } from "@/lib/status-saude";
 import { ANCORA_CARD, type AoResumir, type Resumo } from "./secoes";
 
 type Conn = CollectorStatus["connection"];
@@ -141,11 +142,15 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
 
   const carregando = status === null;
   const conn: Conn | "carregando" = carregando ? "carregando" : (status.connection ?? "offline");
+  const degradado = conn === "open" ? motivoDegradado(status) : null;
   const estado =
     conn === "carregando"
       ? { selo: "Carregando…", curto: "…", badge: "neutral" as const, tom: undefined as Resumo["tom"] }
-      : ESTADOS[conn];
-  const precisaReconectar = conn === "close" || conn === "logged_out" || conn === "unknown" || conn === "connecting";
+      : degradado
+        ? { selo: degradado, curto: degradado.toLowerCase(), badge: "accent" as const, tom: "accent" as Resumo["tom"] }
+        : ESTADOS[conn];
+  const precisaReconectar =
+    Boolean(degradado) || conn === "close" || conn === "logged_out" || conn === "unknown" || conn === "connecting";
 
   useEffect(() => {
     if (carregando) {
@@ -197,9 +202,11 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
           <span className="text-[12.5px] text-fg-faint">
             {carregando
               ? "Verificando estado do coletor…"
-              : status?.updatedAt
-                ? `Atualizado ${haQuanto(status.updatedAt)}`
-                : "Verificando estado do coletor…"}
+              : status?.lastInboundAt
+                ? `Última mensagem recebida ${haQuanto(status.lastInboundAt)}${status.updatedAt ? ` · atualizado ${haQuanto(status.updatedAt)}` : ""}`
+                : status?.updatedAt
+                  ? `Atualizado ${haQuanto(status.updatedAt)}`
+                  : "Verificando estado do coletor…"}
           </span>
           {!carregando && conn !== "offline" && (
             <div className="flex flex-wrap items-center gap-2">

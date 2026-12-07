@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { CollectorStatus } from "@/lib/config";
+import { motivoDegradado } from "@/lib/status-saude";
 import { checarSessao, useRotas } from "./RotasPainel";
 
-type Status = { connection?: string; qr?: string | null };
+type Status = Partial<CollectorStatus>;
 
 export interface EstadoColetor {
   /** Já veio a primeira resposta (ou falha) — antes disso nada é afirmado. */
   carregado: boolean;
   open: boolean;
   pairing: boolean;
+  degradado?: string | null;
 }
 
 /** Polling leve do status do coletor: 15 s quando open, 5 s nos demais; pausa com a aba oculta. */
@@ -24,18 +27,26 @@ export function useStatusColetor(): EstadoColetor {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let falhas = 0;
 
     const tick = async () => {
       try {
         const res = checarSessao(await fetch(rotas.status, { cache: "no-store" }), rotas);
+        if (!res.ok) {
+          falhas += 1;
+          if (alive && falhas >= 2) setReachable(false);
+          return;
+        }
         const data = (await res.json()) as Status;
+        falhas = 0;
         if (alive) {
           setStatus(data);
           setReachable(true);
           statusRef.current = data;
         }
       } catch {
-        if (alive) setReachable(false);
+        falhas += 1;
+        if (alive && falhas >= 2) setReachable(false);
       } finally {
         if (alive) setCarregado(true);
       }
@@ -77,13 +88,14 @@ export function useStatusColetor(): EstadoColetor {
 
   const open = reachable && status?.connection === "open";
   const pairing = Boolean(reachable && (status?.qr || status?.connection === "connecting"));
-  return { carregado, open, pairing };
+  const degradado = open ? motivoDegradado(status as CollectorStatus) : null;
+  return { carregado, open, pairing, degradado };
 }
 
 /** Bolinha a partir de um estado já lido (quem mostra mais coisa reaproveita o mesmo polling). */
-export function PontoDeConexao({ open, pairing }: Pick<EstadoColetor, "open" | "pairing">) {
-  const color = open ? "bg-ok" : pairing ? "bg-accent" : "bg-danger";
-  const label = open ? "conectado" : pairing ? "pareando" : "offline";
+export function PontoDeConexao({ open, pairing, degradado }: Pick<EstadoColetor, "open" | "pairing" | "degradado">) {
+  const color = degradado ? "bg-warn-mark" : open ? "bg-ok" : pairing ? "bg-accent" : "bg-danger";
+  const label = degradado ? degradado.toLowerCase() : open ? "conectado" : pairing ? "pareando" : "offline";
 
   return (
     <span className="relative inline-flex h-2 w-2" title={`Coletor: ${label}`}>
@@ -97,8 +109,8 @@ export function PontoDeConexao({ open, pairing }: Pick<EstadoColetor, "open" | "
   );
 }
 
-/** Bolinha de status da conexão do coletor (verde = aberto, âmbar = pareando, vermelho = offline). */
+/** Bolinha de status da conexão do coletor (verde = aberto, âmbar = pareando/degradado, vermelho = offline). */
 export function ConnectionDot() {
-  const { open, pairing } = useStatusColetor();
-  return <PontoDeConexao open={open} pairing={pairing} />;
+  const { open, pairing, degradado } = useStatusColetor();
+  return <PontoDeConexao open={open} pairing={pairing} degradado={degradado} />;
 }

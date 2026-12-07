@@ -92,6 +92,11 @@ export interface CollectorStatus {
   pairingCode: string | null;
   watchedCount: number;
   updatedAt: string | null;
+  connectedAt?: string | null;
+  pendingSyncDone?: boolean;
+  lastInboundAt?: string | null;
+  recentDisconnects?: number;
+  lastError?: string | null;
 }
 
 const OFFLINE: CollectorStatus = {

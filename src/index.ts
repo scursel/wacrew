@@ -69,7 +69,10 @@ async function main(): Promise<void> {
   gateway.onStatus((s) => {
     if (s.connection === 'open') conectado = true;
     else if (s.connection) conectado = false;
-    void status.setConnection(s.connection, s.qr, s.pairingCode);
+    void status.setConnection(s.connection, s.qr, s.pairingCode, {
+      pendingSyncDone: s.pendingSyncDone,
+      disconnectReason: s.disconnectReason,
+    });
   });
 
   const antiFlood = new AntiFlood({
@@ -193,13 +196,16 @@ async function main(): Promise<void> {
 
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
+    if (!msg.fromMe) {
+      void status.recordInbound(msg.timestamp.toISOString());
+    }
     if (!msg.historico) {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
+      void despacho.onMensagem(msg);
+      fila.aoMensagem(msg);
     }
     void collector.handle(msg);
-    void despacho.onMensagem(msg);
-    fila.aoMensagem(msg);
   });
 
   // Reações (emoji) também.

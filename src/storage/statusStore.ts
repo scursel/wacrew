@@ -12,11 +12,24 @@ export interface CollectorStatus {
   pairingCode: string | null;
   watchedCount: number;
   updatedAt: string;
+  /** Quando a conexão atual ficou `open`. */
+  connectedAt?: string | null;
+  /** True quando `receivedPendingNotifications` concluiu nesta conexão. */
+  pendingSyncDone?: boolean;
+  /** Timestamp da última mensagem recebida (não-fromMe). */
+  lastInboundAt?: string | null;
+  /** Quantidade de quedas/stream:error nos últimos 60 minutos. */
+  recentDisconnects?: number;
+  /** Motivo resumido da última queda, limpo quando a sincronização conclui. */
+  lastError?: string | null;
 }
+
+const JANELA_QUEDAS_MS = 60 * 60_000;
+const THROTTLE_INBOUND_MS = 10_000;
 
 /**
  * Publica o estado do coletor em `<dataDir>/.collector-status.json`.
- * O painel lê esse arquivo para mostrar conexão e QR no navegador.
+ * O painel lê esse arquivo para mostrar conexão, saúde de sincronização e QR no navegador.
  */
 export class StatusStore {
   private readonly path: string;
@@ -24,6 +37,13 @@ export class StatusStore {
   private qr: string | null = null;
   private pairingCode: string | null = null;
   private watchedCount = 0;
+  private connectedAt: string | null = null;
+  private pendingSyncDone = false;
+  private lastInboundAt: string | null = null;
+  private lastInboundFlushMs = 0;
+  private disconnectTimes: number[] = [];
+  private lastError: string | null = null;
+  private flushQueue: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
     this.path = join(dataDir, '.collector-status.json');
@@ -33,6 +53,7 @@ export class StatusStore {
     connection: string | undefined,
     qr: string | null,
     pairingCode?: string | null,
+    extra?: { pendingSyncDone?: boolean; disconnectReason?: string | null },
   ): Promise<void> {
     this.qr = qr;
     if (qr) this.connection = 'qr';
@@ -40,6 +61,26 @@ export class StatusStore {
     else if (connection === 'connecting') this.connection = 'connecting';
     else if (connection === 'close') this.connection = 'close';
     else if (connection === 'logged_out') this.connection = 'logged_out';
+
+    if (connection === 'open') {
+      this.connectedAt = new Date().toISOString();
+      this.pendingSyncDone = extra?.pendingSyncDone === true;
+    } else if (
+      connection === 'connecting' ||
+      connection === 'close' ||
+      connection === 'logged_out'
+    ) {
+      this.pendingSyncDone = false;
+    }
+
+    if (typeof extra?.pendingSyncDone === 'boolean') {
+      this.pendingSyncDone = extra.pendingSyncDone;
+      if (extra.pendingSyncDone) this.lastError = null;
+    }
+
+    if (extra?.disconnectReason) {
+      this.registrarQuedaInterna(extra.disconnectReason);
+    }
 
     if (connection === 'open' || connection === 'logged_out') {
       this.pairingCode = null;
@@ -49,23 +90,64 @@ export class StatusStore {
     await this.flush();
   }
 
+  async setPendingSyncDone(done: boolean): Promise<void> {
+    this.pendingSyncDone = done;
+    if (done) this.lastError = null;
+    await this.flush();
+  }
+
+  async recordDisconnect(reason?: string | null, nowMs = Date.now()): Promise<void> {
+    this.registrarQuedaInterna(reason ?? 'desconectado', nowMs);
+    await this.flush(nowMs);
+  }
+
+  async recordInbound(iso: string, nowMs = Date.now()): Promise<void> {
+    if (!this.lastInboundAt || iso > this.lastInboundAt) {
+      this.lastInboundAt = iso;
+    }
+    if (nowMs - this.lastInboundFlushMs < THROTTLE_INBOUND_MS) return;
+    this.lastInboundFlushMs = nowMs;
+    await this.flush(nowMs);
+  }
+
   async setWatchedCount(count: number): Promise<void> {
     this.watchedCount = count;
     await this.flush();
   }
 
-  private async flush(): Promise<void> {
+  private registrarQuedaInterna(reason: string, nowMs = Date.now()): void {
+    this.disconnectTimes.push(nowMs);
+    this.podarQuedas(nowMs);
+    this.lastError = reason.slice(0, 160);
+  }
+
+  private podarQuedas(nowMs = Date.now()): void {
+    const limite = nowMs - JANELA_QUEDAS_MS;
+    this.disconnectTimes = this.disconnectTimes.filter((t) => t >= limite);
+  }
+
+  private flush(nowMs = Date.now()): Promise<void> {
+    this.podarQuedas(nowMs);
     const status: CollectorStatus = {
       connection: this.connection,
       qr: this.qr,
       pairingCode: this.pairingCode,
       watchedCount: this.watchedCount,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(nowMs).toISOString(),
+      connectedAt: this.connectedAt,
+      pendingSyncDone: this.pendingSyncDone,
+      lastInboundAt: this.lastInboundAt,
+      recentDisconnects: this.disconnectTimes.length,
+      lastError: this.lastError,
     };
-    const dir = dirname(this.path);
-    await mkdir(dir, { recursive: true });
-    const tmp = join(dir, `.collector-status.${process.pid}.${randomUUID()}.tmp`);
-    await writeFile(tmp, JSON.stringify(status, null, 2), 'utf8');
-    await rename(tmp, this.path);
+    const next = this.flushQueue.then(async () => {
+      const dir = dirname(this.path);
+      await mkdir(dir, { recursive: true });
+      const tmp = join(dir, `.collector-status.${process.pid}.${randomUUID()}.tmp`);
+      await writeFile(tmp, JSON.stringify(status, null, 2), 'utf8');
+      await rename(tmp, this.path);
+    });
+    this.flushQueue = next.catch(() => {});
+    return next;
   }
 }

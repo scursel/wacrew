@@ -827,6 +827,7 @@ export class BaileysGateway implements WhatsAppGateway {
         logger: baileysLogger,
         markOnlineOnConnect: false,
         syncFullHistory: true,
+        emitOwnEvents: false,
         // Reenvio pedido pelo destinatário: o Baileys recriptografa o original.
         getMessage: async (key) => this.mensagemEnviada(key),
       });
@@ -1254,7 +1255,7 @@ export class BaileysGateway implements WhatsAppGateway {
   }
 
   private onConnectionUpdate(update: ConnectionUpdate): void {
-    const { connection, lastDisconnect, qr } = update;
+    const { connection, lastDisconnect, qr, receivedPendingNotifications } = update;
     if (qr) {
       logger.info('📲 Escaneie o QR code abaixo (WhatsApp › Aparelhos conectados):');
       qrcode.generate(qr, { small: true });
@@ -1268,20 +1269,37 @@ export class BaileysGateway implements WhatsAppGateway {
     // `logged_out` distingue, para o painel e para vigias externos, a sessão
     // invalidada (exige re-pareamento) da queda transitória que reconecta só.
     let effective: string | undefined = connection;
-    if (connection === 'close' && this.onClose(lastDisconnect)) {
-      effective = 'logged_out';
+    let disconnectReason: string | null | undefined;
+    if (connection === 'close') {
+      const boom = lastDisconnect?.error as
+        | { output?: { statusCode?: number }; message?: string }
+        | undefined;
+      const code = boom?.output?.statusCode;
+      if (this.onClose(lastDisconnect)) {
+        effective = 'logged_out';
+      } else {
+        disconnectReason = code
+          ? `status ${code}${boom?.message ? `: ${boom.message}` : ''}`
+          : (boom?.message ?? 'desconectado');
+      }
     }
     if (connection === 'open' || effective === 'logged_out') {
       this.lastQr = null;
     } else if (qr) {
       this.lastQr = qr;
     }
-    // Publica o estado para o painel (QR aparece no navegador também).
-    if (effective || qr) {
+    // Publica o estado para o painel (QR, conexão e saúde de sincronização).
+    if (effective || qr || typeof receivedPendingNotifications === 'boolean') {
       this.emitter.emit('status', {
         connection: effective,
         qr: qr ?? null,
         ...(connection === 'open' || effective === 'logged_out' ? { pairingCode: null } : {}),
+        ...(typeof receivedPendingNotifications === 'boolean'
+          ? { pendingSyncDone: receivedPendingNotifications }
+          : connection === 'open'
+            ? { pendingSyncDone: false }
+            : {}),
+        ...(disconnectReason ? { disconnectReason } : {}),
       } satisfies GatewayStatus);
     }
   }
@@ -1380,22 +1398,26 @@ export class BaileysGateway implements WhatsAppGateway {
         );
       }
     }
-    if (upsert.type !== 'notify') return; // apenas tempo real (ignora histórico)
+    if (upsert.type !== 'notify' && upsert.type !== 'append') return;
     // Espera os nomes de grupo carregarem: sem isso o slug sairia do JID cru e
     // fragmentaria o histórico do grupo (ver groupsReady). Instantâneo após o 1º.
     await this.groupsReady;
     const sock = this.sock;
     if (!sock) return;
+    const LIMIAR_HISTORICO_MS = 5 * 60_000;
     for (const wa of upsert.messages) {
       const jid = wa.key.remoteJid;
-      if (!wa.key.fromMe && jid) {
+      const rawTs = Number(wa.messageTimestamp ?? 0);
+      const tsMs = rawTs > 0 ? (rawTs > 1e12 ? rawTs : rawTs * 1000) : Date.now();
+      const ehHistorico = upsert.type === 'append' && Date.now() - tsMs > LIMIAR_HISTORICO_MS;
+      if (!wa.key.fromMe && jid && !ehHistorico) {
         this.lastIncomingKey.set(jid, wa.key);
         this.lembrarRecebida(jid, wa);
       }
       // Coleta grupos (@g.us) e DMs (contato 1:1); ignora broadcast/status e afins.
       if (!jid || !(jid.endsWith('@g.us') || isDirectJid(jid))) continue;
-      // Chat ativo (chegou mensagem em tempo real) → passa a receber presença dele.
-      this.subscribePresence(jid);
+      // Chat ativo (chegou mensagem recente) → passa a receber presença dele.
+      if (!ehHistorico) this.subscribePresence(jid);
       this.captureSenderFromMessage(wa);
       const groupName = this.groups.get(jid) ?? jid;
       // Enquete: registra (secret + opções) e emite a definição p/ apuração.
@@ -1403,11 +1425,13 @@ export class BaileysGateway implements WhatsAppGateway {
       // Voto de enquete: decifra e emite (o pollUpdateMessage não vira balão).
       if (this.handlePollVote(wa, groupName)) continue;
       const mapped = mapMessage(wa, sock, groupName);
-      if (mapped)
+      if (mapped) {
         this.emitMessageDeduped({
           ...mapped,
           conversationSlug: this.canonicalSlug(jid, wa.key.remoteJidAlt),
+          ...(ehHistorico ? { historico: true } : {}),
         });
+      }
     }
   }
 

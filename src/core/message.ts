@@ -24,6 +24,10 @@ export interface GatewayStatus {
   qr: string | null;
   /** Código de pareamento por telefone quando solicitado; null limpa. */
   pairingCode?: string | null;
+  /** True quando o WhatsApp terminou de entregar pendências offline (`receivedPendingNotifications`). */
+  pendingSyncDone?: boolean;
+  /** Motivo resumido da última queda/stream:error quando houver. */
+  disconnectReason?: string | null;
 }
 
 /**

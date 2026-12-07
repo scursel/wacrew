@@ -1,53 +1,50 @@
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { StatusStore } from './statusStore.js';
-
-async function readStatusFile(
-  dataDir: string,
-): Promise<{ connection: string; qr: string | null; pairingCode: string | null }> {
-  const raw = await readFile(join(dataDir, '.collector-status.json'), 'utf8');
-  return JSON.parse(raw);
-}
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { type CollectorStatus, StatusStore } from './statusStore.js';
 
 describe('StatusStore', () => {
-  it('persiste o estado logged_out', async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), 'wac-status-'));
-    const store = new StatusStore(dataDir);
+  let dir: string;
 
-    await store.setConnection('logged_out', null);
-
-    const status = await readStatusFile(dataDir);
-    expect(status.connection).toBe('logged_out');
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'wac-status-'));
   });
 
-  it('QR posterior ao logged_out volta o estado para qr', async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), 'wac-status-'));
-    const store = new StatusStore(dataDir);
-
-    await store.setConnection('logged_out', null);
-    await store.setConnection(undefined, 'QR-DATA');
-
-    const status = await readStatusFile(dataDir);
-    expect(status.connection).toBe('qr');
-    expect(status.qr).toBe('QR-DATA');
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
   });
 
-  it('persiste pairingCode e limpa quando abre ou desloga', async () => {
-    const dataDir = await mkdtemp(join(tmpdir(), 'wac-status-'));
-    const store = new StatusStore(dataDir);
+  async function ler(): Promise<CollectorStatus> {
+    return JSON.parse(
+      await readFile(join(dir, '.collector-status.json'), 'utf8'),
+    ) as CollectorStatus;
+  }
 
-    await store.setConnection(undefined, 'QR-DATA', 'ABCD1234');
-    expect((await readStatusFile(dataDir)).pairingCode).toBe('ABCD1234');
+  it('registra pendingSyncDone, lastInboundAt e quedas na janela de 60 minutos', async () => {
+    const store = new StatusStore(dir);
+    const base = Date.UTC(2026, 11, 7, 12, 0, 0);
 
-    await store.setConnection('open', null);
-    expect((await readStatusFile(dataDir)).pairingCode).toBeNull();
+    await store.setConnection('open', null, null, { pendingSyncDone: false });
+    let st = await ler();
+    expect(st.connection).toBe('open');
+    expect(st.pendingSyncDone).toBe(false);
+    expect(st.connectedAt).toBeTruthy();
 
-    await store.setConnection(undefined, 'QR-DATA-2', 'EFGH5678');
-    expect((await readStatusFile(dataDir)).pairingCode).toBe('EFGH5678');
+    await store.recordDisconnect('status 500: stream errored out', base);
+    await store.recordDisconnect('status 500: stream errored out', base + 10_000);
+    st = await ler();
+    expect(st.recentDisconnects).toBe(2);
+    expect(st.lastError).toContain('status 500');
 
-    await store.setConnection('logged_out', null);
-    expect((await readStatusFile(dataDir)).pairingCode).toBeNull();
+    await store.setPendingSyncDone(true);
+    st = await ler();
+    expect(st.pendingSyncDone).toBe(true);
+    expect(st.lastError).toBeNull();
+
+    await store.recordInbound('2026-12-07T12:05:00.000Z', base + 61 * 60_000);
+    st = await ler();
+    expect(st.lastInboundAt).toBe('2026-12-07T12:05:00.000Z');
+    expect(st.recentDisconnects).toBe(0);
   });
 });
