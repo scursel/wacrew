@@ -104,6 +104,19 @@ describe('cloudPostForm', () => {
 });
 
 describe('cloudJson', () => {
+  it('2xx sem JSON (página HTML) vira erro amigável, sem o SyntaxError cru', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    );
+    const { cloudJson } = await import('./cloud');
+    await expect(cloudJson('/api/x')).rejects.toThrow(
+      /WAC_CLOUD_URL não parece um painel WACrew \(veio text\/html\)/,
+    );
+  });
   it('faz GET e parseia JSON', async () => {
     vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -111,6 +124,51 @@ describe('cloudJson', () => {
     );
     const { cloudJson } = await import('./cloud');
     expect(await cloudJson('/api/x')).toEqual([{ a: 1 }]);
+  });
+});
+
+describe('cloudFetch — mensagens amigáveis por status', () => {
+  it('401 vira "login recusado" apontando WAC_CLOUD_USER/PASS, sem vazar a senha', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.stubEnv('WAC_CLOUD_USER', 'operador');
+    vi.stubEnv('WAC_CLOUD_PASS', 'segredo-xyz');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no', { status: 401 }));
+    const { cloudFetch } = await import('./cloud');
+    const erro = await cloudFetch('/api/groups/summary').catch((e: Error) => e);
+    expect((erro as Error).message).toMatch(/login recusado pelo painel, confira WAC_CLOUD_USER e WAC_CLOUD_PASS/);
+    expect((erro as Error).message).toMatch(/HTTP 401/);
+    expect((erro as Error).message).not.toContain('segredo-xyz');
+    expect((erro as Error).message).not.toContain('operador');
+  });
+  it('403 recebe a mesma mensagem de login recusado', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no', { status: 403 }));
+    const { cloudFetch } = await import('./cloud');
+    await expect(cloudFetch('/api/groups/summary')).rejects.toThrow(
+      /HTTP 403: login recusado pelo painel/,
+    );
+  });
+  it('404 em /api/* sugere conferir WAC_CLOUD_URL e a versão do painel', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 404 }));
+    const { cloudFetch } = await import('./cloud');
+    await expect(cloudFetch('/api/groups/summary')).rejects.toThrow(
+      /HTTP 404: rota não encontrada, confira WAC_CLOUD_URL e a versão do painel/,
+    );
+  });
+  it('404 fora de /api/ mantém a mensagem crua, sem a dica', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 404 }));
+    const { cloudFetch } = await import('./cloud');
+    const erro = (await cloudFetch('/midia/x.jpg').catch((e: Error) => e)) as Error;
+    expect(erro.message).toBe('nuvem /midia/x.jpg -> HTTP 404');
+  });
+  it('500 mantém a mensagem crua (sem dica de login nem de rota)', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('boom', { status: 500 }));
+    const { cloudFetch } = await import('./cloud');
+    const erro = (await cloudFetch('/api/x').catch((e: Error) => e)) as Error;
+    expect(erro.message).toBe('nuvem /api/x -> HTTP 500');
   });
 });
 

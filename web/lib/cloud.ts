@@ -32,8 +32,20 @@ export async function cloudFetch(path: string): Promise<Response> {
     headers: authHeaders(),
     signal: AbortSignal.timeout(120_000),
   });
-  if (!res.ok) throw new Error(`nuvem ${path} -> HTTP ${res.status}`);
+  if (!res.ok) throw new Error(mensagemHttp(path, res.status));
   return res;
+}
+
+/** Mensagem amigável pra status HTTP da nuvem. Nunca inclui credenciais. */
+function mensagemHttp(path: string, status: number): string {
+  const base = `nuvem ${path} -> HTTP ${status}`;
+  if (status === 401 || status === 403) {
+    return `${base}: login recusado pelo painel, confira WAC_CLOUD_USER e WAC_CLOUD_PASS`;
+  }
+  if (status === 404 && path.startsWith('/api/')) {
+    return `${base}: rota não encontrada, confira WAC_CLOUD_URL e a versão do painel`;
+  }
+  return base;
 }
 
 /** Interruptor do modo remoto do MCP. Só liga se a flag estiver em '1' E a nuvem
@@ -45,7 +57,15 @@ export function mcpRemote(): boolean {
 /** GET autenticado + parse JSON. Reusa o cloudFetch (Basic Auth + timeout). */
 export async function cloudJson<T>(path: string): Promise<T> {
   const res = await cloudFetch(path);
-  return (await res.json()) as T;
+  const texto = await res.text();
+  try {
+    return JSON.parse(texto) as T;
+  } catch {
+    const tipo = res.headers.get('content-type')?.split(';')[0]?.trim() || 'sem content-type';
+    throw new Error(
+      `nuvem ${path}: WAC_CLOUD_URL não parece um painel WACrew (veio ${tipo})`,
+    );
+  }
 }
 
 /** Monta o erro de uma resposta não-2xx incluindo o corpo `{error}` da rota, quando
