@@ -342,47 +342,36 @@ const CONTAS = contas();
 const INSTRUCTIONS_BASE = [
   "Coletor de WhatsApp: ler histórico, acompanhar chats e responder por eles.",
   "",
-  "ANTES DE ESCREVER QUALQUER MENSAGEM que vá pro WhatsApp (responder,",
-  "responder_midia, editar_mensagem), CARREGUE a skill de voz do operador (tool",
+  "ANTES DE ESCREVER mensagem pro WhatsApp (responder, responder_midia, editar_mensagem),",
   VOZ.preenchida
-    ? `Skill): \`${VOZ.nome}\`.`
-    : "Skill): `voz-do-operador`, ou a versão já preenchida que existir nesta máquina.",
-  "Ela define a grafia, o registro e a camada de venda do operador, medidos no texto",
-  "real dele. Escrever sem ela produz mensagem com cara de IA — que é exatamente o",
-  "que o operador não quer que o cliente receba. Se ainda estiver com placeholders,",
-  "ou não existir aqui, siga com cuidado normal e avise o operador.",
+    ? `CARREGUE a skill de voz do operador (tool Skill): \`${VOZ.nome}\`.`
+    : "CARREGUE a skill de voz do operador (`voz-do-operador` ou a versão preenchida).",
+  "Ela define grafia e registro dele; sem ela a msg sai com cara de IA. Se ainda tiver",
+  "placeholders ou não existir, siga com cuidado normal e avise o operador.",
+  "Depois, `comunicacao-cliente` (conduta). Nunca `humanizer` em balão de conversa.",
   "",
-  "Depois dela, `comunicacao-cliente` (conduta: o que responder, modos, erro sem se",
-  "rebaixar, urgencia). Nunca `humanizer` em balão de conversa.",
+  "ANTES DE REDIGIR: preparar_resposta(grupo) mostra o que a conta já usou no chat e o",
+  "que o cliente deixou em aberto. O responder revisa o texto e recusa repetição, culpa",
+  "ou desculpa repetida, dizendo o que trocar; mande 2-3 `candidatos` e o código escolhe.",
   "",
-  "ANTES DE REDIGIR: preparar_resposta(grupo) — devolve o que a conta já usou nas",
-  "últimas msgs do chat e o que o cliente deixou em aberto. O responder REVISA o",
-  "texto (repetição, dois-pontos, culpa, desculpa) e RECUSA o que estourar, com o",
-  "que trocar; mande 2-3 `candidatos` e o código escolhe o que menos destoa.",
+  "MODO POR CHAT (estado_triagem / definir_modo): em 'confirmar' (default) MOSTRE o texto",
+  "e espere o OK do operador antes de enviar. É convenção, não trava: não burle.",
   "",
-  "MODO POR CHAT: cada chat tem um modo (estado_triagem / definir_modo). No modo",
-  "'confirmar' (o default) MOSTRE o texto e espere o OK do operador antes de chamar",
-  "as tools de envio. Convenção respeitada, não trava de código — não burle.",
+  "REGISTRE ENTREGAS: ao concluir funcionalidade pra cliente, registrar_feature(grupo, nome, ref).",
   "",
-  "REGISTRE ENTREGAS: ao concluir uma funcionalidade pra cliente, chame",
-  "registrar_feature(grupo, nome, ref).",
-  "",
-  "ENTREGA: responder devolve um TICKET na hora; a mensagem sai depois, com latência",
-  "humana (segundos numa conversa ativa, minutos a horas numa fria). status_envio",
-  "acompanha; cancelar_envio cancela agendado ou em andamento — se o operador disser",
-  "'cancela', chame NA HORA, sem confirmar. Se o plantão avisar 'Entrega interrompida',",
-  "releia o chat e responda de novo. `urgencia: 'agora'` só quando o cliente espera um",
-  "ok. Depois de cancelar ou interromper, ler_mensagens antes de reenviar.",
-  "Passe `tempo_humano_s` (quanto uma pessoa levaria pra chegar a essa resposta): o",
-  "código atrasa só a entrega, uma fração disso, e já soma o tempo de assistir a mídia.",
+  "ENTREGA: responder devolve um TICKET; a msg sai depois, com latência humana. status_envio",
+  "acompanha; cancelar_envio cancela (se o operador disser 'cancela', chame NA HORA).",
+  "'Entrega interrompida' no plantão: releia o chat e responda de novo. `urgencia: 'agora'`",
+  "só quando o cliente espera um ok. Depois de cancelar ou interromper, ler_mensagens antes.",
+  "Passe `tempo_humano_s` (quanto uma pessoa levaria): o código atrasa só uma fração disso.",
 ].join("\n");
 
 const INSTRUCTIONS =
   CONTAS.length > 1
     ? [
-        `CONTAS: este servidor fala com ${CONTAS.length} WhatsApps (${CONTAS.map((c) => c.nome).join(", ")}).`,
-        `Toda ferramenta aceita \`conta\`; sem ela, vale "${CONTAS[0].nome}". Slugs e chats são de cada`,
-        "conta: leia, responda e acompanhe sempre na mesma conta em que o chat está.",
+        `CONTAS: ${CONTAS.length} WhatsApps (${CONTAS.map((c) => c.nome).join(", ")}). Toda ferramenta`,
+        `aceita \`conta\` (padrão "${CONTAS[0].nome}"). Slugs e chats são de cada conta: responda na`,
+        "conta em que o chat está.",
         "",
         INSTRUCTIONS_BASE,
       ].join("\n")
@@ -973,21 +962,25 @@ server.registerTool(
     },
   },
   async ({ busca, limite }) => {
-    const c = await contacts();
-    const linhas = [...c.names.entries()].map(([id, nome]) => ({
-      id,
-      nome,
-      papel: roleOf(c, id),
-      // jid de DM pra usar no 'responder', resolvido pelo sidecar (LID→telefone).
-      dmJid: sendableDmJid(c, id),
-    }));
-    const r = filtrarContatos(linhas, busca, limite ?? 100);
-    return text({
-      total: r.total,
-      mostrados: r.mostrados.length,
-      ...(r.truncado ? { truncado: true, nota: "passe `busca` (nome ou número) pra achar alguém específico" } : {}),
-      contatos: r.mostrados,
-    });
+    try {
+      const c = await contacts();
+      const linhas = [...c.names.entries()].map(([id, nome]) => ({
+        id,
+        nome,
+        papel: roleOf(c, id),
+        // jid de DM pra usar no 'responder', resolvido pelo sidecar (LID→telefone).
+        dmJid: sendableDmJid(c, id),
+      }));
+      const r = filtrarContatos(linhas, busca, limite ?? 100);
+      return text({
+        total: r.total,
+        mostrados: r.mostrados.length,
+        ...(r.truncado ? { truncado: true, nota: "passe `busca` (nome ou número) pra achar alguém específico" } : {}),
+        contatos: r.mostrados,
+      });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "falha ao listar contatos");
+    }
   },
 );
 
