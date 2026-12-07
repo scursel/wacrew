@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -20,6 +20,23 @@ describe('StatusStore', () => {
       await readFile(join(dir, '.collector-status.json'), 'utf8'),
     ) as CollectorStatus;
   }
+
+  it('cria o diretório ausente e grava o status sem rejeitar', async () => {
+    const dataDir = join(dir, 'ainda-nao-existe');
+    const store = new StatusStore(dataDir);
+    await expect(store.setConnection('open', null)).resolves.toBeUndefined();
+    const st = JSON.parse(
+      await readFile(join(dataDir, '.collector-status.json'), 'utf8'),
+    ) as CollectorStatus;
+    expect(st.connection).toBe('open');
+  });
+
+  it('falha de escrita real (caminho não gravável) rejeita a promise para o chamador tratar', async () => {
+    const blocker = join(dir, 'arquivo');
+    await writeFile(blocker, 'não é diretório', 'utf8');
+    const store = new StatusStore(join(blocker, 'sub'));
+    await expect(store.setConnection('open', null)).rejects.toThrow();
+  });
 
   it('registra pendingSyncDone, lastInboundAt e quedas na janela de 60 minutos', async () => {
     const store = new StatusStore(dir);
