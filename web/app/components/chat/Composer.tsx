@@ -5,6 +5,7 @@ import { casaBusca } from "@/lib/busca";
 import { atributosDoCampo } from "@/lib/campo-envio";
 import { extensaoDoAudio } from "@/lib/caixa";
 import type { NotaInterna } from "@/lib/notas-internas";
+import { ehPonteiroGrosso } from "@/lib/ponteiro-grosso";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Button, IconButton, Icone } from "../ui";
@@ -855,7 +856,7 @@ if (!pedido || sending) return;
           onSelect={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
           onPaste={onPaste}
           onKeyDown={(e) => {
-            if (dropdownItemsCount > 0) {
+if (dropdownItemsCount > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setPickerIndex((i) => (i + 1) % dropdownItemsCount);
@@ -878,12 +879,9 @@ if (!pedido || sending) return;
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              const celular = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
-              if (!celular) {
-                e.preventDefault();
-                void submit();
-              }
+if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteiroGrosso()) {
+              e.preventDefault();
+              void submit();
             }
           }}
           rows={1}
