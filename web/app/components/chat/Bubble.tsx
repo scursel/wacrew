@@ -6,6 +6,7 @@ import { corDoMatiz, matizDoNome } from "@/lib/aparencia";
 import { type Autoria, agruparReacoes, horaCurta } from "@/lib/caixa";
 import type { MessageView, PollView } from "@/lib/data";
 import { instanteLongo } from "@/lib/formatar-data";
+import { type ResultadoCopia, copiarTexto, duracaoAvisoMs, textoCopia } from "@/lib/copiar-texto";
 import { descricaoImagem } from "@/lib/midia-imagem";
 import { reduzirMovimento } from "@/lib/movimento";
 import { LiveAudio } from "../LiveAudio";
@@ -54,6 +55,18 @@ function MessageActions({
   onForward?: (m: MessageView) => void;
 }) {
   const rotas = useRotas();
+  const [copia, setCopia] = useState<ResultadoCopia | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  async function copiar() {
+    const r = await copiarTexto(m.text, typeof navigator !== "undefined" ? navigator.clipboard : undefined);
+    setCopia(r);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopia(null), duracaoAvisoMs(r));
+  }
   async function react(emoji: string) {
     try {
       const p = rotas.reagir(slug, m, emoji);
@@ -75,6 +88,8 @@ function MessageActions({
       className={cn(
         "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100",
         mine ? "left-2" : "right-2",
+        // Com feedback de cópia, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
+        copia && "opacity-100",
       )}
     >
       {!m.deleted &&
@@ -104,15 +119,18 @@ function MessageActions({
       {m.text && !m.deleted && (
         <button
           type="button"
-          onClick={() => navigator.clipboard?.writeText(m.text).catch(() => {})}
-          title="Copiar texto"
-          aria-label="Copiar texto"
-          className="grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+onClick={() => void copiar()}
+          title={copia === "copiado" ? "Copiado" : "Copiar texto"}
+          aria-label={copia === "copiado" ? "Copiado" : "Copiar texto"}
+          className={cn(
+            "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+            copia === "copiado" && "text-accent",
+          )}
         >
-          <Icone nome="copy" tamanho={13} />
+          <Icone nome={copia === "copiado" ? "check" : "copy"} tamanho={13} />
         </button>
       )}
-      {onForward && !m.deleted && (m.text || m.mediaPath) && (
+{onForward && !m.deleted && (m.text || m.mediaPath) && (
         <button
           type="button"
           onClick={() => onForward(m)}
@@ -144,6 +162,11 @@ function MessageActions({
         >
           <Icone nome="trash" tamanho={13} />
         </button>
+      )}
+      {copia && (
+        <span role="status" className="px-1 text-[11.5px] whitespace-nowrap text-fg-dim">
+          {textoCopia(copia)}
+        </span>
       )}
     </div>
   );

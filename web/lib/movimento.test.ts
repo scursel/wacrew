@@ -47,7 +47,7 @@ describe("movimento reduzido nos componentes", () => {
 
   it("GifVideo começa sem autoplay/loop e mostra controles até ler a preferência", () => {
     const src = lerFonte("../app/components/chat/Bubble.tsx");
-    const gif = src.slice(src.indexOf("function GifVideo"), src.indexOf("function Media"));
+    const gif = src.slice(src.indexOf("function GifVideo"), src.indexOf("function Media("));
     expect(gif).toContain("useState(true)");
     expect(gif).toContain("controls={reduzir}");
     expect(gif).toContain("autoPlay={!reduzir}");
