@@ -220,8 +220,6 @@ export function PainelClienteEscritorio({
     }
   }
 
-  const valorMensal = cliente.contrato.valorMensal;
-
   const ehUrgente = cliente.band === 'hot' || cliente.band === 'warm';
 
   return (
@@ -303,29 +301,21 @@ export function PainelClienteEscritorio({
             )}
           </div>
 
-          {cliente.repoNome && (
-            <p className="mt-1 text-[11px] font-mono text-fg-dim">
-              📦 repo: <strong className="text-fg">{cliente.repoNome}</strong>
-              {cliente.github ? ` (${cliente.github})` : ''}
-            </p>
-          )}
           {seatLabel && <p className="mt-0.5 text-[11px] font-medium text-fg-dim">🪑 {seatLabel}</p>}
         </div>
       </div>
 
       {/* Ações rápidas */}
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2.5">
-        {cliente.emDesenvolvimento && (
-          <button
-            type="button"
-            onClick={onWalkTo}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-elevated px-2.5 py-1.5 text-[12px] font-semibold text-fg transition-colors hover:border-line-2"
-            title="Caminhar com seu personagem até a mesa deste projeto"
-          >
-            <span>🚶</span>
-            Ir até a mesa
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={onWalkTo}
+          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-elevated px-2.5 py-1.5 text-[12px] font-semibold text-fg transition-colors hover:border-line-2"
+          title="Caminhar com seu personagem até este cliente"
+        >
+          <span>🚶</span>
+          Ir até o cliente
+        </button>
 
         <Link
           href={`/g/${encodeURIComponent(linkConversaAtiva)}`}
@@ -348,32 +338,6 @@ export function PainelClienteEscritorio({
           </button>
         )}
 
-        {onToggleMesa && (
-          <button
-            type="button"
-            disabled={alterandoMesa}
-            onClick={async () => {
-              setAlterandoMesa(true);
-              try {
-                await onToggleMesa(
-                  cliente.slug,
-                  cliente.emDesenvolvimento ? 'liberar_mesa' : 'ocupar_mesa',
-                );
-              } finally {
-                setAlterandoMesa(false);
-              }
-            }}
-            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-              cliente.emDesenvolvimento
-                ? 'border-line bg-elevated text-fg-dim hover:border-danger/40 hover:bg-danger-bg hover:text-danger'
-                : 'border-ok/40 bg-ok-bg text-ok hover:opacity-90'
-            }`}
-          >
-            {cliente.emDesenvolvimento
-              ? '🪑 Liberar mesa (Não estou desenvolvendo agora)'
-              : '🪑 Colocar em uma mesa (Em desenvolvimento)'}
-          </button>
-        )}
       </div>
 
       {/* WhatsApp e ficha do cliente */}
@@ -565,30 +529,12 @@ export function PainelClienteEscritorio({
           </div>
         </div>
 
-        {/* Resumo de contrato / uso 30d */}
+        {/* Resumo de atividade */}
         <div className="rounded-lg border border-line bg-surface-2 p-3">
           <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-fg-dim">
-            <span>Contrato &amp; Uso (30d)</span>
-            {valorMensal != null && (
-              <span className="font-mono text-[12px] font-bold text-fg">
-                {BRL.format(valorMensal)}/mês
-              </span>
-            )}
-          </div>
-
-          <div className="mt-2.5">
-            <MedidorUso valor={cliente.msgsCliente30d} limite={cliente.limite} compacto />
-          </div>
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-fg-dim">
-            <span>
-              Total histórico: <strong className="font-mono text-fg">{cliente.mensagens}</strong>{' '}
-              msgs
-            </span>
-            <span>
-              Entregas (30d):{' '}
-              <strong className="font-mono text-fg">{cliente.entregas30d}</strong> (
-              {cliente.entregasTotal} total)
+            <span>Atividade</span>
+            <span className="font-mono text-[11px] text-fg">
+              {cliente.mensagens} msgs
             </span>
           </div>
 
@@ -641,7 +587,7 @@ export function PainelClienteEscritorio({
             value={nota}
             onChange={(e) => setNota(e.target.value)}
             rows={2}
-            placeholder="Anotações sobre contrato, combinado ou pendência..."
+            placeholder="Anotações sobre atendimento, veículo ou pendência..."
             className="mt-1.5 w-full resize-none rounded border border-line bg-surface px-2 py-1.5 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
           />
         </div>

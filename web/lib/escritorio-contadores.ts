@@ -6,7 +6,6 @@ export interface ClienteParaContador {
   canonico?: string;
   aguardando: boolean;
   band: SlaBand | null;
-  emDesenvolvimento: boolean;
   dmsAguardando?: number;
   statusConversa?: string | null;
   visivelAutocenter?: boolean;
@@ -34,22 +33,14 @@ function baseClientesAutocenter(
   });
 }
 
-/** Contadores do header — mesma base de clientes que alimenta as mesas (sem filtro SLA/busca). */
+/** Contadores do header — mesma base de clientes Autocenter que alimenta as zonas (sem filtro SLA/busca). */
 export function computeContadoresEscritorio(opts: {
-  tema: 'saas' | 'autocenter';
-  escopo: 'em_dev' | 'todos';
-  clientes: ClienteParaContador[];
   clientesAutocenter: ClienteParaContador[];
   saindoCanonico: string[];
   clientesVisiveisCount: number;
   totalMesas: number;
 }): ContadoresEscritorio {
-  const base =
-    opts.tema === 'autocenter'
-      ? baseClientesAutocenter(opts.clientesAutocenter, opts.saindoCanonico)
-      : opts.escopo === 'em_dev'
-        ? opts.clientes.filter((c) => c.emDesenvolvimento)
-        : opts.clientes;
+  const base = baseClientesAutocenter(opts.clientesAutocenter, opts.saindoCanonico);
 
   const urgentes = base.filter(
     (c) => c.aguardando && (c.band === 'hot' || c.band === 'warm'),
@@ -64,7 +55,6 @@ export function computeContadoresEscritorio(opts: {
 
 export function chaveClienteNotificacao(
   c: Pick<ClienteParaContador, 'slug' | 'canonico'>,
-  tema: 'saas' | 'autocenter',
 ): string {
-  return tema === 'autocenter' ? c.canonico || c.slug : c.slug;
+  return c.canonico || c.slug;
 }

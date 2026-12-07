@@ -98,52 +98,25 @@ describe('persistência por tema', () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  it('round-trip SaaS grava layout e assentos isolados', async () => {
+  it('round-trip Autocenter grava layout sem assentos SaaS', async () => {
     vi.resetModules();
-    const { salvarLayoutEscritorio: salvar, lerAssentosSalvos: lerSeats } = await import(
-      './escritorio-layout-tema'
-    );
-    await salvar('saas', {
-      layout: { ...layoutPatch, tag: 'saas-save' },
-      seats: { 'chair-ws-1': { assigned: true } },
-    });
-    const rawLayout = await readFile(join(tmp, '.escritorio-layout.json'), 'utf8');
-    expect(JSON.parse(rawLayout).tag).toBe('saas-save');
-    const seats = await lerSeats('saas');
-    expect(seats['chair-ws-1']).toEqual({ assigned: true });
-  });
-
-  it('round-trip Autocenter não grava assentos SaaS', async () => {
-    vi.resetModules();
-    await writeFile(
-      join(tmp, '.escritorio-assentos.json'),
-      JSON.stringify({ 'chair-ws-1': { assigned: true } }),
-    );
     const { lerLayoutSalvoOuFixture: ler, salvarLayoutEscritorio: salvar } = await import(
       './escritorio-layout-tema'
     );
     const acBase = await ler('autocenter', webRoot);
     await salvar('autocenter', {
       layout: { ...acBase, tag: 'ac-save' },
-      seats: { hacked: true },
     });
     const rawLayout = await readFile(join(tmp, '.escritorio-layout-autocenter.json'), 'utf8');
     expect(JSON.parse(rawLayout).tag).toBe('ac-save');
-    const seatsBefore = JSON.parse(await readFile(join(tmp, '.escritorio-assentos.json'), 'utf8'));
-    expect(seatsBefore['chair-ws-1']).toEqual({ assigned: true });
-    expect(seatsBefore.hacked).toBeUndefined();
     const { lerAssentosSalvos: lerSeatsAc } = await import('./escritorio-layout-tema');
     const seatsAutocenter = await lerSeatsAc('autocenter');
     expect(seatsAutocenter).toEqual({});
     await expect(salvar('autocenter', { layout: layoutPatch })).rejects.toThrow(/âncora/);
   });
 
-  it('reset por tema repõe fixture correto', async () => {
+  it('reset repõe fixture Autocenter', async () => {
     vi.resetModules();
-    await writeFile(
-      join(tmp, '.escritorio-layout.json'),
-      JSON.stringify({ version: 4, cols: 50, rows: 36, tiles: [], furniture: [], tag: 'stale-saas' }),
-    );
     await writeFile(
       join(tmp, '.escritorio-layout-autocenter.json'),
       JSON.stringify({ version: 4, cols: 50, rows: 36, tiles: [], furniture: [], tag: 'stale-ac' }),
@@ -152,11 +125,8 @@ describe('persistência por tema', () => {
     const { lerLayoutSalvoOuFixture: ler, resetarLayoutEscritorio: reset } = await import(
       './escritorio-layout-tema'
     );
-    await reset('saas', cwd);
     await reset('autocenter', cwd);
-    const saas = await ler('saas', cwd);
     const ac = await ler('autocenter', cwd);
-    expect((saas as { tag?: string }).tag).toBe('saas-fixture');
     expect((ac as { tag?: string }).tag).toBe('autocenter-fixture');
   });
 
@@ -192,25 +162,16 @@ describe('salvarLayoutEscritorio validação', () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  it('recusa layout não-moderno e Autocenter no arquivo SaaS', async () => {
+  it('recusa layout não-moderno', async () => {
     const { salvarLayoutEscritorio: salvar } = await import('./escritorio-layout-tema');
-    await expect(salvar('saas', { layout: { version: 1, cols: 10, rows: 10, tiles: [], furniture: [] } })).rejects.toThrow(
+    await expect(salvar('autocenter', { layout: { version: 1, cols: 10, rows: 10, tiles: [], furniture: [] } })).rejects.toThrow(
       /moderno/i,
     );
-    const autocenterStub = {
-      version: 4,
-      cols: 50,
-      rows: 36,
-      tiles: new Array(50 * 36).fill(1),
-      furniture: [{ uid: 'door-exit', type: 'ANCHOR_VOID', col: 1, row: 1 }],
-    };
-    await expect(salvar('saas', { layout: autocenterStub })).rejects.toThrow(/Autocenter/i);
   });
 });
 
 describe('fixtureLayoutPath', () => {
-  it('resolve nomes por tema', () => {
-    expect(fixtureLayoutPath('saas', webRoot).endsWith('default-layout.json')).toBe(true);
+  it('resolve nome do fixture autocenter', () => {
     expect(fixtureLayoutPath('autocenter', webRoot).endsWith('autocenter-layout.json')).toBe(true);
   });
 });

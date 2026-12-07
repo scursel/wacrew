@@ -89,7 +89,7 @@ export function useOfficeAssets(
   getTema: () => EscritorioTema,
 ): UseOfficeAssetsReturn {
   const [layoutReady, setLayoutReady] = useState(false);
-  const [appliedTema, setAppliedTema] = useState<EscritorioTema>('saas');
+  const [appliedTema, setAppliedTema] = useState<EscritorioTema>('autocenter');
   const [loadingProgress, setLoadingProgress] = useState(cachedBundle ? 100 : 12);
   const [loadingStep, setLoadingStep] = useState(
     cachedBundle ? 'Abrindo portas do estúdio…' : 'Carregando sprites em pixel-art…',
@@ -147,8 +147,7 @@ export function useOfficeAssets(
 
       if (!ainda()) return;
       try {
-        const file =
-          tema === 'autocenter' ? '/assets/autocenter-layout.json' : '/assets/default-layout.json';
+        const file = '/assets/autocenter-layout.json';
         const resp = await fetch(file);
         if (!ainda()) return;
         if (resp.ok) {

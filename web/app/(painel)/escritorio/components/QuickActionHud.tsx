@@ -31,24 +31,11 @@ export function QuickActionHud({
       ? `https://wa.me/${telefoneLimpo}`
       : 'https://web.whatsapp.com/';
 
-  // Link do GitHub / Repositório
-  const linkGithub = cliente.github ? `https://github.com/${cliente.github}` : null;
-
-  // Link de Produção / Web estimado
-  const linkProd = cliente.repoNome ? `https://${cliente.repoNome}.vercel.app` : null;
-
   const handleCopiarDados = async () => {
     const dados = [
-      `Projeto: ${cliente.nome}`,
+      `Cliente: ${cliente.nome}`,
       `Slug: ${cliente.slug}`,
-      cliente.repoNome ? `Repo: ${cliente.repoNome}` : null,
       primeiroContatoComDm ? `Contato: ${primeiroContatoComDm.nome}` : null,
-      cliente.contrato?.estado && cliente.contrato.estado !== 'sem'
-        ? `Contrato: ${cliente.contrato.estado}`
-        : null,
-      cliente.contrato?.valorMensal
-        ? `Valor: R$ ${cliente.contrato.valorMensal.toLocaleString('pt-BR')}/mês`
-        : null,
     ]
       .filter(Boolean)
       .join('\n');
@@ -121,36 +108,6 @@ export function QuickActionHud({
           <span aria-hidden="true">💬</span>
           <span className="hidden sm:inline">WhatsApp</span>
         </a>
-
-        {/* Produção / Vercel */}
-        {linkProd && (
-          <a
-            href={linkProd}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Abrir app em produção (${linkProd})`}
-            title="Abrir site/app em produção"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 text-[11px] font-semibold text-cyan-300 transition-colors hover:bg-cyan-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 active:scale-[0.98] sm:text-xs"
-          >
-            <span aria-hidden="true">🌐</span>
-            <span className="hidden sm:inline">App Prod</span>
-          </a>
-        )}
-
-        {/* GitHub */}
-        {linkGithub && (
-          <a
-            href={linkGithub}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Abrir repositório GitHub de ${cliente.nome}`}
-            title="Abrir repositório no GitHub"
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-[0.98] sm:text-xs"
-          >
-            <span aria-hidden="true">📦</span>
-            <span className="hidden md:inline">GitHub</span>
-          </a>
-        )}
 
         {/* Copiar Dados */}
         <button

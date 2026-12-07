@@ -6,7 +6,7 @@ import {
 import { isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
 import { TileType, type OfficeLayout, type PlacedFurniture } from '@/app/(painel)/escritorio/office/types';
 
-export type EscritorioTema = 'saas' | 'autocenter';
+export type EscritorioTema = 'autocenter';
 
 /** Ala leste da oficina, com a pista do carro ambiente. */
 export const AUTOCENTER_OFICINA_RECT = { c0: 28, r0: 12, w: 21, h: 23 } as const;
@@ -39,12 +39,12 @@ export function tileNaOficina(col: number, row: number): boolean {
   ));
 }
 
-export function normalizarTemaEscritorio(raw: string | null | undefined): EscritorioTema {
-  return raw === 'autocenter' ? 'autocenter' : 'saas';
+export function normalizarTemaEscritorio(_raw?: string | null | undefined): EscritorioTema {
+  return 'autocenter';
 }
 
-export function fixtureLayoutFileName(tema: EscritorioTema): string {
-  return tema === 'autocenter' ? 'autocenter-layout.json' : 'default-layout.json';
+export function fixtureLayoutFileName(_tema?: EscritorioTema): string {
+  return 'autocenter-layout.json';
 }
 
 export function isLayoutModerno(layout: unknown): layout is OfficeLayout {

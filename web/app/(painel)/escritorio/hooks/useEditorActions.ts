@@ -31,8 +31,16 @@ import type {
 } from '../office/types';
 import { EditTool } from '../office/types';
 import { TileType } from '../office/types';
-import { vscode } from '../vscodeApi';
+import { corpoSalvarLayout } from '@/lib/escritorio-tema-cliente';
 import { updateCachedLayout } from './useOfficeAssets';
+
+function salvarLayoutServidor(layout: OfficeLayout): void {
+  void fetch('/api/escritorio/layout?tema=autocenter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpoSalvarLayout('autocenter', { layout })),
+  }).catch(() => {});
+}
 
 export interface EditorActions {
   isEditMode: boolean;
@@ -97,7 +105,7 @@ export function useEditorActions(
     updateCachedLayout(temaNoAgendamento, layout);
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(() => {
-      vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoAgendamento });
+      salvarLayoutServidor(layout);
     }, LAYOUT_SAVE_DEBOUNCE_MS);
   }, [getTema]);
 
@@ -117,7 +125,7 @@ export function useEditorActions(
   );
 
   const handleOpenClaude = useCallback(() => {
-    vscode.postMessage({ type: 'openClaude' });
+    // no-op (removido adaptador legado VSCode)
   }, []);
 
   const handleToggleEditMode = useCallback(() => {
@@ -361,7 +369,7 @@ export function useEditorActions(
     const layout = os.getLayout();
     updateCachedLayout(temaNoSave, layout);
     lastSavedLayoutRef.current = structuredClone(layout);
-    vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoSave });
+    salvarLayoutServidor(layout);
     editorState.isDirty = false;
     setIsDirty(false);
   }, [getOfficeState, editorState, getTema]);
@@ -373,7 +381,7 @@ export function useEditorActions(
     saveTimerRef.current = null;
     const layout = getOfficeState().getLayout();
     updateCachedLayout(temaNoFlush, layout);
-    vscode.postMessage({ type: 'saveLayout', layout, tema: temaNoFlush });
+    salvarLayoutServidor(layout);
   }, [getOfficeState, getTema]);
 
   const exitEditMode = useCallback(() => {

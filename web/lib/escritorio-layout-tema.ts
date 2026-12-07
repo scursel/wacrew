@@ -6,8 +6,6 @@ import type { OfficeLayout } from '@/app/(painel)/escritorio/office/types';
 import {
   fixtureLayoutFileName,
   isLayoutModerno,
-  layoutTemAncorasAutocenter,
-  normalizarTemaEscritorio,
   validarFixtureAutocenter,
   type EscritorioTema,
 } from './escritorio-layout-tema-core';
@@ -25,21 +23,19 @@ export {
   validarFixtureAutocenter,
 } from './escritorio-layout-tema-core';
 
-const LAYOUT_SAAS = () => safeDataPath('.escritorio-layout.json');
 const LAYOUT_AUTOCENTER = () => safeDataPath('.escritorio-layout-autocenter.json');
-const SEATS_SAAS = () => safeDataPath('.escritorio-assentos.json');
 
-export function layoutPersistidoPath(tema: EscritorioTema): string {
-  return tema === 'autocenter' ? LAYOUT_AUTOCENTER() : LAYOUT_SAAS();
+export function layoutPersistidoPath(_tema: EscritorioTema = 'autocenter'): string {
+  return LAYOUT_AUTOCENTER();
 }
 
 /** Caminho do JSON público; Next roda com cwd em `web/`. */
-export function fixtureLayoutPath(tema: EscritorioTema, cwd = process.cwd()): string {
+export function fixtureLayoutPath(tema: EscritorioTema = 'autocenter', cwd = process.cwd()): string {
   return resolve(cwd, 'public', 'assets', fixtureLayoutFileName(tema));
 }
 
 export async function lerLayoutSalvoOuFixture(
-  tema: EscritorioTema,
+  tema: EscritorioTema = 'autocenter',
   cwd = process.cwd(),
 ): Promise<OfficeLayout> {
   const fallbackRaw = await readFile(fixtureLayoutPath(tema, cwd), 'utf8');
@@ -57,21 +53,13 @@ export async function lerLayoutSalvoOuFixture(
   }
 }
 
-export async function lerAssentosSalvos(tema: EscritorioTema): Promise<Record<string, unknown>> {
-  if (tema !== 'saas') return {};
-  try {
-    const raw = await readFile(SEATS_SAAS(), 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+export async function lerAssentosSalvos(_tema: EscritorioTema = 'autocenter'): Promise<Record<string, unknown>> {
+  return {};
 }
 
 export type SalvarLayoutBody = {
   tema?: string;
   layout?: unknown;
-  seats?: Record<string, unknown>;
 };
 
 export async function salvarLayoutEscritorio(
@@ -82,22 +70,14 @@ export async function salvarLayoutEscritorio(
     if (!isLayoutModerno(body.layout)) {
       throw new Error('layout deve ser moderno (50×36, version ≥ 4)');
     }
-    if (tema === 'saas' && layoutTemAncorasAutocenter(body.layout)) {
-      throw new Error('layout Autocenter não pode ser salvo no tema SaaS');
-    }
-    if (tema === 'autocenter') {
-      validarFixtureAutocenter(body.layout);
-    }
+    validarFixtureAutocenter(body.layout);
     await writeJsonAtomic(layoutPersistidoPath(tema), body.layout);
-  }
-  if (tema === 'saas' && body.seats && typeof body.seats === 'object') {
-    await writeJsonAtomic(SEATS_SAAS(), body.seats);
   }
   return { ok: true };
 }
 
 export async function resetarLayoutEscritorio(
-  tema: EscritorioTema,
+  tema: EscritorioTema = 'autocenter',
   cwd = process.cwd(),
 ): Promise<OfficeLayout> {
   try {

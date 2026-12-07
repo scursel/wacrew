@@ -1,35 +1,28 @@
-export type EscritorioTema = 'saas' | 'autocenter';
+export type EscritorioTema = 'autocenter';
 
 export const CHAVE_TEMA_ESCRITORIO = 'escritorio_tema';
 
-export function normalizarTemaCliente(raw: unknown): EscritorioTema {
-  return raw === 'autocenter' ? 'autocenter' : 'saas';
+export function normalizarTemaCliente(_raw?: unknown): EscritorioTema {
+  return 'autocenter';
 }
 
 export function lerTemaArmazenado(
-  storage: { getItem(key: string): string | null } | null | undefined,
+  _storage?: { getItem(key: string): string | null } | null | undefined,
 ): EscritorioTema {
-  if (!storage) return 'saas';
-  try {
-    return normalizarTemaCliente(storage.getItem(CHAVE_TEMA_ESCRITORIO));
-  } catch {
-    return 'saas';
-  }
+  return 'autocenter';
 }
 
-export function urlLayoutEscritorio(tema: EscritorioTema): string {
-  return `/api/escritorio/layout?tema=${normalizarTemaCliente(tema)}`;
+export function urlLayoutEscritorio(_tema: EscritorioTema = 'autocenter'): string {
+  return '/api/escritorio/layout?tema=autocenter';
 }
 
-/** Corpo de POST do layout. Autocenter nunca carrega `seats` (assentos SaaS). */
+/** Corpo de POST do layout Autocenter (sem `seats` SaaS). */
 export function corpoSalvarLayout(
-  tema: EscritorioTema,
+  _tema: EscritorioTema,
   body: { layout?: unknown; seats?: unknown; reset?: boolean },
-): { tema: EscritorioTema; layout?: unknown; seats?: unknown; reset?: boolean } {
-  const temaOk = normalizarTemaCliente(tema);
-  if (body.reset) return { tema: temaOk, reset: true };
-  const out: { tema: EscritorioTema; layout?: unknown; seats?: unknown } = { tema: temaOk };
+): { tema: EscritorioTema; layout?: unknown; reset?: boolean } {
+  if (body.reset) return { tema: 'autocenter', reset: true };
+  const out: { tema: EscritorioTema; layout?: unknown } = { tema: 'autocenter' };
   if (body.layout && typeof body.layout === 'object') out.layout = body.layout;
-  if (temaOk === 'saas' && body.seats && typeof body.seats === 'object') out.seats = body.seats;
   return out;
 }

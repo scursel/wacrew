@@ -7,61 +7,28 @@ import {
 function card(p: Partial<ClienteParaContador> & { slug: string }): ClienteParaContador {
   return {
     aguardando: false,
-    band: 'fresh',
-    emDesenvolvimento: true,
-    dmsAguardando: 0,
+    band: null,
     ...p,
-    slug: p.slug,
   };
 }
 
 describe('computeContadoresEscritorio', () => {
-  it('usa clientes SaaS em_dev no tema saas', () => {
-    const clientes = [
-      card({ slug: 'a', emDesenvolvimento: true, aguardando: true }),
-      card({ slug: 'b', emDesenvolvimento: false }),
-    ];
-    const r = computeContadoresEscritorio({
-      tema: 'saas',
-      escopo: 'em_dev',
-      clientes,
-      clientesAutocenter: [],
-      saindoCanonico: [],
-      clientesVisiveisCount: 1,
-      totalMesas: 28,
+  it('usa clientesAutocenter excluindo resolvidas fora de saindo', () => {
+    const out = computeContadoresEscritorio({
+      clientesAutocenter: [
+        card({ slug: 'a', canonico: 'a', aguardando: true, band: 'hot' }),
+        card({ slug: 'b', canonico: 'b', statusConversa: 'resolvida' }),
+        card({ slug: 'c', canonico: 'c', statusConversa: 'resolvida' }),
+      ],
+      saindoCanonico: ['c'],
+      clientesVisiveisCount: 2,
+      totalMesas: 12,
     });
-    expect(r.total).toBe(1);
-    expect(r.aguardando).toBe(1);
-  });
-
-  it('usa clientesAutocenter no tema autocenter', () => {
-    const clientesAutocenter = [
-      card({
-        slug: 'dm-x',
-        canonico: 'dm-x',
-        aguardando: true,
-        band: 'hot',
-        statusConversa: 'aberta',
-        visivelAutocenter: true,
-      }),
-      card({
-        slug: 'dm-y',
-        canonico: 'dm-y',
-        statusConversa: 'resolvida',
-        visivelAutocenter: true,
-      }),
-    ];
-    const r = computeContadoresEscritorio({
-      tema: 'autocenter',
-      escopo: 'em_dev',
-      clientes: [card({ slug: 'saas-only', aguardando: true })],
-      clientesAutocenter,
-      saindoCanonico: [],
-      clientesVisiveisCount: 1,
-      totalMesas: 28,
-    });
-    expect(r.total).toBe(1);
-    expect(r.urgentes).toBe(1);
-    expect(r.aguardando).toBe(1);
+    expect(out.total).toBe(2);
+    expect(out.urgentes).toBe(1);
+    expect(out.aguardando).toBe(1);
+    expect(out.emDia).toBe(1);
+    expect(out.mesasOcupadas).toBe(2);
+    expect(out.mesasVazias).toBe(10);
   });
 });

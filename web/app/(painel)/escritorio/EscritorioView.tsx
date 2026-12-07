@@ -27,7 +27,6 @@ import { EscritorioCreditsDialog } from './components/EscritorioCreditsDialog';
 import { CenaLoaderEscritorio } from './components/CenaLoaderEscritorio';
 import { CharSprite } from './components/CharSprite';
 import { ChatBubblesOverlay, type ChatBubbleInfo } from './components/ChatBubblesOverlay';
-import { OrganogramaClientesView } from './components/OrganogramaClientesView';
 import { PainelClienteEscritorio } from './components/PainelClienteEscritorio';
 import { PlayerAvatarModal } from './components/PlayerAvatarModal';
 import { QuickActionHud } from './components/QuickActionHud';
@@ -151,17 +150,12 @@ export function EscritorioView({
   const [clientes, setClientes] = useState<ClienteEscritorio[]>(clientesIniciais);
   const [clientesAutocenter, setClientesAutocenter] =
     useState<ClienteEscritorio[]>(clientesAutocenterIniciais);
-  const [tema, setTema] = useState<EscritorioTema>('saas');
+  const tema: EscritorioTema = 'autocenter';
   const [saindoCanonico, setSaindoCanonico] = useState<string[]>([]);
-  const temaRef = useRef<EscritorioTema>('saas');
+  const temaRef = useRef<EscritorioTema>('autocenter');
   const memoriaOcupacaoRef = useRef(criarMemoriaOcupacao());
   const saindoKeyRef = useRef('');
   const getTema = useCallback(() => temaRef.current, []);
-  useLayoutEffect(() => {
-    const salvo = lerTemaArmazenado(window.localStorage);
-    temaRef.current = salvo;
-    setTema((atual) => (atual === salvo ? atual : salvo));
-  }, []);
   const [presencas, setPresencas] = useState<Record<string, PresenceView>>(presencasIniciais);
   const [autonomo, setAutonomo] = useState<Record<string, boolean>>(autonomoInicial);
   const [notas, setNotas] = useState<Record<string, string>>(notasIniciais);
@@ -648,9 +642,9 @@ export function EscritorioView({
   );
 
   useEffect(() => {
-    const lista = tema === 'autocenter' ? clientesAutocenter : clientes;
+    const lista = clientesAutocenter;
     const currentSet = new Set(
-      lista.filter(temAguardando).map((c) => chaveClienteNotificacao(c, tema)),
+      lista.filter(temAguardando).map((c) => chaveClienteNotificacao(c)),
     );
     let novoAguardando = false;
     let novoUrgente = false;
@@ -659,7 +653,7 @@ export function EscritorioView({
         // O som da mensagem (handler SSE) acabou de sair pra esse chat: a transição não toca em cima
         if (freioSomRef.current.tocouRecentemente(chave)) continue;
         novoAguardando = true;
-        const cli = lista.find((c) => chaveClienteNotificacao(c, tema) === chave);
+        const cli = lista.find((c) => chaveClienteNotificacao(c) === chave);
         if (cli && (cli.band === 'hot' || cli.band === 'warm')) {
           novoUrgente = true;
         }
@@ -782,7 +776,7 @@ export function EscritorioView({
 
   // Aplica adições/remoções e mantém TODOS os NPCs sentados em suas respectivas mesas!
   useEffect(() => {
-    if (!layoutReady || tema !== 'saas' || appliedTema !== 'saas') return;
+    if (!layoutReady) return;
     const os = getOfficeState();
     const targetSet = new Set(activeAgentIds);
 
@@ -892,7 +886,7 @@ export function EscritorioView({
 
   // Pausa periódica para Café & Lounge de personagens 'Em dia'
   useEffect(() => {
-    if (!layoutReady || aba !== 'mapa' || tema !== 'saas' || appliedTema !== 'saas') return;
+    if (!layoutReady || aba !== 'mapa') return;
     const interval = setInterval(() => {
       const os = getOfficeState();
       // Candidatos: personagens 'em dia' (não aguardando, sem presença ativa) que estejam sentados na mesa
@@ -1161,7 +1155,7 @@ export function EscritorioView({
       } catch {
         // storage indisponível
       }
-      setTema(alvo);
+      // tema fixo em autocenter
       editor.discardEditorSession();
       memoriaOcupacaoRef.current = criarMemoriaOcupacao();
       saindoKeyRef.current = '';
@@ -1188,14 +1182,10 @@ export function EscritorioView({
   const contadores = useMemo(
     () =>
       computeContadoresEscritorio({
-        tema,
-        escopo,
-        clientes,
         clientesAutocenter,
         saindoCanonico,
         clientesVisiveisCount: clientesVisiveis.length,
-        totalMesas:
-          tema === 'autocenter' ? capacidadeAssentosAutocenter : TOTAL_MESAS_ESCRITORIO,
+        totalMesas: capacidadeAssentosAutocenter,
       }),
     [
       tema,
@@ -1333,47 +1323,6 @@ export function EscritorioView({
               <span className="rounded bg-surface-2 px-1.5 py-0.2 font-mono text-[10px] font-bold tabular-nums text-fg-dim">
                 {clientesVisiveis.length}
               </span>
-            </button>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Tema do escritório"
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                e.preventDefault();
-                trocarTema(tema === 'saas' ? 'autocenter' : 'saas');
-              }
-            }}
-            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tema === 'saas'}
-              aria-controls="escritorio-canvas"
-              onClick={() => trocarTema('saas')}
-              className={`inline-flex h-full items-center rounded-md px-2.5 text-[12px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                tema === 'saas'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-            >
-              Escritório
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tema === 'autocenter'}
-              aria-controls="escritorio-canvas"
-              onClick={() => trocarTema('autocenter')}
-              className={`inline-flex h-full items-center rounded-md px-2.5 text-[12px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                tema === 'autocenter'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-            >
-              Oficina
             </button>
           </div>
 
@@ -1801,21 +1750,7 @@ export function EscritorioView({
 
       {/* Corpo Principal */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {aba === 'organograma' ? (
-          <OrganogramaClientesView
-            itens={clientesVisiveis.map((c) => ({
-              id: getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug),
-              palette: paletteForSlug(c.slug),
-              cliente: c,
-              autonomo: autonomo[c.slug],
-            }))}
-            selectedId={selectedAgentId}
-            onSelectInOffice={(id) => {
-              handleSelectAgent(id);
-              setAba('mapa');
-            }}
-          />
-        ) : (
+        {false ? null : (
           <>
             {/* Backdrop mobile para fechar o Roster ao tocar fora */}
             {mostrarRoster && (

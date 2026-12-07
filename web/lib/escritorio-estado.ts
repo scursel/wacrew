@@ -6,7 +6,6 @@ import { contextoAtribuicao, paraConversa, type ContextoAtribuicao } from './cai
 import type { StatusConversa } from './caixa';
 import { type ClienteLinha, ordenarCards, primeiraLinha, rotuloTempo, tipoDoSlug } from './clientes';
 import { cloudEnabled, cloudJson } from './cloud';
-import { CONTRATO_PADRAO } from './contratos';
 import type { Dashboard, LinhaDashboard } from './dashboard';
 import { montarDashboardAtual } from './dashboard-atual';
 import { type GroupSummary, listGroups } from './data';
@@ -18,8 +17,17 @@ import {
   zonaDeAtribuicao,
 } from './escritorio-zonas';
 import { writeJsonAtomic } from './json-store';
-import { type LinksMap, readLinks } from './links';
 import { safeDataPath } from './paths';
+
+type LinksMap = Record<string, { repoPath?: string; github?: string; cliente?: string }>;
+const SEM_CONTRATO: ClienteLinha['contrato'] = {
+  estado: 'sem',
+  inicio: null,
+  fim: null,
+  valorMensal: null,
+  limiteMensagens: null,
+  nota: '',
+};
 import type { PresenceView } from './presence';
 import type { SlaBand } from './sla';
 import { readTriage, type TriageState } from './triage';
@@ -481,7 +489,7 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     waitingLabel: esperando?.ha ?? null,
     atividade30d,
     msgsCliente30d,
-    contrato: dashLinha?.contrato ?? CONTRATO_PADRAO,
+    contrato: dashLinha?.contrato ?? SEM_CONTRATO,
     limite: dashLinha?.contrato?.limiteMensagens ?? null,
     entregas30d: dashLinha?.features30d ?? 0,
     entregasTotal: dashLinha?.featuresTotal ?? 0,
@@ -793,7 +801,7 @@ function montarCardsEscritorio(
 }
 
 async function computarEstadoEscritorio(
-  incluirAutocenter = false,
+  incluirAutocenter = true,
 ): Promise<EstadoEscritorioPayload> {
   ensureRootCloudEnv();
   const agora = Date.now();
@@ -812,15 +820,14 @@ async function computarEstadoEscritorio(
 
   if (cloudEnabled()) {
     try {
-      const [linksResp, dash, caixa, groupsSummary, triage] = await Promise.all([
-        cloudJson<{ links: LinksMap }>('/api/links'),
+      const [dash, caixa, groupsSummary, triage] = await Promise.all([
         cloudJson<Dashboard>('/api/dashboard'),
         cloudJson<CaixaEntrada>(`/api/caixa/entrada?todos=1&desde=${encodeURIComponent(desde30d)}`),
         cloudJson<Array<GroupSummary & { jid?: string | null }>>('/api/groups/summary'),
         cloudJson<TriageState>('/api/triage'),
       ]);
       const payload = montarCardsEscritorio(
-        linksResp.links ?? {},
+        {},
         dash,
         caixa,
         groupsSummary,
@@ -838,8 +845,7 @@ async function computarEstadoEscritorio(
   }
 
   // Execução direta no servidor da nuvem ou local: usa o cache de 60s do dashboard + caixaDeEntrada
-  const [links, dash, caixa, groupsSummary, triage] = await Promise.all([
-    readLinks().catch(() => ({} as LinksMap)),
+  const [dash, caixa, groupsSummary, triage] = await Promise.all([
     montarDashboardAtual(),
     caixaDeEntrada({ todos: true, desde: desde30d }),
     listGroups(),
@@ -847,7 +853,7 @@ async function computarEstadoEscritorio(
   ]);
 
   const payload = montarCardsEscritorio(
-    links,
+    {},
     dash,
     caixa,
     groupsSummary,
@@ -863,7 +869,7 @@ async function computarEstadoEscritorio(
 
 export async function carregarEstadoEscritorio(
   forceFresh = false,
-  incluirAutocenter = false,
+  incluirAutocenter = true,
 ): Promise<EstadoEscritorioPayload> {
   const agora = Date.now();
   const precisaAutocenter = incluirAutocenter && !estadoCache?.temAutocenter;

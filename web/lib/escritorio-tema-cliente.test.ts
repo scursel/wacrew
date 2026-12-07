@@ -1,26 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   corpoSalvarLayout,
+  lerTemaArmazenado,
   normalizarTemaCliente,
   urlLayoutEscritorio,
 } from './escritorio-tema-cliente';
 
-describe('isolamento de save por tema', () => {
+describe('isolamento de save autocenter', () => {
   it('autocenter nunca inclui assentos SaaS no corpo', () => {
-    const body = corpoSalvarLayout('autocenter', {
-      layout: { version: 4, cols: 50 },
-      seats: { 'chair-ws-1': { assigned: true } },
-    });
-    expect(body).toEqual({ tema: 'autocenter', layout: { version: 4, cols: 50 } });
-    expect(body).not.toHaveProperty('seats');
-  });
-
-  it('saas preserva layout e assentos', () => {
     const seats = { 'chair-ws-1': { assigned: true } };
-    expect(corpoSalvarLayout('saas', { layout: { version: 4 }, seats })).toEqual({
-      tema: 'saas',
+    expect(corpoSalvarLayout('autocenter', { layout: { version: 4 }, seats })).toEqual({
+      tema: 'autocenter',
       layout: { version: 4 },
-      seats,
     });
   });
 
@@ -31,10 +22,10 @@ describe('isolamento de save por tema', () => {
     });
   });
 
-  it('url e normalização', () => {
+  it('url e normalização sempre resolvem para autocenter', () => {
     expect(urlLayoutEscritorio('autocenter')).toBe('/api/escritorio/layout?tema=autocenter');
-    expect(urlLayoutEscritorio('saas')).toBe('/api/escritorio/layout?tema=saas');
-    expect(normalizarTemaCliente('outro')).toBe('saas');
+    expect(normalizarTemaCliente('outro')).toBe('autocenter');
     expect(normalizarTemaCliente('autocenter')).toBe('autocenter');
+    expect(lerTemaArmazenado(null)).toBe('autocenter');
   });
 });

@@ -21,7 +21,7 @@ export function AreaLabelsOverlay({
   zoom,
   panRef,
   visible = true,
-  tema = 'saas',
+  tema = 'autocenter',
 }: AreaLabelsOverlayProps) {
   const zones = areaZonesParaTema(tema);
   const [, setTick] = useState(0);

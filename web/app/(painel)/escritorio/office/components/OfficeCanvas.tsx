@@ -9,7 +9,6 @@ import {
   ZOOM_SCROLL_THRESHOLD,
 } from '../../constants';
 import { unlockAudio } from '../../notificationSound';
-import { vscode } from '../../vscodeApi';
 import { canPlaceFurniture, getWallPlacementRow } from '../editor/editorActions';
 import type { EditorState } from '../editor/editorState';
 import {
@@ -801,13 +800,6 @@ export function OfficeCanvas({
                   officeState.reassignSeat(officeState.selectedAgentId, seatId);
                   officeState.selectedAgentId = null;
                   officeState.cameraFollowId = null;
-                  // Persist seat assignments (exclude sub-agents)
-                  const seats: Record<number, { palette: number; seatId: string | null }> = {};
-                  for (const ch of officeState.characters.values()) {
-                    if (ch.isSubagent) continue;
-                    seats[ch.id] = { palette: ch.palette, seatId: ch.seatId };
-                  }
-                  vscode.postMessage({ type: 'saveAgentSeats', seats, tema: temaRef.current });
                   return;
                 }
               }
