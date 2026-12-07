@@ -80,3 +80,21 @@ describe("POST /messages: recusa do coletor", () => {
     expect((await res.json()).error.code).toBe("internal");
   });
 });
+
+describe("POST /messages: entrega humanizada devolve o ticket", () => {
+  it("repassa ticket, startsInSeconds e typingSeconds do coletor", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(
+        JSON.stringify({ ok: true, ticket: "tk_envio_1", previsao_s: 42, duracao_s: 7, estado: "agendado" }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    const res = await post(envio({ text: "oi" }));
+    expect(res.status).toBe(200);
+    const corpo = await res.json();
+    expect(corpo.data.sent).toBe("text");
+    expect(corpo.data.ticket).toBe("tk_envio_1");
+    expect(corpo.data.startsInSeconds).toBe(42);
+    expect(corpo.data.typingSeconds).toBe(7);
+  });
+});

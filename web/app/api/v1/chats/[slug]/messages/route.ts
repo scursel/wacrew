@@ -112,8 +112,9 @@ export const POST = rota("write", async ({ req }) => {
 
   const text = corpo.text?.trim();
   if (!text) throw new ErroApi("invalid_request", "text ou media é obrigatório");
+  let envio: Awaited<ReturnType<typeof dsSend>>;
   try {
-    await dsSend(jid, text, {
+    envio = await dsSend(jid, text, {
       humano: corpo.human !== false,
       slug,
       typos: triagem.typos?.[slug] === true,
@@ -125,7 +126,17 @@ export const POST = rota("write", async ({ req }) => {
     }
     throw e;
   }
-  return respostaOk({ slug, jid, mode, sent: "text" });
+  // Envio humanizado devolve ticket (entrega agendada): o integrador precisa dele
+  // para acompanhar ou cancelar via status_envio/cancelar_envio.
+  return respostaOk({
+    slug,
+    jid,
+    mode,
+    sent: "text",
+    ...(envio.ticket !== undefined ? { ticket: envio.ticket } : {}),
+    ...(envio.previsao_s !== undefined ? { startsInSeconds: envio.previsao_s } : {}),
+    ...(envio.duracao_s !== undefined ? { typingSeconds: envio.duracao_s } : {}),
+  });
 });
 
 export const OPTIONS = (req: Request): NextResponse => preflight(req);
