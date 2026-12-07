@@ -12,7 +12,7 @@
 # "wacrew-data"; atualizar a imagem não perde nada.
 services:
   wacrew:
-    image: ghcr.io/sumioshi/wacrew:${WACREW_VERSION:-latest}
+    build: .
     restart: unless-stopped
     env_file:
       - path: .env

@@ -8,62 +8,23 @@ web
 
 ## Users
 
-- **Operador (dono):** dono de uma agência de software que atende os clientes pelo WhatsApp da
-  própria empresa. Usa o painel o dia todo no computador e também no celular, para responder rápido
-  fora da mesa. Lê conversas, responde, acompanha quem está esperando, contratos, entregas e agenda.
-- **Atendentes (equipe):** funcionários com login próprio, só no computador. Entram em
-  `/atendimento` e só enxergam os chats que o operador liberou. Respondem como se fossem o operador.
-- **Agente de IA:** não usa a interface, mas o que ele faz aparece nela (rascunhos, envios com
-  latência humana, triagem). A interface precisa deixar claro quem fez o quê.
+- **Operador (dono/gerente):** gestor de um autocenter que atende clientes pelo WhatsApp da empresa. Usa o painel no computador e no celular para acompanhar filas, orçamentos, departamentos, agenda e desempenho da equipe.
+- **Atendentes (equipe):** colaboradores (Recepção, Vendas, Financeiro, Oficina) com login próprio em `/atendimento`. Enxergam as conversas da central, assumem/delegam atendimentos, assinam mensagens com o próprio nome e usam respostas prontas e notas internas.
+- **Agente de IA:** classifica departamentos automaticamente, gera resumos/sugestões (quando liberado) e no futuro poderá responder clientes com entrega humanizada.
 
 ## Product Purpose
 
-Juntar num lugar só todos os grupos e conversas de clientes do WhatsApp da empresa (cerca de 200),
-mostrar o que precisa de resposta e há quanto tempo, e deixar o operador, a equipe e a IA
-responderem sem perder contexto. Sucesso: nenhum cliente esquecido sem resposta, menos tempo
-caçando conversa, e o operador vendo de relance quem está ativo demais para o contrato, quem renova
-e o que foi entregue.
-
-## Positioning
-
-Central de atendimento ao cliente pelo WhatsApp. Operadores e atendentes podem ler, organizar e
-responder às conversas. A equipe pode habilitar a IA em cada conversa para resumir o histórico e
-preparar rascunhos, com acesso da equipe recortado por chat.
-
-## Operating Context
-
-- Conversas de grupo e DMs de clientes, com texto, áudio (com transcrição), imagem, vídeo,
-  documentos, reações, citações e enquetes.
-- Quem enviou importa: cliente, operador pelo celular, operador pelo painel, atendente pelo
-  painel, IA da Meta, agente.
-- Fila de "aguardando resposta" por tempo de espera; etiquetas por chat; notas e memória por
-  cliente; contrato e entregas por cliente; agenda Google sincronizada.
-- Uso intenso de teclado (paleta de comandos, j/k, atalhos).
+Centralizar o atendimento de WhatsApp do autocenter num painel multi-atendente: mostrar quem espera resposta e há quanto tempo, organizar por departamentos e responsáveis, rastrear orçamentos enviados (texto/PDF/foto) e garantir que nenhum cliente fique sem retorno.
 
 ## Capabilities and Constraints
 
-- Next.js 16 (App Router) + React 19 + Tailwind; tema claro e escuro; PWA instalável.
-- Interface toda em pt-BR.
-- Telas: barra lateral com navegação e lista de conversas, conversa + painel de contexto
-  (contexto, notas, contrato, copiloto IA), caixa de entrada/triagem, clientes (grade e kanban),
-  dashboard (totais, sinais, entregas, tabela por cliente), agenda semanal, equipe, links de
-  projeto, nova conversa, configurações, login, área restrita da equipe.
-- Hoje não há layout mobile; o operador quer usar no celular, a equipe não.
-- Nomes de conceito estão misturados hoje (conversa, grupo, cliente, contato) e precisam de um
-  vocabulário único.
-- Decisão do operador: **cards em tamanhos padronizados e reutilizáveis**, um conjunto pequeno de
-  formatos repetidos pelo app, para não multiplicar código de componente.
-- Em aberto: nome próprio do produto (o operador pediu proposta).
-
-## Evidence on Hand
-
-- Dados reais existem no coletor, mas nomes e números de clientes são privados: protótipos e
-  código usam dados de exemplo genéricos, nunca clientes reais.
+- Next.js 16 (App Router) + React 19 + Tailwind; tema claro e escuro; PWA instalável com Web Push; interface em pt-BR.
+- Telas: Hoje (`/`), Caixa (`/inbox`), Atendimento da equipe (`/atendimento`), Clientes (tabela e Kanban com orçamentos e CRM), Painel (`/dashboard` com métricas de atendimento e equipe), Agenda Google (`/agenda`), Escritório 2D tema Autocenter (`/escritorio`), Equipe & Departamentos (`/equipe`), Nova conversa (`/novo`), Configurações (`/config`).
+- Coletor Baileys 24/7 + transcrição de áudio na nuvem + anti-flood + motor de envio humanizado (`src/humano/`).
 
 ## Product Principles
 
 1. O que precisa de resposta aparece primeiro, com tempo de espera visível.
-2. Quem fez o quê nunca é ambíguo (cliente, operador, equipe, IA).
+2. Quem fez o quê nunca é ambíguo (cliente, operador, atendente, IA).
 3. Densidade com calma: muita informação, pouco ruído, tudo operável pelo teclado.
-4. Um vocabulário só e um conjunto pequeno de peças reutilizáveis em todas as telas.
-5. O operador decide: a IA sugere e entrega no ritmo dele, nunca por cima dele.
+4. O operador decide: a IA auxilia e classifica no ritmo da operação, nunca por cima da equipe.

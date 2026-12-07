@@ -48,10 +48,6 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
 
         <footer className="mt-auto flex items-center gap-4 text-[12.5px] text-fg-faint">
-          <a href="https://wacrew.com.br" target="_blank" rel="noopener noreferrer" className="rounded-[4px] transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
-            Conhecer o WACrew
-          </a>
-          <span aria-hidden="true">·</span>
           <Link href="/privacidade" className="rounded-[4px] transition-colors hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
             Política de privacidade
           </Link>

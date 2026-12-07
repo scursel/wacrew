@@ -117,5 +117,5 @@ bloco); **`citacao`/`citacao_de`** (reply — o texto citado e quem mandou).
   `sudo sh -c 'cd /data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va && docker compose up -d --build'`.
   Confira o healthcheck do container e a resposta
   do painel; preserve o volume existente. Push na main não garante deploy automático.
-- Escritório 2D (`/escritorio`): planta `50×36` multi-salas (`scripts/gerar-escritorio-modern-loft.cjs`),
-  e bundle de sprites em `web/public/assets/office-sprites-bundle.json` (`scripts/bake-aioffice-sprites.cjs`).
+- Escritório 2D (`/escritorio`): planta `50×36` do Autocenter (`scripts/gerar-escritorio-autocenter.cjs`),
+  com bundles em `web/public/assets/office-sprites-bundle.json` e `web/public/assets/autocenter-sprites-addon.json`.
