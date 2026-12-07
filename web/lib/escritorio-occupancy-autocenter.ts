@@ -27,6 +27,10 @@ export interface ClienteOcupacaoAutocenter {
   responsavel?: string | null;
   responsavelNome?: string | null;
   nome?: string | null;
+  // Última mensagem da conversa (qualquer lado), em ms desde a época
+  // (Date.parse de `ultima`), ou null quando não há registro. Decide se o
+  // cliente está em atendimento (atividade nos últimos 10 minutos).
+  ultimaAtividadeMs?: number | null;
 }
 
 export interface SaidaRegistro {
@@ -79,6 +83,33 @@ const PREFIXO: Record<ZonaAssento, string> = {
 
 export function assentosDaZona(uids: string[], zona: ZonaAssento): string[] {
   const prefixo = PREFIXO[zona];
+  return uids
+    .filter((uid) => uid.startsWith(prefixo) || uid.split(':')[0]?.startsWith(prefixo))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** Janela que define "em atendimento": atividade na conversa nos últimos 10 minutos. */
+export const JANELA_ATENDIMENTO_MS = 10 * 60 * 1000;
+
+/**
+ * Um cliente está em atendimento quando há atividade recente na conversa:
+ * a última mensagem (qualquer lado) dentro dos últimos 10 minutos.
+ * Sem timestamp, não está em atendimento.
+ */
+export function emAtendimento(c: ClienteOcupacaoAutocenter, agora: number): boolean {
+  const t = c.ultimaAtividadeMs;
+  return typeof t === 'number' && Number.isFinite(t) && agora - t <= JANELA_ATENDIMENTO_MS;
+}
+
+/** Prefixo dos assentos do balcão de atendimento de cada zona (sem recepção/outros). */
+const PREFIXO_BALCAO: Record<'vendas' | 'financeiro', string> = {
+  vendas: 'seat-vnd-balc-',
+  financeiro: 'seat-fin-balc-',
+};
+
+/** Assentos do balcão de atendimento da zona (ordenados como assentosDaZona). */
+export function assentosBalcao(uids: string[], zona: 'vendas' | 'financeiro'): string[] {
+  const prefixo = PREFIXO_BALCAO[zona];
   return uids
     .filter((uid) => uid.startsWith(prefixo) || uid.split(':')[0]?.startsWith(prefixo))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -256,6 +287,11 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     financeiro: assentosDaZona(entrada.seatUids, 'financeiro'),
     outros: assentosDaZona(entrada.seatUids, 'outros'),
   };
+  // Assentos do balcão de atendimento de cada sala (subset dos pools da zona).
+  const balcao: Record<'vendas' | 'financeiro', string[]> = {
+    vendas: assentosBalcao(entrada.seatUids, 'vendas'),
+    financeiro: assentosBalcao(entrada.seatUids, 'financeiro'),
+  };
 
   const plano: PlanoOcupacao = {
     spawn: [],
@@ -270,7 +306,7 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     ativos: [],
   };
 
-  const querAssento: Array<{ canonico: string; zona: ZonaAssento; atual: string | null }> = [];
+  const querAssento: Array<{ canonico: string; zona: ZonaAssento; ativo: boolean; atual: string | null }> = [];
 
   for (const c of clientes) {
     const canonico = canonicoDeCliente(c);
@@ -288,6 +324,7 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
       querAssento.push({
         canonico,
         zona: zonaAssento(c.zonaAutocenter),
+        ativo: emAtendimento(c, entrada.now),
         atual: entrada.assentoAtual.get(canonico) ?? null,
       });
       continue;
@@ -342,6 +379,28 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     plano.ativos.push(canonico);
   }
 
+  // Onde cada cliente senta:
+  // - cliente em atendimento de vendas/financeiro → balcão da sua zona;
+  // - cliente sem atividade (qualquer zona, inclusive vendas/financeiro)
+  //   ou em atendimento sem assento livre no balcão → espera da recepção;
+  // - recepção e outros mantêm o comportamento atual.
+  const poolAssentos = (q: (typeof querAssento)[number]): string[] => {
+    if (q.ativo && (q.zona === 'vendas' || q.zona === 'financeiro'))
+      return [...balcao[q.zona], ...pools.recepcao];
+    if (q.zona === 'vendas' || q.zona === 'financeiro') return pools.recepcao;
+    return pools[q.zona];
+  };
+  const zonaEspera = (q: (typeof querAssento)[number]): ZonaAssento => {
+    if (q.zona === 'vendas' || q.zona === 'financeiro') return 'recepcao';
+    return q.zona;
+  };
+  const zonaDoAssento = (uid: string): ZonaAssento => {
+    if (uid.startsWith('seat-rec-')) return 'recepcao';
+    if (uid.startsWith('seat-vnd-')) return 'vendas';
+    if (uid.startsWith('seat-fin-')) return 'financeiro';
+    return 'outros';
+  };
+
   const taken = new Set<string>();
   const ordenados = [...querAssento].sort((a, b) =>
     a.canonico < b.canonico ? -1 : a.canonico > b.canonico ? 1 : 0,
@@ -349,14 +408,14 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
   const assigned = new Map<string, string | null>();
   for (const q of ordenados) {
     const atual = q.atual;
-    if (atual && pools[q.zona].includes(atual) && !taken.has(atual)) {
+    if (atual && poolAssentos(q).includes(atual) && !taken.has(atual)) {
       taken.add(atual);
       assigned.set(q.canonico, atual);
     }
   }
   for (const q of ordenados) {
     if (assigned.has(q.canonico)) continue;
-    const livre = pools[q.zona].find((uid) => !taken.has(uid)) ?? null;
+    const livre = poolAssentos(q).find((uid) => !taken.has(uid)) ?? null;
     if (livre) taken.add(livre);
     assigned.set(q.canonico, livre);
   }
@@ -376,12 +435,13 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
   // 1ª passada: mantém o tile de espera de quem já estava na sala sem duplicar posição.
   for (const q of ordenados) {
     if (assigned.get(q.canonico)) continue;
-    const pool = entrada.tilesEspera[q.zona] ?? [];
+    const zona = zonaEspera(q);
+    const pool = entrada.tilesEspera[zona] ?? [];
     const atual = entrada.tileEsperaAtual.get(q.canonico);
     if (atual && pool.some((t) => t.col === atual.col && t.row === atual.row)) {
       const k = `${atual.col},${atual.row}`;
-      if (!usedWaitTiles[q.zona].has(k)) {
-        usedWaitTiles[q.zona].add(k);
+      if (!usedWaitTiles[zona].has(k)) {
+        usedWaitTiles[zona].add(k);
         waitTileAssigned.set(q.canonico, atual);
       }
     }
@@ -394,13 +454,14 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
       if (waitTileAssigned.has(q.canonico)) {
         tileEspera = waitTileAssigned.get(q.canonico) ?? null;
       } else {
-        const pool = entrada.tilesEspera[q.zona] ?? [];
-        const free = pool.find((t) => !usedWaitTiles[q.zona].has(`${t.col},${t.row}`));
+        const zona = zonaEspera(q);
+        const pool = entrada.tilesEspera[zona] ?? [];
+        const free = pool.find((t) => !usedWaitTiles[zona].has(`${t.col},${t.row}`));
         if (free) {
-          usedWaitTiles[q.zona].add(`${free.col},${free.row}`);
+          usedWaitTiles[zona].add(`${free.col},${free.row}`);
           tileEspera = free;
         } else if (pool.length > 0) {
-          const idx = overflowIdx[q.zona]++;
+          const idx = overflowIdx[zona]++;
           tileEspera = pool[idx % pool.length] ?? null;
         }
       }
@@ -409,7 +470,9 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
       canonico: q.canonico,
       seatUid,
       tileEspera,
-      zona: q.zona,
+      // A zona efetiva é onde o cliente fica (ex.: inativo de vendas com
+      // assento na recepção → 'recepcao').
+      zona: seatUid ? zonaDoAssento(seatUid) : zonaEspera(q),
     };
     if (entrada.noMapa.has(q.canonico)) plano.manter.push(acao);
     else plano.spawn.push(acao);

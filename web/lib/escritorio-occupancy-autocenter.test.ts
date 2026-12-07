@@ -15,7 +15,15 @@ import {
   type PersonagemOcupacao,
 } from './escritorio-occupancy-autocenter';
 
-const SEATS = ['seat-rec-2', 'seat-rec-1', 'seat-vnd-1', 'seat-fin-1', 'seat-out-1'];
+const SEATS = [
+  'seat-rec-2',
+  'seat-rec-1',
+  'seat-vnd-balc-01',
+  'seat-vnd-1',
+  'seat-fin-balc-01',
+  'seat-fin-1',
+  'seat-out-1',
+];
 
 function cliente(p: Partial<ClienteOcupacaoAutocenter> & { slug: string }): ClienteOcupacaoAutocenter {
   return {
@@ -78,28 +86,7 @@ describe('planejarOcupacaoAutocenter', () => {
     expect(plano.spawn[0]?.seatUid).toBe('seat-rec-1');
   });
 
-  it('overflow ganha tile de espera na zona (não null)', () => {
-    const plano = planejarOcupacaoAutocenter(
-      baseEntrada({
-        clientes: [
-          cliente({ slug: 'a', zonaAutocenter: 'vendas' }),
-          cliente({ slug: 'b', zonaAutocenter: 'vendas' }),
-        ],
-        tilesEspera: {
-          recepcao: [],
-          vendas: [{ col: 17, row: 18 }],
-          financeiro: [],
-          outros: [],
-        },
-      }),
-    );
-    const porCanon = Object.fromEntries(plano.spawn.map((s) => [s.canonico, s]));
-    expect(porCanon.a?.seatUid).toBe('seat-vnd-1');
-    expect(porCanon.b?.seatUid).toBeNull();
-    expect(porCanon.b?.tileEspera).toEqual({ col: 17, row: 18 });
-  });
-
-  it('overflow não sobrepõe cliente novo no tile já ocupado por quem está esperando', () => {
+  it('overflow de vendas sem atividade ganha tile de espera na recepção (não null)', () => {
     const plano = planejarOcupacaoAutocenter(
       baseEntrada({
         clientes: [
@@ -107,18 +94,45 @@ describe('planejarOcupacaoAutocenter', () => {
           cliente({ slug: 'b', zonaAutocenter: 'vendas' }),
           cliente({ slug: 'c', zonaAutocenter: 'vendas' }),
         ],
+        tilesEspera: {
+          recepcao: [{ col: 17, row: 18 }],
+          vendas: [],
+          financeiro: [],
+          outros: [],
+        },
+      }),
+    );
+    const porCanon = Object.fromEntries(plano.spawn.map((s) => [s.canonico, s]));
+    expect(porCanon.a?.seatUid).toBe('seat-rec-1');
+    expect(porCanon.b?.seatUid).toBe('seat-rec-2');
+    expect(porCanon.c?.seatUid).toBeNull();
+    expect(porCanon.c?.tileEspera).toEqual({ col: 17, row: 18 });
+    expect(porCanon.c?.zona).toBe('recepcao');
+  });
+
+  it('overflow não sobrepõe cliente novo no tile já ocupado por quem está esperando', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        // Só o assento do balcão: sem assento livre na recepção, quem está
+        // em atendimento e não cabe no balcão espera na recepção.
+        seatUids: ['seat-vnd-balc-01'],
+        clientes: [
+          cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1000 }),
+          cliente({ slug: 'b', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1000 }),
+          cliente({ slug: 'c', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1000 }),
+        ],
         noMapa: new Set(['a', 'b']),
         assentoAtual: new Map([
-          ['a', 'seat-vnd-1'],
+          ['a', 'seat-vnd-balc-01'],
           ['b', null],
         ]),
         tileEsperaAtual: new Map([['b', { col: 21, row: 4 }]]),
         tilesEspera: {
-          recepcao: [],
-          vendas: [
+          recepcao: [
             { col: 21, row: 4 },
             { col: 28, row: 7 },
           ],
+          vendas: [],
           financeiro: [],
           outros: [],
         },
@@ -147,18 +161,18 @@ describe('planejarOcupacaoAutocenter', () => {
     }
   });
 
-  it('reserva a recepção da hostess e manda vendas pro assento da zona', () => {
+  it('reserva a recepção da hostess e manda vendas em atendimento pro balcão', () => {
     const plano = planejarOcupacaoAutocenter(
       baseEntrada({
         clientes: [
-          cliente({ slug: 'v', zonaAutocenter: 'vendas', responsavel: 'bia' }),
+          cliente({ slug: 'v', zonaAutocenter: 'vendas', responsavel: 'bia', ultimaAtividadeMs: 1000 }),
           cliente({ slug: 'r', zonaAutocenter: 'recepcao' }),
         ],
       }),
     );
     const por = Object.fromEntries([...plano.spawn].map((s) => [s.canonico, s.seatUid]));
     expect(por.r).toBe('seat-rec-1');
-    expect(por.v).toBe('seat-vnd-1');
+    expect(por.v).toBe('seat-vnd-balc-01');
     expect(plano.atendentes.find((a) => a.zona === 'vendas')).toMatchObject({
       login: 'bia',
       postUid: 'post-vnd',
@@ -255,15 +269,140 @@ describe('planejarOcupacaoAutocenter', () => {
         now: 8_000,
         noMapa: new Set(['ana']),
         assentoAtual: new Map([['ana', null]]),
-        clientes: [cliente({ slug: 'ana', statusConversa: 'aberta', zonaAutocenter: 'financeiro' })],
+        clientes: [cliente({ slug: 'ana', statusConversa: 'aberta', zonaAutocenter: 'financeiro', ultimaAtividadeMs: 8000 })],
       }),
     );
     expect(plano.cancelarSaida).toEqual(['ana']);
     expect(plano.iniciarSaida).toEqual([]);
     expect(memoria.saidas.size).toBe(0);
     expect(plano.manter).toEqual([
-      { canonico: 'ana', seatUid: 'seat-fin-1', tileEspera: null, zona: 'financeiro' },
+      { canonico: 'ana', seatUid: 'seat-fin-balc-01', tileEspera: null, zona: 'financeiro' },
     ]);
+  });
+});
+
+describe('regra dos 10 minutos (em atendimento)', () => {
+  it('cliente ativo de vendas senta no balcão', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 })],
+      }),
+    );
+    expect(plano.spawn).toEqual([
+      { canonico: 'a', seatUid: 'seat-vnd-balc-01', tileEspera: null, zona: 'vendas' },
+    ]);
+  });
+
+  it('cliente ativo de financeiro senta no balcão', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'financeiro', ultimaAtividadeMs: 999_000 })],
+      }),
+    );
+    expect(plano.spawn).toEqual([
+      { canonico: 'a', seatUid: 'seat-fin-balc-01', tileEspera: null, zona: 'financeiro' },
+    ]);
+  });
+
+  it('cliente sem atividade há mais de 10 min vai para a espera da recepção', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        clientes: [
+          cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 - 600_001 }),
+          cliente({ slug: 'b', zonaAutocenter: 'financeiro', ultimaAtividadeMs: 1_000_000 - 700_000 }),
+        ],
+      }),
+    );
+    const por = Object.fromEntries(plano.spawn.map((s) => [s.canonico, s]));
+    expect(por.a?.seatUid).toBe('seat-rec-1');
+    expect(por.a?.zona).toBe('recepcao');
+    expect(por.b?.seatUid).toBe('seat-rec-2');
+    expect(por.b?.zona).toBe('recepcao');
+  });
+
+  it('cliente sem timestamp é tratado como não ativo', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'vendas' })],
+      }),
+    );
+    expect(plano.spawn[0]?.seatUid).toBe('seat-rec-1');
+    expect(plano.spawn[0]?.zona).toBe('recepcao');
+  });
+
+  it('atividade de exatamente 10 min atrás ainda é atendimento', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 - 600_000 })],
+      }),
+    );
+    expect(plano.spawn[0]?.seatUid).toBe('seat-vnd-balc-01');
+  });
+
+  it('ativo sem assento livre no balcão espera na recepção', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        clientes: [
+          cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 }),
+          cliente({ slug: 'b', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 }),
+        ],
+        seatUids: ['seat-rec-1', 'seat-vnd-balc-01'],
+      }),
+    );
+    const por = Object.fromEntries(plano.spawn.map((s) => [s.canonico, s]));
+    expect(por.a?.seatUid).toBe('seat-vnd-balc-01');
+    expect(por.b?.seatUid).toBe('seat-rec-1');
+    expect(por.b?.zona).toBe('recepcao');
+  });
+
+  it('ativo mantém o assento do balcão no replanejamento', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        noMapa: new Set(['a']),
+        assentoAtual: new Map([['a', 'seat-vnd-balc-01']]),
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 })],
+      }),
+    );
+    expect(plano.manter).toEqual([
+      { canonico: 'a', seatUid: 'seat-vnd-balc-01', tileEspera: null, zona: 'vendas' },
+    ]);
+  });
+
+  it('quem sai do atendimento volta para a recepção no replanejamento', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        now: 1_000_000,
+        noMapa: new Set(['a']),
+        assentoAtual: new Map([['a', 'seat-vnd-balc-01']]),
+        clientes: [cliente({ slug: 'a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 1_000_000 - 900_000 })],
+      }),
+    );
+    expect(plano.manter).toEqual([
+      { canonico: 'a', seatUid: 'seat-rec-1', tileEspera: null, zona: 'recepcao' },
+    ]);
+  });
+
+  it('cliente resolvido com atividade recente continua saindo', () => {
+    const memoria = criarMemoriaOcupacao();
+    memoria.carregada = true;
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        memoria,
+        now: 5_000,
+        noMapa: new Set(['ana']),
+        clientes: [
+          cliente({ slug: 'ana', statusConversa: 'resolvida', resolvedCut: 'cut-a', zonaAutocenter: 'vendas', ultimaAtividadeMs: 5_000 }),
+        ],
+      }),
+    );
+    expect(plano.iniciarSaida).toEqual([{ canonico: 'ana', resolvedCut: 'cut-a', since: 5_000 }]);
+    expect(plano.spawn).toEqual([]);
   });
 });
 
@@ -297,7 +436,7 @@ function escritorioFake(): EscritorioOcupavel & { added: number[] } {
   const seats = new Map(
     [
       ['seat-rec-1', 1, 1],
-      ['seat-vnd-1', 3, 1],
+      ['seat-vnd-balc-01', 3, 1],
     ].map(([uid, col, row]) => [
       uid as string,
       { uid: uid as string, assigned: false, seatCol: col as number, seatRow: row as number, facingDir: 0 },
@@ -318,7 +457,7 @@ function escritorioFake(): EscritorioOcupavel & { added: number[] } {
         { uid: 'post-vnd', col: 2, row: 2 },
         { uid: 'post-rec', col: 1, row: 0 },
         { uid: 'seat-rec-1', col: 1, row: 1 },
-        { uid: 'seat-vnd-1', col: 3, row: 1 },
+        { uid: 'seat-vnd-balc-01', col: 3, row: 1 },
       ],
     }),
     addAgent(id, palette, _hue, seatId, _skip, folderName, spawnTile, allowFreeSeat = true) {
@@ -411,12 +550,12 @@ describe('syncAutocenterOccupancy', () => {
     };
     syncAutocenterOccupancy(
       os,
-      [cliente({ slug: 'ana', zonaAutocenter: 'vendas', responsavel: 'ana' })],
+      [cliente({ slug: 'ana', zonaAutocenter: 'vendas', responsavel: 'ana', ultimaAtividadeMs: 100 })],
       memoria,
       opts,
     );
     const ch = os.characters.get(7)!;
-    expect(ch.seatId).toBe('seat-vnd-1');
+    expect(ch.seatId).toBe('seat-vnd-balc-01');
     syncAutocenterOccupancy(
       os,
       [cliente({ slug: 'ana', zonaAutocenter: 'vendas', statusConversa: 'resolvida', resolvedCut: 'cut-a' })],
@@ -448,6 +587,8 @@ describe('syncAutocenterOccupancy', () => {
     os.tileMap = mapaChao(8);
     const memoria = criarMemoriaOcupacao();
     const id = 42;
+    // 'wait' sem atividade recente espera na recepção; 'outro' ocupa o
+    // único assento da recepção e 'wait' mantém o tile de espera (1,2).
     syncAutocenterOccupancy(
       os,
       [cliente({ slug: 'wait', canonico: 'wait', zonaAutocenter: 'vendas' })],
@@ -461,9 +602,11 @@ describe('syncAutocenterOccupancy', () => {
     );
     const ch = os.characters.get(id)!;
     ch.seatId = null;
+    ch.tileCol = 1;
+    ch.tileRow = 2;
     ch.path = [
       { col: 1, row: 1 },
-      { col: 2, row: 2 },
+      { col: 1, row: 2 },
     ];
     ch.moveProgress = 0.4;
     syncAutocenterOccupancy(

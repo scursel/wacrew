@@ -130,6 +130,8 @@ export interface ClienteEscritorio extends ClienteLinha {
   responsavelNome?: string | null;
   /** Status da conversa na Caixa (`paraConversa`), não `resolvidoEm` */
   statusConversa?: string;
+  /** Última mensagem da conversa em ms (Date.parse de `ultimaTimestamp`), ou null sem registro. */
+  ultimaAtividadeMs?: number | null;
   /** Corte de `triage.resolved` quando `statusConversa === 'resolvida'`. */
   resolvedCut?: string | null;
   resolvido?: boolean;
@@ -529,6 +531,13 @@ function dentroDaJanela(iso: string | null | undefined, agora: number): boolean 
   return agora - t <= JANELA_ATIVIDADE_MS;
 }
 
+/** Date.parse de um ISO, ou null quando ausente/inválido. */
+function msOuNull(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : null;
+}
+
 /** Funde `resolved`/`status` dos slugs irmãos no slug representante (DM telefone × LID). */
 function triageDoCanonico(
   repSlug: string,
@@ -659,6 +668,7 @@ export function montarClientesAutocenter(
       responsavel: conv.responsavel,
       responsavelNome: conv.responsavelNome,
       statusConversa: conv.status,
+      ultimaAtividadeMs: msOuNull(base.ultimaTimestamp),
       resolvedCut:
         conv.status === 'resolvida'
           ? (triageCanon.resolved[slug] ?? triageCanon.resolved[canonico] ?? 'status')

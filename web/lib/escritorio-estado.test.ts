@@ -266,6 +266,30 @@ describe('montarClientesAutocenter', () => {
     });
   });
 
+  it('popula ultimaAtividadeMs a partir da última mensagem', () => {
+    const out = montar({ groups: [grupo('cliente-a', 'Cliente A', '2026-11-28T14:30:00.000Z')] });
+    expect(out[0]).toMatchObject({
+      ultimaAtividadeMs: Date.parse('2026-11-28T14:30:00.000Z'),
+    });
+  });
+
+  it('sem última mensagem, ultimaAtividadeMs é null', () => {
+    const slug = 'cliente-b';
+    const ctx: ContextoAtribuicao = {
+      ...ctxBase,
+      atribuicoes: {
+        [slug]: {
+          departamento: 'vendas',
+          origemDepartamento: 'manual',
+          responsavel: 'ana',
+          desde: '2026-11-28T10:00:00.000Z',
+        },
+      },
+    };
+    const out = montar({ groups: [grupo(slug, 'Cliente B', null)], ctx });
+    expect(out[0]).toMatchObject({ ultimaAtividadeMs: null });
+  });
+
   it('deduplica irmãos DM pelo slug canônico', () => {
     const tel = 'dm-5511999999999';
     const lid = 'dm-1234@lid';
