@@ -227,6 +227,23 @@ describe('modo REMOTO (flag=1) — busca via HTTP', () => {
     expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false)).toBe(join('/dados', rel));
   });
 
+  it('caminho absoluto (Windows, POSIX) não passa por resolveLocal; relativo passa', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '0');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+    const { caminhoEnvioMidia } = await import('./data-source');
+    const noDataDir = (r: string): string => {
+      throw new Error(`Caminho fora de DATA_DIR bloqueado: ${r}`);
+    };
+    const winPath = 'C:\\Users\\me\\foto.png';
+    expect(caminhoEnvioMidia(winPath, noDataDir, () => false)).toBe(winPath);
+    const posixPath = '/home/me/foto.png';
+    expect(caminhoEnvioMidia(posixPath, noDataDir, () => false)).toBe(posixPath);
+    const uncPath = '\\\\servidor\\compartilhado\\foto.png';
+    expect(() => caminhoEnvioMidia(uncPath, noDataDir, () => false)).toThrow('Caminho fora de DATA_DIR bloqueado');
+    const rel = 'grupo-a/image/foto.png';
+    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false)).toBe(join('/dados', rel));
+  });
+
   it('mediaPath relativo fora do DATA_DIR: resolveLocal lança antes de qualquer envio', async () => {
     vi.stubEnv('WAC_MCP_REMOTE', '1');
     vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');

@@ -1659,7 +1659,7 @@ server.registerTool(
     }
     const aplicado: string[] = [];
     try {
-      const picturePath = foto ? (foto.startsWith("/") ? foto : safeDataPath(foto)) : undefined;
+      const picturePath = foto ? (ehCaminhoAbsoluto(foto) ? foto : safeDataPath(foto)) : undefined;
       await dsEditarPerfil({
         name: nome,
         status: recado,

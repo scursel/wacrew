@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+
 /**
  * O que pode sair pelas rotas de mídia: arquivo dentro de uma pasta de mídia de
  * um chat, ou a foto do chat. Histórico, estado do painel, tokens e qualquer
@@ -35,5 +37,5 @@ export function slugDoCaminho(rel: string): string {
  * o servidor não abrir compartilhamento de rede. Relativo (mediaPath) não casa.
  */
 export function ehCaminhoAbsoluto(p: string): boolean {
-  return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
+  return posix.isAbsolute(p) || /^[A-Za-z]:[\\/]/.test(p);
 }
