@@ -695,13 +695,12 @@ export function renderWorldAtmosphereAndTraffic(
       ctx.fill();
     }
 
-    // 2b. Feixes de luz solar entrando pelas janelas norte dos Estúdios!
+    // 2b. Feixes de luz solar entrando pelas aberturas e janelas do Autocenter
     const windows = [
-      { col: 42, row: 2 },
-      { col: 14, row: 13 },
-      { col: 40, row: 13 },
-      { col: 14, row: 25 },
-      { col: 40, row: 25 },
+      { col: 8, row: 2 },
+      { col: 25, row: 2 },
+      { col: 46, row: 14 },
+      { col: 10, row: 14 },
     ];
     for (const win of windows) {
       const wx = offsetX + win.col * TILE_SIZE * zoom;
@@ -736,13 +735,12 @@ export function renderWorldAtmosphereAndTraffic(
   const haloAlpha = fase === 'noite' ? 0.24 : fase === 'tarde' ? 0.14 : 0.06;
 
   const warmLights = [
-    // Luminárias internas dos estúdios e lounge
-    { col: 38.5, row: 2.5, r: 4.5, c: '255, 210, 130' },
-    { col: 21.5, row: 21.5, r: 4.5, c: '255, 210, 130' },
-    { col: 47.5, row: 21.5, r: 4.5, c: '255, 210, 130' },
-    { col: 21.5, row: 33.5, r: 4.5, c: '255, 210, 130' },
-    { col: 47.5, row: 33.5, r: 4.5, c: '255, 210, 130' },
-    { col: 25, row: 4, r: 5.5, c: '255, 225, 160' },
+    // Luminárias internas do Autocenter (Recepção, Vendas, Peças, Financeiro, Oficina)
+    { col: 8, row: 5, r: 5.5, c: '255, 222, 155' },
+    { col: 25.5, row: 5, r: 5, c: '255, 225, 160' },
+    { col: 40.5, row: 5, r: 5, c: '255, 220, 150' },
+    { col: 11, row: 18, r: 5.5, c: '220, 238, 255' },
+    { col: 38.5, row: 23.5, r: 6.5, c: '225, 240, 255' },
     // Postes externos do jardim
     { col: -1, row: -2, r: 5, c: '255, 215, 120' },
     { col: cols + 1, row: -2, r: 5, c: '255, 215, 120' },

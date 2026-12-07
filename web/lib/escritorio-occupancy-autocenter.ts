@@ -172,7 +172,7 @@ export function tilesEsperaZona(
 ): Array<{ col: number; row: number }> {
   const bbox = AUTOCENTER_ZONA_BBOX[zona as ZonaAutocenterBbox];
   const { c0, r0, w, h } = bbox;
-  const out: Array<{ col: number; row: number }> = [];
+  const raw: Array<{ col: number; row: number }> = [];
   for (let r = r0; r < r0 + h; r++) {
     for (let c = c0; c < c0 + w; c++) {
       if (tileNaOficina(c, r)) continue;
@@ -180,11 +180,56 @@ export function tilesEsperaZona(
       if (seatTiles.has(key)) continue;
       if (alcancaveis && !alcancaveis.has(key)) continue;
       if (!isWalkable(c, r, tileMap, blocked)) continue;
-      out.push({ col: c, row: r });
+      raw.push({ col: c, row: r });
     }
   }
-  out.sort((a, b) => (a.row === b.row ? a.col - b.col : a.row - b.row));
-  return out;
+  if (raw.length <= 1) return raw;
+  raw.sort((a, b) => (a.row === b.row ? a.col - b.col : a.row - b.row));
+
+  // Ordenação por ponto mais distante: espalha a fila pela sala em vez de empilhar na primeira linha.
+  const targetCol = c0 + (w - 1) / 2;
+  const targetRow = r0 + Math.min(h - 1, Math.max(1, h * 0.6));
+  let firstIdx = 0;
+  let firstScore = Infinity;
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i]!;
+    const d = (t.col - targetCol) ** 2 + (t.row - targetRow) ** 2 + (t.row === r0 ? 9 : 0);
+    if (d < firstScore) {
+      firstScore = d;
+      firstIdx = i;
+    }
+  }
+
+  const chosen: Array<{ col: number; row: number }> = [raw[firstIdx]!];
+  const used = new Uint8Array(raw.length);
+  used[firstIdx] = 1;
+
+  while (chosen.length < raw.length) {
+    let bestIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < raw.length; i++) {
+      if (used[i]) continue;
+      const cand = raw[i]!;
+      let minDistSq = Infinity;
+      for (const prev of chosen) {
+        const dc = cand.col - prev.col;
+        const dr = cand.row - prev.row;
+        // Peso horizontal ligeiramente maior dá mais respiro pros rótulos de nome.
+        const distSq = dc * dc + dr * dr * 1.4;
+        if (distSq < minDistSq) minDistSq = distSq;
+      }
+      // Desempate sutil afastando da parede norte enquanto houver área livre no meio.
+      const score = minDistSq - (cand.row === r0 ? 0.25 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0) break;
+    used[bestIdx] = 1;
+    chosen.push(raw[bestIdx]!);
+  }
+  return chosen;
 }
 
 function dedupe(clientes: ClienteOcupacaoAutocenter[]): ClienteOcupacaoAutocenter[] {
@@ -321,20 +366,43 @@ export function planejarOcupacaoAutocenter(entrada: EntradaPlano): PlanoOcupacao
     financeiro: 0,
     outros: 0,
   };
+  const usedWaitTiles: Record<ZonaAssento, Set<string>> = {
+    recepcao: new Set(),
+    vendas: new Set(),
+    financeiro: new Set(),
+    outros: new Set(),
+  };
+  const waitTileAssigned = new Map<string, { col: number; row: number } | null>();
+  // 1ª passada: mantém o tile de espera de quem já estava na sala sem duplicar posição.
+  for (const q of ordenados) {
+    if (assigned.get(q.canonico)) continue;
+    const pool = entrada.tilesEspera[q.zona] ?? [];
+    const atual = entrada.tileEsperaAtual.get(q.canonico);
+    if (atual && pool.some((t) => t.col === atual.col && t.row === atual.row)) {
+      const k = `${atual.col},${atual.row}`;
+      if (!usedWaitTiles[q.zona].has(k)) {
+        usedWaitTiles[q.zona].add(k);
+        waitTileAssigned.set(q.canonico, atual);
+      }
+    }
+  }
+  // 2ª passada: aloca tiles espaçados livres para os demais clientes em espera.
   for (const q of ordenados) {
     const seatUid = assigned.get(q.canonico) ?? null;
     let tileEspera: { col: number; row: number } | null = null;
     if (!seatUid) {
-      const pool = entrada.tilesEspera[q.zona] ?? [];
-      const atual = entrada.tileEsperaAtual.get(q.canonico);
-      if (
-        atual &&
-        pool.some((t) => t.col === atual.col && t.row === atual.row)
-      ) {
-        tileEspera = atual;
-      } else if (pool.length > 0) {
-        const idx = overflowIdx[q.zona]++;
-        tileEspera = pool[idx % pool.length] ?? null;
+      if (waitTileAssigned.has(q.canonico)) {
+        tileEspera = waitTileAssigned.get(q.canonico) ?? null;
+      } else {
+        const pool = entrada.tilesEspera[q.zona] ?? [];
+        const free = pool.find((t) => !usedWaitTiles[q.zona].has(`${t.col},${t.row}`));
+        if (free) {
+          usedWaitTiles[q.zona].add(`${free.col},${free.row}`);
+          tileEspera = free;
+        } else if (pool.length > 0) {
+          const idx = overflowIdx[q.zona]++;
+          tileEspera = pool[idx % pool.length] ?? null;
+        }
       }
     }
     const acao: AcaoAssento = {

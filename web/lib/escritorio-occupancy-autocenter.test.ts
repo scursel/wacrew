@@ -7,6 +7,7 @@ import {
   criarMemoriaOcupacao,
   planejarOcupacaoAutocenter,
   syncAutocenterOccupancy,
+  tilesEsperaZona,
   timeoutSaidaMs,
   type ClienteOcupacaoAutocenter,
   type EscritorioOcupavel,
@@ -96,6 +97,54 @@ describe('planejarOcupacaoAutocenter', () => {
     expect(porCanon.a?.seatUid).toBe('seat-vnd-1');
     expect(porCanon.b?.seatUid).toBeNull();
     expect(porCanon.b?.tileEspera).toEqual({ col: 17, row: 18 });
+  });
+
+  it('overflow não sobrepõe cliente novo no tile já ocupado por quem está esperando', () => {
+    const plano = planejarOcupacaoAutocenter(
+      baseEntrada({
+        clientes: [
+          cliente({ slug: 'a', zonaAutocenter: 'vendas' }),
+          cliente({ slug: 'b', zonaAutocenter: 'vendas' }),
+          cliente({ slug: 'c', zonaAutocenter: 'vendas' }),
+        ],
+        noMapa: new Set(['a', 'b']),
+        assentoAtual: new Map([
+          ['a', 'seat-vnd-1'],
+          ['b', null],
+        ]),
+        tileEsperaAtual: new Map([['b', { col: 21, row: 4 }]]),
+        tilesEspera: {
+          recepcao: [],
+          vendas: [
+            { col: 21, row: 4 },
+            { col: 28, row: 7 },
+          ],
+          financeiro: [],
+          outros: [],
+        },
+      }),
+    );
+    const b = plano.manter.find((m) => m.canonico === 'b');
+    const c = plano.spawn.find((s) => s.canonico === 'c');
+    expect(b?.tileEspera).toEqual({ col: 21, row: 4 });
+    expect(c?.tileEspera).toEqual({ col: 28, row: 7 });
+  });
+
+  it('tilesEsperaZona espalha os primeiros pontos pela sala em vez de empilhar na borda', () => {
+    const tileMap: TileType[][] = Array.from({ length: 12 }, () =>
+      Array.from({ length: 22 }, () => TileType.FLOOR_3),
+    );
+    const tiles = tilesEsperaZona('recepcao', tileMap, new Set(), new Set());
+    expect(tiles.length).toBeGreaterThan(20);
+    const primeiros = tiles.slice(0, 6);
+    for (let i = 0; i < primeiros.length; i++) {
+      for (let j = i + 1; j < primeiros.length; j++) {
+        const dist =
+          Math.abs(primeiros[i]!.col - primeiros[j]!.col) +
+          Math.abs(primeiros[i]!.row - primeiros[j]!.row);
+        expect(dist).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 
   it('reserva a recepção da hostess e manda vendas pro assento da zona', () => {

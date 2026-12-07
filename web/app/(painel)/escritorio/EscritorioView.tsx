@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClienteEscritorio, DmDisponivelEscritorio } from '@/lib/escritorio-estado';
 import { computeContadoresEscritorio, chaveClienteNotificacao } from '@/lib/escritorio-contadores';
 import { FreioPorChat, interpretarEventoMensagem } from '@/lib/escritorio-notificacao';
@@ -13,25 +13,22 @@ import {
 } from '@/lib/escritorio-occupancy-autocenter';
 import type { PresenceView } from '@/lib/presence';
 import {
-  CHAVE_TEMA_ESCRITORIO,
   corpoSalvarLayout,
   type EscritorioTema,
-  lerTemaArmazenado,
-  normalizarTemaCliente,
   urlLayoutEscritorio,
 } from '@/lib/escritorio-tema-cliente';
 import { AMBIENT_STATIONS, type AmbientStation, getAmbientMusic } from './ambientMusic';
 import { AgentLabels, type AgentLabelMeta } from './components/AgentLabels';
-import { AreaLabelsOverlay } from './components/AreaLabelsOverlay';
+import { AreaLabelsOverlay, type ZoneOccupancyBadge } from './components/AreaLabelsOverlay';
 import { EscritorioCreditsDialog } from './components/EscritorioCreditsDialog';
 import { CenaLoaderEscritorio } from './components/CenaLoaderEscritorio';
 import { CharSprite } from './components/CharSprite';
-import { ChatBubblesOverlay, type ChatBubbleInfo } from './components/ChatBubblesOverlay';
 import { PainelClienteEscritorio } from './components/PainelClienteEscritorio';
 import { PlayerAvatarModal } from './components/PlayerAvatarModal';
 import { QuickActionHud } from './components/QuickActionHud';
+import { ZoneQuickNav, type ZoneCameraTarget } from './components/ZoneQuickNav';
 import { ZoomControls } from './components/ZoomControls';
-import { PALETTE_COUNT } from './constants';
+import { PALETTE_COUNT, ZOOM_MIN } from './constants';
 import { useEditorActions } from './hooks/useEditorActions';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard';
 import { useLeaderKeyboard } from './hooks/useLeaderKeyboard';
@@ -52,13 +49,12 @@ import {
   unlockAudio,
 } from './notificationSound';
 import { OfficeCanvas } from './office/components/OfficeCanvas';
-import { type SubagentCharacter, ToolOverlay } from './office/components/ToolOverlay';
+import type { SubagentCharacter } from './office/components/ToolOverlay';
 import { EditorState } from './office/editor/editorState';
 import { EditorToolbar } from './office/editor/EditorToolbar';
 import { OfficeState, LEADER_ID, PLAYER_ID } from './office/engine/officeState';
 import { getCatalogEntry } from './office/layout/furnitureCatalog';
-import { findPath } from './office/layout/tileMap';
-import { CharacterState, EditTool, TILE_SIZE, type OfficeLayout, type ToolActivity } from './office/types';
+import { EditTool, TILE_SIZE, type OfficeLayout } from './office/types';
 
 interface EscritorioViewProps {
   clientesIniciais: ClienteEscritorio[];
@@ -68,11 +64,7 @@ interface EscritorioViewProps {
   notasIniciais: Record<string, string>;
 }
 
-type AbaEscritorio = 'mapa' | 'organograma';
-type FiltroEscopo = 'em_dev' | 'todos';
 type FiltroStatus = 'todos' | 'urgentes' | 'aguardando' | 'em_dia';
-
-const TOTAL_MESAS_ESCRITORIO = 28;
 
 const ZONA_ROTULO: Record<string, string> = {
   recepcao: 'Recepção',
@@ -82,14 +74,12 @@ const ZONA_ROTULO: Record<string, string> = {
   saindo: 'Saindo',
 };
 
-/** Quanto tempo o balão de mensagem recém-chegada fica em destaque */
-const FLASH_BALAO_MS = 6_000;
-
-interface FlashBalao {
-  autor?: string;
-  texto: string;
-  ate: number;
-}
+const ZONA_PARA_AREA_ID: Record<string, string> = {
+  recepcao: 'ac-recepcao',
+  vendas: 'ac-vendas',
+  financeiro: 'ac-financeiro',
+  outros: 'ac-outros',
+};
 
 /** Cliente com mensagem sem resposta, no grupo ou em DM vinculada */
 function temAguardando(c: ClienteEscritorio): boolean {
@@ -111,35 +101,6 @@ function paletteForSlug(slug: string): number {
 
 const emptySubagents: SubagentCharacter[] = [];
 
-function soltarNpcsDoTema(os: OfficeState, proximo: EscritorioTema): void {
-  for (const [id, ch] of [...os.characters.entries()]) {
-    if (ch.isPlayerControlled) continue;
-    if (ch.isLeader) {
-      if (proximo !== 'autocenter') {
-        if (ch.seatId) {
-          const seat = os.seats.get(ch.seatId);
-          if (seat) seat.assigned = false;
-        }
-        ch.seatId = null;
-        ch.isActive = false;
-        ch.pathLock = null;
-        ch.path = [];
-        ch.state = CharacterState.IDLE;
-      }
-      continue;
-    }
-    if (ch.seatId) {
-      const seat = os.seats.get(ch.seatId);
-      if (seat) seat.assigned = false;
-    }
-    os.characters.delete(id);
-  }
-  if (os.selectedAgentId !== null && !os.characters.has(os.selectedAgentId)) {
-    os.selectedAgentId = null;
-    os.cameraFollowId = null;
-  }
-}
-
 export function EscritorioView({
   clientesIniciais,
   clientesAutocenterIniciais = [],
@@ -147,7 +108,6 @@ export function EscritorioView({
   autonomoInicial,
   notasIniciais,
 }: EscritorioViewProps) {
-  const [clientes, setClientes] = useState<ClienteEscritorio[]>(clientesIniciais);
   const [clientesAutocenter, setClientesAutocenter] =
     useState<ClienteEscritorio[]>(clientesAutocenterIniciais);
   const tema: EscritorioTema = 'autocenter';
@@ -161,14 +121,11 @@ export function EscritorioView({
   const [notas, setNotas] = useState<Record<string, string>>(notasIniciais);
   const [dmsDisponiveis, setDmsDisponiveis] = useState<DmDisponivelEscritorio[]>([]);
 
-  const [aba, setAba] = useState<AbaEscritorio>('mapa');
-  const [escopo, setEscopo] = useState<FiltroEscopo>('em_dev');
   const [statusFiltro, setStatusFiltro] = useState<FiltroStatus>('todos');
   const [busca, setBusca] = useState('');
   const [mostrarAreas, setMostrarAreas] = useState(true);
   const [mostrarCreditos, setMostrarCreditos] = useState(false);
   const [mostrarRoster, setMostrarRoster] = useState(true);
-  const [mostrarPausados, setMostrarPausados] = useState(false);
   const [somAtivo, setSomAtivo] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
   const [canalDrawerSelecionado, setCanalDrawerSelecionado] = useState<string | null>(null);
@@ -179,27 +136,13 @@ export function EscritorioView({
   const [cicloModo, setCicloModo] = useState<CicloIluminacaoModo>('auto');
   const [faseIluminacao, setFaseIluminacao] = useState<FaseIluminacao>('dia');
 
-  // Balões de fala flutuantes sobre os NPCs
-  const [mostrarBaloes, setMostrarBaloes] = useState(true);
-
-  // Mensagem recém-chegada por slug de projeto: balão em destaque por alguns segundos,
-  // preenchido na hora pelo SSE (sem esperar o refresh do estado)
-  const [flashes, setFlashes] = useState<Record<string, FlashBalao>>({});
-  const flashTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const freioSomRef = useRef(new FreioPorChat());
   // Último handler de mensagem nova, pra assinatura SSE não precisar reassinar a cada render
   const aoReceberMensagemRef = useRef<(payload: unknown) => void>(() => {});
-  const clientesRef = useRef<ClienteEscritorio[]>(clientesIniciais);
+  const clientesRef = useRef<ClienteEscritorio[]>(clientesAutocenterIniciais);
   useEffect(() => {
-    clientesRef.current = tema === 'autocenter' ? clientesAutocenter : clientes;
-  }, [clientes, clientesAutocenter, tema]);
-  useEffect(() => {
-    const timers = flashTimersRef.current;
-    return () => {
-      for (const t of timers.values()) clearTimeout(t);
-      timers.clear();
-    };
-  }, []);
+    clientesRef.current = clientesAutocenter;
+  }, [clientesAutocenter]);
 
   // Som só sai depois de um gesto do usuário (política dos navegadores): destrava uma vez
   useEffect(() => {
@@ -264,27 +207,24 @@ export function EscritorioView({
     editor.handleToggleEditMode,
   );
 
-  useLeaderKeyboard(getOfficeState, editor.isEditMode || aba !== 'mapa');
+  useLeaderKeyboard(getOfficeState, editor.isEditMode);
 
   // Atualização periódica e via tempo real (SSE) do estado dos clientes
   const refreshEstado = useCallback(async (forceFresh = false) => {
     try {
       const params = new URLSearchParams();
       if (forceFresh) params.set('fresh', '1');
-      if (temaRef.current === 'autocenter') params.set('tema', 'autocenter');
-      const qs = params.toString();
-      const url = qs ? `/api/escritorio/estado?${qs}` : '/api/escritorio/estado';
+      params.set('tema', 'autocenter');
+      const url = `/api/escritorio/estado?${params.toString()}`;
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as {
-        clientes?: ClienteEscritorio[];
         clientesAutocenter?: ClienteEscritorio[];
         presencas?: Record<string, PresenceView>;
         autonomo?: Record<string, boolean>;
         notas?: Record<string, string>;
         dmsDisponiveis?: DmDisponivelEscritorio[];
       };
-      if (Array.isArray(data.clientes)) setClientes(data.clientes);
       if (Array.isArray(data.clientesAutocenter)) setClientesAutocenter(data.clientesAutocenter);
       if (data.presencas && Object.keys(data.presencas).length > 0) {
         setPresencas((prev) => ({ ...prev, ...data.presencas }));
@@ -307,14 +247,12 @@ export function EscritorioView({
         });
         if (!res.ok) return;
         const data = (await res.json()) as {
-          clientes?: ClienteEscritorio[];
           clientesAutocenter?: ClienteEscritorio[];
           presencas?: Record<string, PresenceView>;
           autonomo?: Record<string, boolean>;
           notas?: Record<string, string>;
           dmsDisponiveis?: DmDisponivelEscritorio[];
         };
-        if (Array.isArray(data.clientes)) setClientes(data.clientes);
         if (Array.isArray(data.clientesAutocenter)) setClientesAutocenter(data.clientesAutocenter);
         if (data.presencas) setPresencas(data.presencas);
         if (data.autonomo) setAutonomo(data.autonomo);
@@ -329,14 +267,14 @@ export function EscritorioView({
 
   useEffect(() => {
     // Se a página abriu com cache frio (0 clientes iniciais) ou sem lista de DMs, busca imediatamente
-    if (clientesIniciais.length === 0 || dmsDisponiveis.length === 0) {
+    if ((clientesAutocenterIniciais.length === 0 && clientesIniciais.length === 0) || dmsDisponiveis.length === 0) {
       void refreshEstado(true);
     }
     const timer = setInterval(() => void refreshEstado(false), 6000);
     return () => {
       clearInterval(timer);
     };
-  }, [clientesIniciais.length, dmsDisponiveis.length, refreshEstado]);
+  }, [clientesAutocenterIniciais.length, clientesIniciais.length, dmsDisponiveis.length, refreshEstado]);
 
   // Assinatura SSE em tempo real (/api/events) para atualizar instantaneamente quando chegar mensagem ou presença no WhatsApp
   useEffect(() => {
@@ -427,38 +365,17 @@ export function EscritorioView({
     return id;
   }, []);
 
-  // Mensagem nova de cliente (grupo ou DM vinculada): balão em destaque, NPC reage e som toca,
-  // tudo na hora do evento. O refresh do estado cuida do vermelho e da ordenação em seguida.
+  // Mensagem nova de cliente (grupo ou DM vinculada): NPC dá reação discreta no piso e som toca.
   const aoReceberMensagem = useCallback(
     (payload: unknown) => {
       const msg = interpretarEventoMensagem(payload, clientesRef.current);
       if (!msg) return;
       const { slugProjeto } = msg;
-      const ate = Date.now() + FLASH_BALAO_MS;
-
-      setFlashes((prev) => ({ ...prev, [slugProjeto]: { autor: msg.autor, texto: msg.previa, ate } }));
-      const timers = flashTimersRef.current;
-      const anterior = timers.get(slugProjeto);
-      if (anterior) clearTimeout(anterior);
-      timers.set(
-        slugProjeto,
-        setTimeout(() => {
-          timers.delete(slugProjeto);
-          setFlashes((prev) => {
-            if (prev[slugProjeto]?.ate !== ate) return prev;
-            const { [slugProjeto]: _removido, ...resto } = prev;
-            return resto;
-          });
-        }, FLASH_BALAO_MS),
-      );
 
       const cli = clientesRef.current.find(
         (c) => c.slug === slugProjeto || (c.canonico ?? '') === slugProjeto,
       );
-      const idChave =
-        temaRef.current === 'autocenter'
-          ? cli?.canonico || slugProjeto
-          : slugProjeto;
+      const idChave = cli?.canonico || slugProjeto;
       getOfficeState().reagirMensagem(getIdForSlug(idChave));
 
       if (isSoundEnabled() && freioSomRef.current.permitir(slugProjeto)) {
@@ -475,44 +392,47 @@ export function EscritorioView({
     aoReceberMensagemRef.current = aoReceberMensagem;
   }, [aoReceberMensagem]);
 
-  // Filtra e ordena clientes visíveis nas mesas do escritório
+  const passaFiltroBuscaEStatus = useCallback(
+    (c: ClienteEscritorio) => {
+      if (
+        statusFiltro === 'urgentes' &&
+        !(c.aguardando && (c.band === 'hot' || c.band === 'warm'))
+      ) {
+        return false;
+      }
+      if (statusFiltro === 'aguardando' && !c.aguardando && !(c.dmsAguardando > 0)) return false;
+      if (statusFiltro === 'em_dia' && (c.aguardando || (c.dmsAguardando ?? 0) > 0)) return false;
+      const q = busca.trim().toLowerCase();
+      if (q) {
+        const matchNome =
+          c.nome.toLowerCase().includes(q) ||
+          c.slug.toLowerCase().includes(q) ||
+          (c.responsavelNome ?? '').toLowerCase().includes(q);
+        const matchTag = c.etiquetas.some((e) => e.toLowerCase().includes(q));
+        const matchContato = (c.contatosVinculados ?? []).some(
+          (ct) =>
+            ct.nome.toLowerCase().includes(q) ||
+            (ct.papel ?? '').toLowerCase().includes(q) ||
+            (ct.dmSlug ?? '').toLowerCase().includes(q),
+        );
+        if (!matchNome && !matchTag && !matchContato) return false;
+      }
+      return true;
+    },
+    [statusFiltro, busca],
+  );
+
+  // Filtra e ordena clientes visíveis no piso do Autocenter
   const clientesVisiveis = useMemo(() => {
-    const q = busca.trim().toLowerCase();
     const saindo = new Set(saindoCanonico);
-    const fonte = tema === 'autocenter' ? clientesAutocenter : clientes;
-    return fonte
+    return clientesAutocenter
       .filter((c) => {
         const chave = c.canonico || c.slug;
-        if (tema === 'autocenter') {
-          if (c.statusConversa === 'resolvida' && !saindo.has(chave)) return false;
-          if (c.visivelAutocenter === false && !saindo.has(chave)) return false;
-        } else if (escopo === 'em_dev' && !c.emDesenvolvimento) return false;
-        if (
-          statusFiltro === 'urgentes' &&
-          !(c.aguardando && (c.band === 'hot' || c.band === 'warm'))
-        ) {
-          return false;
-        }
-        if (statusFiltro === 'aguardando' && !c.aguardando && !(c.dmsAguardando > 0)) return false;
-        if (statusFiltro === 'em_dia' && (c.aguardando || (c.dmsAguardando ?? 0) > 0)) return false;
-        if (q) {
-          const matchNome =
-            c.nome.toLowerCase().includes(q) ||
-            c.slug.toLowerCase().includes(q) ||
-            (c.repoNome ?? '').toLowerCase().includes(q);
-          const matchTag = c.etiquetas.some((e) => e.toLowerCase().includes(q));
-          const matchContato = (c.contatosVinculados ?? []).some(
-            (ct) =>
-              ct.nome.toLowerCase().includes(q) ||
-              (ct.papel ?? '').toLowerCase().includes(q) ||
-              (ct.dmSlug ?? '').toLowerCase().includes(q),
-          );
-          if (!matchNome && !matchTag && !matchContato) return false;
-        }
-        return true;
+        if (c.statusConversa === 'resolvida' && !saindo.has(chave)) return false;
+        if (c.visivelAutocenter === false && !saindo.has(chave)) return false;
+        return passaFiltroBuscaEStatus(c);
       })
       .sort((a, b) => {
-        // Urgentes primeiro, depois aguardando por tempo, depois uso 30d
         if (a.aguardando !== b.aguardando) return a.aguardando ? -1 : 1;
         if (a.aguardando && b.aguardando) {
           return b.waitingMs - a.waitingMs;
@@ -522,16 +442,16 @@ export function EscritorioView({
         }
         return b.msgsCliente30d - a.msgsCliente30d || a.nome.localeCompare(b.nome);
       });
-  }, [clientes, clientesAutocenter, tema, escopo, statusFiltro, busca, saindoCanonico]);
+  }, [clientesAutocenter, saindoCanonico, passaFiltroBuscaEStatus]);
 
-  // Projetos fora de desenvolvimento ativo (mesas ficam vazias)
-  const clientesPausados = useMemo(
-    () =>
-      clientes
-        .filter((c) => !c.emDesenvolvimento)
-        .sort((a, b) => a.nome.localeCompare(b.nome)),
-    [clientes],
-  );
+  // Fonte passada ao planejador de ocupação: respeita filtro/busca nos ativos e mantém resolvidas para saída animada
+  const clientesOcupacaoFiltrados = useMemo(() => {
+    return clientesAutocenter.filter((c) => {
+      if (c.statusConversa === 'resolvida') return true;
+      if (c.visivelAutocenter === false) return false;
+      return passaFiltroBuscaEStatus(c);
+    });
+  }, [clientesAutocenter, passaFiltroBuscaEStatus]);
 
   // Carrega e sincroniza ciclo de iluminação dinâmico + decoração de natal + estação musical
   useEffect(() => {
@@ -667,303 +587,93 @@ export function EscritorioView({
         playDoneSound();
       }
     }
-  }, [clientes, clientesAutocenter, tema]);
+  }, [clientesAutocenter]);
 
-  // Sincroniza clientesVisiveis com os personagens do OfficeState
-  const { activeAgentIds, agentMeta, agentTools, idToCliente } = useMemo(() => {
-    const ids: number[] = [];
-    const meta: Record<number, AgentLabelMeta> = {};
-    const tools: Record<number, ToolActivity[]> = {};
-    const byId = new Map<
-      number,
-      { cliente: ClienteEscritorio; palette: number; baiaIndex: number }
-    >();
-
-    clientesVisiveis.forEach((c, idx) => {
-      const chave = tema === 'autocenter' ? c.canonico || c.slug : c.slug;
-      const id = getIdForSlug(chave);
-      const palette = paletteForSlug(chave);
-      const baiaIndex = idx + 1;
-      ids.push(id);
-      byId.set(id, { cliente: c, palette, baiaIndex });
-
-      const pres = presencas[c.slug];
-      const isTyping = pres?.status === 'typing' || pres?.status === 'recording';
-      const temMensagemSemResposta = c.aguardando || (c.dmsAguardando ?? 0) > 0;
-      // Qualquer mensagem sem resposta do cliente deixa o NPC imediatamente VERMELHO e pulsante
-      const isDanger = temMensagemSemResposta;
-
-      let dotColor = '#22c55e'; // em dia = verde
-      let pulse = false;
-      if (isTyping) {
-        dotColor = '#3b82f6';
-        pulse = true;
-      } else if (isDanger) {
-        dotColor = '#ef4444';
-        pulse = true;
-      }
-
-      const dmPendente = (c.contatosVinculados ?? []).find((ct) => ct.aguardando);
-      const subLabel = c.aguardando
-        ? c.waitingLabel ?? 'sem resposta'
-        : dmPendente
-          ? `DM: ${dmPendente.waitingLabel ?? 'sem resposta'}`
-          : undefined;
-
-      meta[id] = {
-        nome: c.nome,
-        subLabel,
-        dotColor,
-        pulse,
-        urgente: isDanger,
+  // Sincroniza clientesVisiveis com os metadados de nome, status no piso e contadores por setor
+  const { activeAgentIds, agentMeta, idToCliente, urgentAgentIds, typingAgentIds, zoneCounts } =
+    useMemo(() => {
+      const ids: number[] = [];
+      const meta: Record<number, AgentLabelMeta> = {};
+      const byId = new Map<number, { cliente: ClienteEscritorio; palette: number }>();
+      const urgent = new Set<number>();
+      const typing = new Set<number>();
+      const zones: Record<string, ZoneOccupancyBadge> = {
+        'ac-recepcao': { total: 0, waiting: 0 },
+        'ac-vendas': { total: 0, waiting: 0 },
+        'ac-financeiro': { total: 0, waiting: 0 },
+        'ac-outros': { total: 0, waiting: 0 },
       };
 
-      if (isTyping) {
-        tools[id] = [
-          {
-            toolId: `pres-${c.slug}`,
-            status: pres?.status === 'recording' ? 'Gravando áudio…' : 'Digitando no WhatsApp…',
-            done: false,
-          },
-        ];
-      } else if (c.aguardando) {
-        const preview = c.ultimaPreview ?? 'Aguardando resposta';
-        const resumo = preview.length > 44 ? `${preview.slice(0, 44)}…` : preview;
-        tools[id] = [
-          {
-            toolId: `wait-${c.slug}`,
-            status: resumo,
-            done: false,
-            permissionWait: isDanger,
-          },
-        ];
-      } else {
-        const zona =
-          tema === 'autocenter'
-            ? (ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento')
-            : null;
-        tools[id] = [
-          {
-            toolId: `ok-${c.slug}`,
-            status: zona
-              ? zona
-              : c.msgsCliente30d > 0
-                ? `Baia #${baiaIndex} · Em dev (${c.msgsCliente30d} msgs/30d)`
-                : `Baia #${baiaIndex} · Em dev`,
-            done: true,
-          },
-        ];
-      }
-    });
+      for (const c of clientesVisiveis) {
+        const chave = c.canonico || c.slug;
+        const id = getIdForSlug(chave);
+        const palette = paletteForSlug(chave);
+        ids.push(id);
+        byId.set(id, { cliente: c, palette });
 
-    // Inclui também projetos pausados no mapa idToCliente caso o operador abra a ficha deles
-    if (tema !== 'autocenter') {
-      for (const c of clientesPausados) {
-        const id = getIdForSlug(c.slug);
-        if (!byId.has(id)) {
-          byId.set(id, { cliente: c, palette: paletteForSlug(c.slug), baiaIndex: 0 });
-        }
-      }
-    }
-
-    return {
-      activeAgentIds: ids,
-      agentMeta: meta,
-      agentTools: tools,
-      idToCliente: byId,
-    };
-  }, [clientesVisiveis, clientesPausados, presencas, getIdForSlug, tema]);
-
-  // Aplica adições/remoções e mantém TODOS os NPCs sentados em suas respectivas mesas!
-  useEffect(() => {
-    if (!layoutReady) return;
-    const os = getOfficeState();
-    const targetSet = new Set(activeAgentIds);
-
-    // Remove personagens que saíram do filtro (liberando a mesa para ficar vazia)
-    for (const [existingId, ch] of os.characters.entries()) {
-      if (ch.isLeader || ch.isPlayerControlled || ch.isSubagent) continue;
-      if (!targetSet.has(existingId)) {
-        os.removeAgent(existingId);
-      }
-    }
-
-    // Limpa marcação de assentos antes de fixar cada NPC em sua respectiva baia
-    for (const seat of os.seats.values()) {
-      seat.assigned = false;
-    }
-
-    // Adiciona ou atualiza cada cliente visível, fixando-o em sua respectiva baia
-    for (const id of activeAgentIds) {
-      const entry = idToCliente.get(id);
-      if (!entry) continue;
-      const { cliente, palette, baiaIndex } = entry;
-      const pres = presencas[cliente.slug];
-      const isTyping = pres?.status === 'typing' || pres?.status === 'recording';
-      const preferredSeatUid =
-        baiaIndex >= 1 && baiaIndex <= TOTAL_MESAS_ESCRITORIO
-          ? `chair-ws-${baiaIndex}`
-          : undefined;
-
-      if (!os.characters.has(id)) {
-        os.addAgent(
-          id,
-          palette,
-          0,
-          preferredSeatUid,
-          true,
-          cliente.repoNome ?? (cliente.tipo === 'dm' ? 'DM' : 'Grupo'),
-        );
-      }
-
-      const ch = os.characters.get(id);
-      if (!ch) continue;
-
-      if (preferredSeatUid && os.seats.has(preferredSeatUid)) {
-        const targetSeat = os.seats.get(preferredSeatUid)!;
-        targetSeat.assigned = true;
-        ch.seatId = preferredSeatUid;
-      }
-
-      const temTrabalho = cliente.aguardando || isTyping;
-      if (temTrabalho) {
-        // Garante que o NPC ocupado fique sentado em sua mesa produzindo
-        os.setAgentActive(id, true);
-        if (ch.seatId) {
-          const seat = os.seats.get(ch.seatId);
-          if (
-            seat &&
-            ch.path.length === 0 &&
-            (ch.tileCol !== seat.seatCol ||
-              ch.tileRow !== seat.seatRow ||
-              ch.state !== CharacterState.TYPE)
-          ) {
-            ch.tileCol = seat.seatCol;
-            ch.tileRow = seat.seatRow;
-            ch.x = seat.seatCol * TILE_SIZE + TILE_SIZE / 2;
-            ch.y = seat.seatRow * TILE_SIZE + TILE_SIZE / 2;
-            ch.dir = seat.facingDir;
-            ch.state = CharacterState.TYPE;
-          }
-        }
-      } else {
-        // NPC 'Em dia': fica sentado na mesa quando não estiver no lounge
-        if (ch.seatId) {
-          const seat = os.seats.get(ch.seatId);
-          if (
-            seat &&
-            ch.path.length === 0 &&
-            ch.state !== CharacterState.WALK &&
-            (ch.tileCol !== seat.seatCol || ch.tileRow !== seat.seatRow) &&
-            ch.state !== CharacterState.IDLE
-          ) {
-            ch.tileCol = seat.seatCol;
-            ch.tileRow = seat.seatRow;
-            ch.x = seat.seatCol * TILE_SIZE + TILE_SIZE / 2;
-            ch.y = seat.seatRow * TILE_SIZE + TILE_SIZE / 2;
-            ch.dir = seat.facingDir;
-            ch.state = CharacterState.TYPE;
-          }
-        }
-      }
-
-      if (isTyping) {
-        os.setAgentTool(id, 'Write');
-        os.clearPermissionBubble(id);
-      } else if (cliente.aguardando || (cliente.dmsAguardando ?? 0) > 0) {
-        os.setAgentTool(id, 'Write');
-        os.showPermissionBubble(id);
-      } else {
-        os.setAgentTool(id, 'Read');
-        os.clearPermissionBubble(id);
-        if (ch.bubbleType === 'waiting') {
-          ch.bubbleType = null;
-          ch.bubbleTimer = 0;
-        }
-      }
-    }
-  }, [layoutReady, tema, appliedTema, activeAgentIds, idToCliente, presencas, getOfficeState]);
-
-  // Pausa periódica para Café & Lounge de personagens 'Em dia'
-  useEffect(() => {
-    if (!layoutReady || aba !== 'mapa') return;
-    const interval = setInterval(() => {
-      const os = getOfficeState();
-      // Candidatos: personagens 'em dia' (não aguardando, sem presença ativa) que estejam sentados na mesa
-      const candidatos = activeAgentIds.filter((id) => {
-        const entry = idToCliente.get(id);
-        if (!entry) return false;
-        const { cliente } = entry;
-        const pres = presencas[cliente.slug];
+        const pres = presencas[c.slug];
         const isTyping = pres?.status === 'typing' || pres?.status === 'recording';
-        if (cliente.aguardando || isTyping) return false;
-        const ch = os.characters.get(id);
-        return ch && ch.state === CharacterState.TYPE && ch.seatId && ch.path.length === 0;
-      });
+        const temMensagemSemResposta = c.aguardando || (c.dmsAguardando ?? 0) > 0;
+        const isDanger = temMensagemSemResposta;
 
-      if (candidatos.length === 0) return;
-      const idSorteado = candidatos[Math.floor(Math.random() * candidatos.length)];
-      const ch = os.characters.get(idSorteado);
-      if (!ch || !ch.seatId) return;
+        if (isTyping) typing.add(id);
+        else if (isDanger) urgent.add(id);
 
-      // Posições na Copa & Café, Lounge de Ping-Pong/Arcade e Promenade Central
-      const loungeSpots = [
-        { col: 3, row: 4 },
-        { col: 6, row: 6 },
-        { col: 39, row: 5 },
-        { col: 41, row: 5 },
-        { col: 46, row: 4 },
-        { col: 24, row: 32 },
-      ];
-      const spot = loungeSpots[Math.floor(Math.random() * loungeSpots.length)];
-      const pathIda = findPath(ch.tileCol, ch.tileRow, spot.col, spot.row, os.tileMap, os.blockedTiles);
-      if (pathIda.length > 0) {
-        ch.path = pathIda;
-        ch.moveProgress = 0;
-        ch.state = CharacterState.WALK;
-        ch.frame = 0;
-        ch.frameTimer = 0;
+        const areaId = ZONA_PARA_AREA_ID[c.zonaAutocenter ?? 'recepcao'] ?? 'ac-recepcao';
+        if (zones[areaId]) {
+          zones[areaId].total += 1;
+          if (isDanger) zones[areaId].waiting += 1;
+        }
 
-        // Fica na copa tomando café por 12 segundos e depois retorna para a sua mesa
-        setTimeout(() => {
-          const currentCh = os.characters.get(idSorteado);
-          if (!currentCh || !currentCh.seatId) return;
-          const seat = os.seats.get(currentCh.seatId);
-          if (!seat) return;
-          const pathVolta = findPath(
-            currentCh.tileCol,
-            currentCh.tileRow,
-            seat.seatCol,
-            seat.seatRow,
-            os.tileMap,
-            os.blockedTiles,
-          );
-          if (pathVolta.length > 0) {
-            currentCh.path = pathVolta;
-            currentCh.moveProgress = 0;
-            currentCh.state = CharacterState.WALK;
-          } else {
-            currentCh.tileCol = seat.seatCol;
-            currentCh.tileRow = seat.seatRow;
-            currentCh.x = seat.seatCol * TILE_SIZE + TILE_SIZE / 2;
-            currentCh.y = seat.seatRow * TILE_SIZE + TILE_SIZE / 2;
-            currentCh.dir = seat.facingDir;
-            currentCh.state = CharacterState.TYPE;
-          }
-        }, 12000);
+        let dotColor = '#22c55e';
+        let pulse = false;
+        if (isTyping) {
+          dotColor = '#3b82f6';
+          pulse = true;
+        } else if (isDanger) {
+          dotColor = '#ef4444';
+          pulse = true;
+        }
+
+        const dmPendente = (c.contatosVinculados ?? []).find((ct) => ct.aguardando);
+        const subLabel = c.aguardando
+          ? c.waitingLabel ?? 'sem resposta'
+          : dmPendente
+            ? `DM: ${dmPendente.waitingLabel ?? 'sem resposta'}`
+            : undefined;
+
+        meta[id] = {
+          nome: c.nome,
+          subLabel,
+          dotColor,
+          pulse,
+          urgente: isDanger,
+          digitando: isTyping,
+        };
       }
-    }, 24000);
 
-    return () => clearInterval(interval);
-  }, [layoutReady, aba, tema, activeAgentIds, idToCliente, presencas, getOfficeState]);
+      return {
+        activeAgentIds: ids,
+        agentMeta: meta,
+        idToCliente: byId,
+        urgentAgentIds: urgent,
+        typingAgentIds: typing,
+        zoneCounts: zones,
+      };
+    }, [clientesVisiveis, presencas, getIdForSlug]);
 
-  const autocenterFonteRef = useRef(clientesAutocenter);
-  autocenterFonteRef.current = clientesAutocenter;
+  const urgentAgentIdsRef = useRef<Set<number>>(new Set());
+  urgentAgentIdsRef.current = urgentAgentIds;
+  const typingAgentIdsRef = useRef<Set<number>>(new Set());
+  typingAgentIdsRef.current = typingAgentIds;
+
+  const autocenterFonteRef = useRef(clientesOcupacaoFiltrados);
+  autocenterFonteRef.current = clientesOcupacaoFiltrados;
   const presencasAoVivoRef = useRef(presencas);
   presencasAoVivoRef.current = presencas;
 
   useEffect(() => {
-    if (tema !== 'autocenter' || appliedTema !== 'autocenter' || !layoutReady) return;
+    if (appliedTema !== 'autocenter' || !layoutReady) return;
     const tick = () => {
       const os = getOfficeState();
       const fonte = autocenterFonteRef.current;
@@ -986,68 +696,36 @@ export function EscritorioView({
         if (!ch || ch.pathLock === 'exit' || ch.matrixEffect === 'despawn') continue;
         const p = pres[c.slug];
         const typing = p?.status === 'typing' || p?.status === 'recording';
-        if (typing) {
+        // Mantém animação de atividade sem exibir balão de fala sobre a cabeça do boneco
+        os.clearPermissionBubble(id);
+        if (ch.bubbleType === 'waiting') {
+          ch.bubbleType = null;
+          ch.bubbleTimer = 0;
+        }
+        if (typing || c.aguardando || (c.dmsAguardando ?? 0) > 0) {
           os.setAgentTool(id, 'Write');
-          os.clearPermissionBubble(id);
-        } else if (c.aguardando || (c.dmsAguardando ?? 0) > 0) {
-          os.setAgentTool(id, 'Write');
-          os.showPermissionBubble(id);
         } else {
           os.setAgentTool(id, 'Read');
-          os.clearPermissionBubble(id);
         }
       }
     };
     tick();
     const timer = setInterval(tick, 400);
     return () => clearInterval(timer);
-  }, [tema, appliedTema, layoutReady, getOfficeState, getIdForSlug]);
-
-  // Balões de fala com preview da última mensagem dos clientes
-  const chatBubbles = useMemo<Record<number, ChatBubbleInfo>>(() => {
-    const result: Record<number, ChatBubbleInfo> = {};
-    for (const c of clientesVisiveis) {
-      const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
-      const pres = presencas[c.slug];
-      const dmPendente = (c.contatosVinculados ?? []).find((ct) => ct.aguardando);
-      const temMensagemSemResposta = c.aguardando || Boolean(dmPendente);
-      // Toda mensagem aguardando resposta fica vermelha imediatamente no balão do NPC
-      const isUrgente = temMensagemSemResposta;
-      let autor: string | undefined;
-      const rawPreview = c.aguardando
-        ? c.ultimaPreview
-        : dmPendente?.ultimaPreview ?? c.ultimaPreview;
-      let texto: string | null = rawPreview;
-      if (rawPreview && rawPreview.includes(': ')) {
-        const parts = rawPreview.split(': ');
-        autor = parts[0];
-        texto = parts.slice(1).join(': ');
-      } else if (dmPendente && !c.aguardando) {
-        autor = `${dmPendente.nome} (DM)`;
-      }
-      result[id] = {
-        id,
-        slug: c.slug,
-        nome: c.nome,
-        autor,
-        texto,
-        aguardando: temMensagemSemResposta,
-        waitingMs: c.aguardando ? c.waitingMs : (dmPendente?.waitingMs ?? 0),
-        urgente: isUrgente,
-        presenca: pres,
-        flash: flashes[c.slug],
-      };
-    }
-    return result;
-  }, [clientesVisiveis, presencas, getIdForSlug, flashes, tema]);
+  }, [appliedTema, layoutReady, getOfficeState, getIdForSlug]);
 
   const handleSelectAgent = useCallback(
-    (id: number | null) => {
+    (id: number | null, focusCamera = false) => {
       if (id !== null) {
         playKeyClickSound();
       }
       const os = getOfficeState();
       os.selectedAgentId = id;
+      if (focusCamera && id !== null) {
+        os.cameraFollowId = id;
+      } else if (id === null) {
+        os.cameraFollowId = null;
+      }
       setSelectedAgentId(id);
     },
     [getOfficeState],
@@ -1067,6 +745,7 @@ export function EscritorioView({
   const handleCenterPlayer = useCallback(() => {
     playKeyClickSound();
     const os = getOfficeState();
+    os.cameraFollowId = null;
     const player = os.characters.get(PLAYER_ID);
     if (!player) {
       editor.panRef.current = { x: 0, y: 0 };
@@ -1080,6 +759,46 @@ export function EscritorioView({
       y: Math.round(mapH / 2 - player.y * editor.zoom),
     };
   }, [getOfficeState, editor.panRef, editor.zoom]);
+
+  const handleFitMap = useCallback(() => {
+    playKeyClickSound();
+    const os = getOfficeState();
+    os.cameraFollowId = null;
+    const el = containerRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const layout = os.getLayout();
+      const fit = Math.floor(
+        Math.min(
+          (rect.width * dpr * 0.96) / (layout.cols * TILE_SIZE),
+          (rect.height * dpr * 0.94) / (layout.rows * TILE_SIZE),
+        ),
+      );
+      editor.handleZoomChange(Math.max(ZOOM_MIN, Math.min(3, fit || ZOOM_MIN)));
+    }
+    editor.panRef.current = { x: 0, y: 0 };
+  }, [getOfficeState, editor]);
+
+  const handleFocusZone = useCallback(
+    (target: ZoneCameraTarget) => {
+      playKeyClickSound();
+      const os = getOfficeState();
+      os.cameraFollowId = null;
+      const nextZoom = Math.max(editor.zoom, 2);
+      if (nextZoom !== editor.zoom) {
+        editor.handleZoomChange(nextZoom);
+      }
+      const layout = os.getLayout();
+      const mapW = layout.cols * TILE_SIZE * nextZoom;
+      const mapH = layout.rows * TILE_SIZE * nextZoom;
+      editor.panRef.current = {
+        x: Math.round(mapW / 2 - target.col * TILE_SIZE * nextZoom),
+        y: Math.round(mapH / 2 - target.row * TILE_SIZE * nextZoom),
+      };
+    },
+    [getOfficeState, editor],
+  );
 
   // Atalhos globais de teclado: '/' foca busca, 'Escape' fecha seleção/busca/modo edição
   useEffect(() => {
@@ -1143,31 +862,6 @@ export function EscritorioView({
     }
   }, [reloadLayout]);
 
-  const trocarTema = useCallback(
-    (next: EscritorioTema) => {
-      const alvo = normalizarTemaCliente(next);
-      if (alvo === temaRef.current) return;
-      editor.flushPendingSave();
-      editor.exitEditMode();
-      temaRef.current = alvo;
-      try {
-        localStorage.setItem(CHAVE_TEMA_ESCRITORIO, alvo);
-      } catch {
-        // storage indisponível
-      }
-      // tema fixo em autocenter
-      editor.discardEditorSession();
-      memoriaOcupacaoRef.current = criarMemoriaOcupacao();
-      saindoKeyRef.current = '';
-      setSaindoCanonico([]);
-      soltarNpcsDoTema(getOfficeState(), alvo);
-      setSelectedAgentId(null);
-      void reloadLayout();
-      if (alvo === 'autocenter') void refreshEstado();
-    },
-    [editor, getOfficeState, reloadLayout, refreshEstado],
-  );
-
   const officeState = getOfficeState();
   const editorState = getEditorState();
 
@@ -1188,9 +882,6 @@ export function EscritorioView({
         totalMesas: capacidadeAssentosAutocenter,
       }),
     [
-      tema,
-      escopo,
-      clientes,
       clientesAutocenter,
       saindoCanonico,
       clientesVisiveis.length,
@@ -1280,114 +971,27 @@ export function EscritorioView({
         }
       `}</style>
 
-      {/* Barra Superior do Escritório — Agrupada com Hierarquia Visual e Acessibilidade */}
+      {/* Barra Superior do Autocenter — Hierarquia limpa e focada */}
       <header
-        aria-label="Barra de controle do Escritório"
+        aria-label="Barra de controle do Autocenter"
         className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 md:gap-2.5 md:px-4"
       >
-        {/* Zona Esquerda: Modo de Visão + Escopo + Filtros de SLA */}
+        {/* Zona Esquerda: Identidade ao vivo + Filtros de SLA + Ocupação */}
         <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
-          {/* 1. Switcher Escritório 2D vs Organograma */}
-          <div
-            role="tablist"
-            aria-label="Modo de visualização"
-            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={aba === 'mapa'}
-              onClick={() => setAba('mapa')}
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
-                aba === 'mapa'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-            >
-              <span aria-hidden="true">🏢</span>
-              <span>Escritório 2D</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={aba === 'organograma'}
-              onClick={() => setAba('organograma')}
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:text-xs ${
-                aba === 'organograma'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-            >
-              <span aria-hidden="true">📊</span>
-              <span>Organograma</span>
-              <span className="rounded bg-surface-2 px-1.5 py-0.2 font-mono text-[10px] font-bold tabular-nums text-fg-dim">
-                {clientesVisiveis.length}
-              </span>
-            </button>
-          </div>
-
-          {tema === 'autocenter' && (
-            <button
-              type="button"
-              onClick={() => {
-                playKeyClickSound();
-                setMostrarCreditos(true);
-              }}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-semibold text-fg-dim transition-colors hover:border-line-2 hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              title="Licenças e atribuição de sprites (LICENSE-CREDITS.md)"
-              aria-label="Abrir créditos de sprites do tema Autocenter"
-            >
-              <span aria-hidden="true">©</span>
-              <span className="hidden sm:inline">Créditos</span>
-            </button>
-          )}
-
-          {/* 2. Escopo: Em Dev vs Todos */}
-          <div
-            role="group"
-            aria-label="Escopo de projetos nas mesas"
-            className={`inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5 ${
-              tema === 'autocenter' ? 'hidden' : ''
-            }`}
-          >
-            <button
-              type="button"
-              aria-pressed={escopo === 'em_dev'}
-              onClick={() => setEscopo('em_dev')}
-              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-2.5 ${
-                escopo === 'em_dev'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-              title="Mostrar apenas projetos em desenvolvimento ativo (demais mesas ficam vazias)"
-            >
-              <span aria-hidden="true">💻</span>
-              <span>Em Dev</span>
-              <span className="font-mono text-[10px] tabular-nums opacity-75">
-                {clientes.filter((c) => c.emDesenvolvimento).length}
-              </span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={escopo === 'todos'}
-              onClick={() => setEscopo('todos')}
-              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-2.5 ${
-                escopo === 'todos'
-                  ? 'border border-line bg-surface text-fg shadow-xs'
-                  : 'text-fg-dim hover:text-fg'
-              }`}
-              title="Mostrar todos os projetos vinculados, inclusive pausados"
-            >
-              <span>Todos</span>
-              <span className="font-mono text-[10px] tabular-nums opacity-75">
-                {clientes.length}
-              </span>
-            </button>
+          {/* Identidade Autocenter Ao Vivo */}
+          <div className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-elevated px-2.5">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            </span>
+            <span className="text-[11.5px] font-bold tracking-tight text-fg md:text-xs">
+              Autocenter 2D
+            </span>
           </div>
 
           <div className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
 
-          {/* 3. Barra Unificada de Filtros de Atendimento (SLA) */}
+          {/* Filtros de Atendimento (SLA) */}
           <div
             role="group"
             aria-label="Filtrar clientes por status de resposta"
@@ -1415,7 +1019,7 @@ export function EscritorioView({
               onClick={() =>
                 setStatusFiltro(statusFiltro === 'aguardando' ? 'todos' : 'aguardando')
               }
-              title="Filtrar projetos com mensagem de grupo ou DM aguardando resposta"
+              title="Filtrar clientes aguardando resposta"
               className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 statusFiltro === 'aguardando'
                   ? 'border border-danger/50 bg-danger-bg text-danger shadow-xs'
@@ -1475,19 +1079,13 @@ export function EscritorioView({
             </button>
           </div>
 
-          {/* Capacidade das mesas */}
+          {/* Ocupação do piso */}
           <span
-            className="hidden h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-medium tabular-nums text-fg 2xl:inline-flex"
-            title={
-              tema === 'autocenter'
-                ? 'Clientes no piso de atendimento (assentos + fila)'
-                : 'Capacidade das baias individuais no escritório'
-            }
+            className="hidden h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-medium tabular-nums text-fg-dim 2xl:inline-flex"
+            title="Clientes no piso de atendimento (assentos + fila)"
           >
-            <span aria-hidden="true">🪑</span>
-            <strong className="font-mono text-fg">{contadores.mesasOcupadas}</strong>/
-            {tema === 'autocenter' ? capacidadeAssentosAutocenter : TOTAL_MESAS_ESCRITORIO}
-            {tema === 'autocenter' ? ' assentos' : ' mesas'}
+            <strong className="font-mono text-fg">{contadores.mesasOcupadas}</strong>
+            <span>/ {capacidadeAssentosAutocenter} assentos</span>
           </span>
         </div>
 
@@ -1515,8 +1113,8 @@ export function EscritorioView({
               type="search"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              aria-label="Buscar projeto, repositório ou contato (atalho: tecla /)"
-              placeholder="Buscar projeto ou contato…"
+              aria-label="Buscar cliente ou contato (atalho: tecla /)"
+              placeholder="Buscar cliente ou contato…"
               className="h-8 w-40 rounded-lg border border-line bg-elevated pr-7 pl-7 text-[12px] font-medium text-fg placeholder:text-fg-faint transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-52"
             />
             {busca ? (
@@ -1542,880 +1140,781 @@ export function EscritorioView({
             )}
           </div>
 
-          {aba === 'mapa' && (
-            <>
-              {/* Grupo 1: Camadas de Visão do Mapa (Lista Lateral, Salas, Balões) */}
-              <div
-                role="group"
-                aria-label="Camadas visuais do mapa"
-                className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
-              >
+          {/* Grupo 1: Camadas de Visão do Mapa (Lista Lateral, Salas) */}
+          <div
+            role="group"
+            aria-label="Camadas visuais do mapa"
+            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={mostrarRoster}
+              onClick={() => setMostrarRoster((v) => !v)}
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-2.5 ${
+                mostrarRoster
+                  ? 'border border-line bg-surface text-fg shadow-xs'
+                  : 'text-fg-dim hover:text-fg'
+              }`}
+              title="Mostrar/ocultar lista lateral de clientes"
+            >
+              <span aria-hidden="true">👥</span>
+              <span>Lista</span>
+              <span className="font-mono text-[10px] tabular-nums opacity-75">
+                {clientesVisiveis.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={mostrarAreas}
+              onClick={() => setMostrarAreas((v) => !v)}
+              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                mostrarAreas
+                  ? 'border border-line bg-surface text-fg shadow-xs'
+                  : 'text-fg-dim hover:text-fg'
+              }`}
+              title="Mostrar/ocultar placas com os nomes dos setores no mapa"
+            >
+              <span aria-hidden="true">🏷️</span>
+              <span className="hidden lg:inline">Setores</span>
+            </button>
+          </div>
+
+          {/* Grupo 2: Ambiente, Clima & Áudio */}
+          <div
+            role="group"
+            aria-label="Ambiente, iluminação e som"
+            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
+          >
+            {/* Ciclo Dia / Tarde / Noite */}
+            {(() => {
+              const infoFase = getInfoFase(faseIluminacao);
+              return (
                 <button
                   type="button"
-                  aria-pressed={mostrarRoster}
-                  onClick={() => setMostrarRoster((v) => !v)}
-                  className={`inline-flex h-full items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-2.5 ${
-                    mostrarRoster
-                      ? 'border border-line bg-surface text-fg shadow-xs'
-                      : 'text-fg-dim hover:text-fg'
-                  }`}
-                  title="Mostrar/ocultar lista lateral de projetos e contatos"
+                  onClick={handleCycleIluminacao}
+                  aria-label={`Iluminação atual: ${infoFase.rotulo} (${cicloModo}). Clique para alternar`}
+                  className="inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  title={`Iluminação: ${infoFase.rotulo} (${infoFase.descricao}) · Modo: ${cicloModo}. Clique para alternar.`}
                 >
-                  <span aria-hidden="true">👥</span>
-                  <span>Lista</span>
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">
-                    {clientesVisiveis.length}
+                  <span aria-hidden="true">{infoFase.icone}</span>
+                  <span className="hidden 2xl:inline">
+                    {cicloModo === 'auto' ? `Auto (${infoFase.rotulo})` : infoFase.rotulo}
                   </span>
                 </button>
+              );
+            })()}
 
-                <button
-                  type="button"
-                  aria-pressed={mostrarAreas}
-                  onClick={() => setMostrarAreas((v) => !v)}
-                  className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    mostrarAreas
-                      ? 'border border-line bg-surface text-fg shadow-xs'
-                      : 'text-fg-dim hover:text-fg'
-                  }`}
-                  title="Mostrar/ocultar placas com os nomes das salas no mapa"
-                >
-                  <span aria-hidden="true">🏷️</span>
-                  <span className="hidden lg:inline">Salas</span>
-                </button>
+            {/* Decoração de Natal & Luzes */}
+            <button
+              type="button"
+              aria-pressed={natalAtivo}
+              aria-label={natalAtivo ? 'Desativar decoração de Natal' : 'Ativar decoração de Natal'}
+              onClick={handleToggleNatal}
+              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                natalAtivo
+                  ? 'border border-ok/40 bg-ok-bg text-ok shadow-xs'
+                  : 'text-fg-dim hover:bg-surface hover:text-fg'
+              }`}
+              title="Ativar/desativar árvores de Natal iluminadas e luzes no parque"
+            >
+              <span aria-hidden="true">🎄</span>
+              <span className="hidden 2xl:inline">{natalAtivo ? 'Natal' : 'Natal Off'}</span>
+            </button>
 
-                <button
-                  type="button"
-                  aria-pressed={mostrarBaloes}
-                  onClick={() => {
-                    playKeyClickSound();
-                    setMostrarBaloes((v) => !v);
-                  }}
-                  className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    mostrarBaloes
-                      ? 'border border-line bg-surface text-fg shadow-xs'
-                      : 'text-fg-dim hover:text-fg'
-                  }`}
-                  title="Mostrar/ocultar balões de mensagens recentes e digitação dos NPCs"
-                >
-                  <span aria-hidden="true">💬</span>
-                  <span className="hidden lg:inline">Balões</span>
-                </button>
-              </div>
+            <div className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-              {/* Grupo 2: Ambiente, Clima & Áudio (Iluminação, Natal, Rádio Chill, Alerta Sonoro) */}
-              <div
-                role="group"
-                aria-label="Ambiente, iluminação e som"
-                className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
-              >
-                {/* Ciclo Dia / Tarde / Noite */}
-                {(() => {
-                  const infoFase = getInfoFase(faseIluminacao);
-                  return (
-                    <button
-                      type="button"
-                      onClick={handleCycleIluminacao}
-                      aria-label={`Iluminação atual: ${infoFase.rotulo} (${cicloModo}). Clique para alternar`}
-                      className="inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                      title={`Iluminação: ${infoFase.rotulo} (${infoFase.descricao}) · Modo: ${cicloModo}. Clique para alternar.`}
-                    >
-                      <span aria-hidden="true">{infoFase.icone}</span>
-                      <span className="hidden 2xl:inline">
-                        {cicloModo === 'auto' ? `Auto (${infoFase.rotulo})` : infoFase.rotulo}
-                      </span>
-                    </button>
-                  );
-                })()}
-
-                {/* Decoração de Natal & Luzes */}
-                <button
-                  type="button"
-                  aria-pressed={natalAtivo}
-                  aria-label={natalAtivo ? 'Desativar decoração de Natal' : 'Ativar decoração de Natal'}
-                  onClick={handleToggleNatal}
-                  className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    natalAtivo
-                      ? 'border border-ok/40 bg-ok-bg text-ok shadow-xs'
-                      : 'text-fg-dim hover:bg-surface hover:text-fg'
-                  }`}
-                  title="Ativar/desativar árvores de Natal iluminadas, pisca-piscas e presentes no parque"
-                >
-                  <span aria-hidden="true">🎄</span>
-                  <span className="hidden 2xl:inline">{natalAtivo ? 'Natal' : 'Natal Off'}</span>
-                </button>
-
-                <div className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
-
-                {/* Rádio Ambiente Relax & Progresso (Lo-Fi / Campo / Natal) */}
-                {(() => {
-                  const st =
-                    AMBIENT_STATIONS.find((s) => s.id === estacaoMusica) ?? AMBIENT_STATIONS[0];
-                  return (
-                    <div className="inline-flex h-full items-center">
-                      <button
-                        type="button"
-                        aria-pressed={musicaAtiva}
-                        onClick={handleToggleMusica}
-                        className={`inline-flex h-full items-center gap-1 rounded-l-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                          musicaAtiva
-                            ? 'bg-accent text-accent-ink shadow-xs'
-                            : 'text-fg-dim hover:bg-surface hover:text-fg'
-                        }`}
-                        title={
-                          musicaAtiva
-                            ? `Pausar música ambiente (${st.label}: ${st.desc})`
-                            : `Tocar música relaxante de fundo (${st.label}: ${st.desc})`
-                        }
-                      >
-                        <span aria-hidden="true">{musicaAtiva ? '🎵' : '🎧'}</span>
-                        <span className="hidden sm:inline">
-                          {musicaAtiva ? st.shortLabel : 'Rádio'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleCycleEstacaoMusica}
-                        aria-label={`Trocar estação musical (atual: ${st.label})`}
-                        className="inline-flex h-full items-center rounded-r-md border-l border-line px-1.5 text-[10px] font-semibold text-fg-dim transition-colors hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                        title={`Trocar estilo musical (atual: ${st.emoji} ${st.label})`}
-                      >
-                        <span aria-hidden="true">{st.emoji} ▾</span>
-                      </button>
-                    </div>
-                  );
-                })()}
-
-                {/* Alerta Sonoro de Mensagem */}
-                <button
-                  type="button"
-                  aria-pressed={somAtivo}
-                  aria-label={
-                    somAtivo
-                      ? 'Alerta sonoro ativado. Clique para silenciar'
-                      : 'Alerta sonoro silenciado. Clique para ativar'
-                  }
-                  onClick={handleToggleSound}
-                  className={`hidden h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:inline-flex ${
-                    somAtivo
-                      ? 'border border-warn-mark/60 bg-warn-bg text-warn shadow-xs'
-                      : 'text-fg-dim hover:bg-surface hover:text-fg'
-                  }`}
-                  title="Aviso sonoro quando um cliente entrar em espera"
-                >
-                  <span aria-hidden="true">{somAtivo ? '🔔' : '🔕'}</span>
-                  <span className="hidden xl:inline">{somAtivo ? 'Som' : 'Mudo'}</span>
-                </button>
-              </div>
-
-              {/* Grupo 3: Avatar ("Você") & Modo Editor do Mapa */}
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-expanded={mostrarAvatarModal}
-                onClick={() => {
-                  playKeyClickSound();
-                  setMostrarAvatarModal(true);
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-semibold text-fg transition-colors hover:border-line-2 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                title="Personalizar seu personagem ('Você') no mapa"
-              >
-                <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line bg-[#161822]">
-                  <CharSprite charIndex={playerPalette} size={16} />
+            {/* Rádio Ambiente */}
+            {(() => {
+              const st =
+                AMBIENT_STATIONS.find((s) => s.id === estacaoMusica) ?? AMBIENT_STATIONS[0];
+              return (
+                <div className="inline-flex h-full items-center">
+                  <button
+                    type="button"
+                    aria-pressed={musicaAtiva}
+                    onClick={handleToggleMusica}
+                    className={`inline-flex h-full items-center gap-1 rounded-l-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                      musicaAtiva
+                        ? 'bg-accent text-accent-ink shadow-xs'
+                        : 'text-fg-dim hover:bg-surface hover:text-fg'
+                    }`}
+                    title={
+                      musicaAtiva
+                        ? `Pausar música ambiente (${st.label}: ${st.desc})`
+                        : `Tocar música relaxante de fundo (${st.label}: ${st.desc})`
+                    }
+                  >
+                    <span aria-hidden="true">{musicaAtiva ? '🎵' : '🎧'}</span>
+                    <span className="hidden sm:inline">
+                      {musicaAtiva ? st.shortLabel : 'Rádio'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCycleEstacaoMusica}
+                    aria-label={`Trocar estação musical (atual: ${st.label})`}
+                    className="inline-flex h-full items-center rounded-r-md border-l border-line px-1.5 text-[10px] font-semibold text-fg-dim transition-colors hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    title={`Trocar estilo musical (atual: ${st.emoji} ${st.label})`}
+                  >
+                    <span aria-hidden="true">{st.emoji} ▾</span>
+                  </button>
                 </div>
-                <span className="hidden sm:inline">Você</span>
-              </button>
+              );
+            })()}
 
-              <button
-                type="button"
-                aria-pressed={editor.isEditMode}
-                onClick={editor.handleToggleEditMode}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-3 ${
-                  editor.isEditMode
-                    ? 'border-accent bg-accent text-accent-ink shadow-xs'
-                    : 'border-line bg-elevated text-fg hover:border-line-2 hover:bg-surface'
-                }`}
-                title={
-                  editor.isEditMode
-                    ? 'Sair do modo de edição do mapa (Esc)'
-                    : 'Editar móveis, paredes e pisos do escritório'
-                }
-              >
-                <span aria-hidden="true">{editor.isEditMode ? '✓' : '🛠️'}</span>
-                <span>{editor.isEditMode ? 'Concluir' : 'Editar'}</span>
-              </button>
-            </>
-          )}
+            {/* Alerta Sonoro de Mensagem */}
+            <button
+              type="button"
+              aria-pressed={somAtivo}
+              aria-label={
+                somAtivo
+                  ? 'Alerta sonoro ativado. Clique para silenciar'
+                  : 'Alerta sonoro silenciado. Clique para ativar'
+              }
+              onClick={handleToggleSound}
+              className={`hidden h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:inline-flex ${
+                somAtivo
+                  ? 'border border-warn-mark/60 bg-warn-bg text-warn shadow-xs'
+                  : 'text-fg-dim hover:bg-surface hover:text-fg'
+              }`}
+              title="Aviso sonoro quando um cliente entrar em espera"
+            >
+              <span aria-hidden="true">{somAtivo ? '🔔' : '🔕'}</span>
+              <span className="hidden xl:inline">{somAtivo ? 'Som' : 'Mudo'}</span>
+            </button>
+          </div>
+
+          {/* Grupo 3: Avatar ("Você"), Editor & Créditos */}
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={mostrarAvatarModal}
+            onClick={() => {
+              playKeyClickSound();
+              setMostrarAvatarModal(true);
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-semibold text-fg transition-colors hover:border-line-2 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            title="Personalizar seu personagem ('Você') no mapa"
+          >
+            <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-line bg-[#161822]">
+              <CharSprite charIndex={playerPalette} size={16} />
+            </div>
+            <span className="hidden sm:inline">Você</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={editor.isEditMode}
+            onClick={editor.handleToggleEditMode}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-3 ${
+              editor.isEditMode
+                ? 'border-accent bg-accent text-accent-ink shadow-xs'
+                : 'border-line bg-elevated text-fg hover:border-line-2 hover:bg-surface'
+            }`}
+            title={
+              editor.isEditMode
+                ? 'Sair do modo de edição do mapa (Esc)'
+                : 'Editar móveis, paredes e pisos do Autocenter'
+            }
+          >
+            <span aria-hidden="true">{editor.isEditMode ? '✓' : '🛠️'}</span>
+            <span>{editor.isEditMode ? 'Concluir' : 'Editar'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playKeyClickSound();
+              setMostrarCreditos(true);
+            }}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-elevated text-[12px] font-semibold text-fg-dim transition-colors hover:border-line-2 hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            title="Licenças e atribuição de sprites"
+            aria-label="Abrir créditos de sprites do Autocenter"
+          >
+            ©
+          </button>
         </div>
       </header>
 
       {/* Corpo Principal */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {false ? null : (
-          <>
-            {/* Backdrop mobile para fechar o Roster ao tocar fora */}
-            {mostrarRoster && (
-              <div
-                aria-hidden="true"
-                className="fixed inset-0 z-40 bg-black/50 md:hidden"
-                onClick={() => setMostrarRoster(false)}
-              />
-            )}
+        {/* Backdrop mobile para fechar o Roster ao tocar fora */}
+        {mostrarRoster && (
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-black/50 md:hidden"
+            onClick={() => setMostrarRoster(false)}
+          />
+        )}
 
-            {/* Mini-Roster Lateral de Clientes no Escritório */}
-            {mostrarRoster && (
-              <aside
-                aria-label={
-                  tema === 'autocenter'
-                    ? 'Lista de clientes no atendimento'
-                    : 'Lista de projetos e clientes nas mesas'
-                }
-                className="flex h-full w-72 shrink-0 flex-col border-r border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-76 max-md:shadow-2xl"
-              >
-                <div className="flex items-center justify-between border-b border-line bg-surface-2 px-3 py-2.5">
-                  <div>
-                    <span className="text-[11px] font-bold tracking-wider uppercase text-fg">
-                      {tema === 'autocenter'
-                        ? `🪑 No piso (${clientesVisiveis.length}/${capacidadeAssentosAutocenter})`
-                        : `🪑 Nas Mesas (${clientesVisiveis.length}/${TOTAL_MESAS_ESCRITORIO})`}
-                    </span>
-                    <div className="text-[11px] font-medium tabular-nums text-fg-dim">
-                      {tema === 'autocenter'
-                        ? `${contadores.mesasVazias} assentos livres`
-                        : `${contadores.mesasVazias} baias vazias no escritório`}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-pressed={expandirTodosContatos}
-                      onClick={() => setExpandirTodosContatos((v) => !v)}
-                      title="Expandir ou recolher contatos e DMs de todos os projetos"
-                      className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                        expandirTodosContatos
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-line bg-surface text-fg-dim hover:bg-elevated hover:text-fg'
+        {/* Mini-Roster Lateral de Clientes no Autocenter */}
+        {mostrarRoster && (
+          <aside
+            aria-label="Lista de clientes no atendimento"
+            className="flex h-full w-72 shrink-0 flex-col border-r border-line bg-surface max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-76 max-md:shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-line bg-surface-2 px-3 py-2.5">
+              <div>
+                <span className="text-[11px] font-bold tracking-wider uppercase text-fg">
+                  No piso ({clientesVisiveis.length})
+                </span>
+                <div className="text-[11px] font-medium tabular-nums text-fg-dim">
+                  {contadores.aguardando > 0
+                    ? `${contadores.aguardando} aguardando · ${contadores.mesasVazias} assentos livres`
+                    : `${contadores.mesasVazias} assentos livres`}
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-pressed={expandirTodosContatos}
+                  onClick={() => setExpandirTodosContatos((v) => !v)}
+                  title="Expandir ou recolher contatos e DMs"
+                  className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[10px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    expandirTodosContatos
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line bg-surface text-fg-dim hover:bg-elevated hover:text-fg'
+                  }`}
+                >
+                  <span aria-hidden="true">👥</span>
+                  <span>Contatos {expandirTodosContatos ? '▴' : '▾'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMostrarRoster(false)}
+                  aria-label="Fechar lista lateral"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-xs text-fg-dim hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:hidden"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 divide-y divide-line overflow-y-auto">
+              {clientesVisiveis.length === 0 && (
+                <div className="px-4 py-8 text-center text-xs text-fg-dim">
+                  Nenhum cliente corresponde ao filtro atual.
+                </div>
+              )}
+              {clientesVisiveis.map((c) => {
+                const id = getIdForSlug(c.canonico || c.slug);
+                const palette = paletteForSlug(c.canonico || c.slug);
+                const selecionado = selectedAgentId === id;
+                const m = agentMeta[id];
+                const contatos = c.contatosVinculados ?? [];
+                const dmsPendentes = c.dmsAguardando ?? 0;
+                const buscaAtiva = busca.trim().length > 0;
+                const zonaTexto = ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Recepção';
+                const aberto =
+                  expandedProjetos[c.slug] !== undefined
+                    ? expandedProjetos[c.slug]
+                    : expandirTodosContatos || selecionado || dmsPendentes > 0 || buscaAtiva;
+
+                const toggleProjeto = () => {
+                  if (selecionado) {
+                    handleSelectAgent(null);
+                    setCanalDrawerSelecionado(null);
+                  } else {
+                    handleSelectAgent(id, true);
+                    setCanalDrawerSelecionado(null);
+                    setExpandedProjetos((prev) => ({ ...prev, [c.slug]: true }));
+                  }
+                  if (typeof window !== 'undefined' && window.innerWidth < 860) {
+                    setMostrarRoster(false);
+                  }
+                };
+
+                return (
+                  <div key={c.slug} className="flex flex-col">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={selecionado}
+                      aria-label={`${c.nome}, ${zonaTexto}, ${
+                        c.aguardando
+                          ? `aguardando resposta ${c.waitingLabel ?? 'pendente'}`
+                          : dmsPendentes > 0
+                            ? `${dmsPendentes} DM aguardando`
+                            : 'em dia'
+                      }`}
+                      onClick={toggleProjeto}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          toggleProjeto();
+                        }
+                      }}
+                      className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                        selecionado
+                          ? 'bg-selected text-fg ring-1 ring-inset ring-accent/40'
+                          : 'hover:bg-surface-2'
                       }`}
                     >
-                      <span aria-hidden="true">👥</span>
-                      <span>Contatos {expandirTodosContatos ? '▴' : '▾'}</span>
+                      <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-[#161822]">
+                        <CharSprite charIndex={palette} size={24} />
+                        {selecionado && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full border border-surface bg-accent"
+                          />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              m?.pulse ? 'animate-pulse' : ''
+                            }`}
+                            style={{ background: m?.dotColor ?? '#22c55e' }}
+                          />
+                          <span className="truncate text-[12.5px] font-semibold text-fg">
+                            {c.nome}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] font-medium text-fg-dim">
+                          <span className="truncate">
+                            {zonaTexto}
+                            {c.aguardando && c.waitingLabel
+                              ? ` · ${c.waitingLabel}`
+                              : dmsPendentes > 0
+                                ? ` · ${dmsPendentes} DM pendente`
+                                : c.responsavelNome
+                                  ? ` · ${c.responsavelNome}`
+                                  : ' · Em dia'}
+                          </span>
+                          {c.msgsCliente30d > 0 && (
+                            <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-fg-dim">
+                              {c.msgsCliente30d}m
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {contatos.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={aberto}
+                          aria-label={`${
+                            aberto ? 'Recolher' : 'Expandir'
+                          } ${contatos.length} ${contatos.length === 1 ? 'contato' : 'contatos'} de ${c.nome}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedProjetos((prev) => ({
+                              ...prev,
+                              [c.slug]: !aberto,
+                            }));
+                          }}
+                          title="Mostrar/ocultar contatos e conversas fora do grupo"
+                          className={`inline-flex h-6 shrink-0 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                            dmsPendentes > 0
+                              ? 'border-danger/50 bg-danger-bg text-danger'
+                              : aberto
+                                ? 'border-line-2 bg-elevated text-fg'
+                                : 'border-line bg-surface-2 text-fg-dim hover:text-fg'
+                          }`}
+                        >
+                          <span aria-hidden="true">{dmsPendentes > 0 ? '💬' : '👥'}</span>
+                          <span className="font-mono">{contatos.length}</span>
+                          <span aria-hidden="true">{aberto ? '▴' : '▾'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        aria-label={`Caminhar até ${c.nome}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectAgent(id, true);
+                          handleWalkToAgent(id);
+                        }}
+                        title="Ir até o cliente com seu personagem"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                      >
+                        🚶
+                      </button>
+                    </div>
+
+                    {/* Dropdown de Contatos do Grupo + DMs Monitoradas */}
+                    {aberto && contatos.length > 0 && (
+                      <div className="border-t border-line bg-surface-2 pt-1 pr-2.5 pb-1.5 pl-6">
+                        {contatos.map((ct, cIdx) => {
+                          const ehUltimo = cIdx === contatos.length - 1;
+                          const temDm = Boolean(ct.dmSlug);
+                          const dmAtivaNoDrawer =
+                            selecionado &&
+                            temDm &&
+                            canalDrawerSelecionado !== null &&
+                            (ct.dmSlug === canalDrawerSelecionado ||
+                              ct.dmSlugs.includes(canalDrawerSelecionado));
+
+                          const selectContato = () => {
+                            handleSelectAgent(id, true);
+                            if (temDm && ct.dmSlug) {
+                              setCanalDrawerSelecionado(ct.dmSlug);
+                            } else {
+                              setCanalDrawerSelecionado(null);
+                            }
+                            if (typeof window !== 'undefined' && window.innerWidth < 860) {
+                              setMostrarRoster(false);
+                            }
+                          };
+
+                          return (
+                            <div
+                              key={ct.id}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Contato ${ct.nome} (${temDm ? 'DM' : 'Grupo'})`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                selectContato();
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  selectContato();
+                                }
+                              }}
+                              className={`group flex cursor-pointer flex-col rounded-md px-2 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                                dmAtivaNoDrawer
+                                  ? 'bg-selected font-semibold text-fg ring-1 ring-inset ring-accent/40'
+                                  : ct.aguardando
+                                    ? 'bg-danger-bg/60 text-fg hover:bg-danger-bg'
+                                    : 'text-fg-dim hover:bg-elevated hover:text-fg'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    aria-hidden="true"
+                                    className="font-mono text-[10px] text-fg-dim"
+                                  >
+                                    {ehUltimo ? '└─' : '├─'}
+                                  </span>
+                                  <span aria-hidden="true" className="shrink-0 text-[11px]">
+                                    {temDm ? '💬' : '👤'}
+                                  </span>
+                                  <span className="truncate font-semibold text-fg">
+                                    {ct.nome}
+                                  </span>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {ct.aguardando ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-danger/30 bg-danger-bg px-1.5 py-0.2 font-mono text-[9.5px] font-bold tabular-nums text-danger">
+                                      <span
+                                        aria-hidden="true"
+                                        className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
+                                      />
+                                      {ct.waitingLabel ?? 'DM'}
+                                    </span>
+                                  ) : temDm ? (
+                                    <span
+                                      className="rounded border border-line bg-surface px-1.5 py-0.2 font-mono text-[9.5px] font-medium tabular-nums text-fg-dim"
+                                      title={`Chat individual monitorado (${ct.dmSlug})`}
+                                    >
+                                      {ct.atividadeLabel
+                                        ? `DM · ${ct.atividadeLabel}`
+                                        : `DM · ${ct.mensagensDm}m`}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-medium text-fg-dim">
+                                      grupo
+                                    </span>
+                                  )}
+
+                                  {temDm && ct.dmSlug && (
+                                    <Link
+                                      href={`/g/${encodeURIComponent(ct.dmSlug)}`}
+                                      onClick={(e) => e.stopPropagation()}
+                                      aria-label={`Abrir conversa completa de ${ct.nome}`}
+                                      title={`Abrir conversa individual de ${ct.nome}`}
+                                      className="rounded px-1 text-[10px] font-semibold text-fg-dim hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                    >
+                                      ↗
+                                    </Link>
+                                  )}
+                                </div>
+                              </div>
+
+                              {temDm && ct.ultimaPreview && (
+                                <div className="mt-0.5 truncate pl-6 text-[10.5px] font-normal text-fg-dim">
+                                  {ct.ultimaPreview}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* Palco 2D Autocenter */}
+        <div
+          ref={containerRef}
+          className="relative min-w-0 flex-1 overflow-hidden bg-[#12131c]"
+        >
+          {!layoutReady ? (
+            <CenaLoaderEscritorio
+              progress={loadingProgress}
+              step={loadingStep}
+              totalProjetos={clientesVisiveis.length}
+            />
+          ) : (
+            <>
+              <OfficeCanvas
+                officeState={officeState}
+                onClick={handleSelectAgent}
+                isEditMode={editor.isEditMode}
+                editorState={editorState}
+                onEditorTileAction={editor.handleEditorTileAction}
+                onEditorEraseAction={editor.handleEditorEraseAction}
+                onEditorSelectionChange={editor.handleEditorSelectionChange}
+                onDeleteSelected={editor.handleDeleteSelected}
+                onRotateSelected={editor.handleRotateSelected}
+                onDragMove={editor.handleDragMove}
+                editorTick={editor.editorTick}
+                zoom={editor.zoom}
+                onZoomChange={editor.handleZoomChange}
+                panRef={editor.panRef}
+                faseIluminacao={faseIluminacao}
+                natalAtivo={natalAtivo}
+                temaRef={temaRef}
+                urgentAgentIdsRef={urgentAgentIdsRef}
+                typingAgentIdsRef={typingAgentIdsRef}
+              />
+
+              <AreaLabelsOverlay
+                officeState={officeState}
+                containerRef={containerRef}
+                zoom={editor.zoom}
+                panRef={editor.panRef}
+                visible={mostrarAreas && !editor.isEditMode}
+                tema={appliedTema}
+                zoneCounts={zoneCounts}
+              />
+
+              <AgentLabels
+                officeState={officeState}
+                agents={[...activeAgentIds, ATTENDANT_VENDAS_ID, ATTENDANT_FINANCEIRO_ID]}
+                agentMeta={{
+                  ...agentMeta,
+                  [ATTENDANT_VENDAS_ID]: { nome: 'Vendas', dotColor: '#3b82f6', atendente: true },
+                  [ATTENDANT_FINANCEIRO_ID]: {
+                    nome: 'Financeiro',
+                    dotColor: '#22c55e',
+                    atendente: true,
+                  },
+                }}
+                containerRef={containerRef}
+                zoom={editor.zoom}
+                panRef={editor.panRef}
+                subagentCharacters={emptySubagents}
+                onSelectAgent={(id) => handleSelectAgent(id)}
+                playerLabel="Você"
+              />
+
+              {!editor.isEditMode && (
+                <ZoneQuickNav
+                  zoneCounts={zoneCounts}
+                  onFocusZone={handleFocusZone}
+                  onFitAll={handleFitMap}
+                />
+              )}
+
+              <ZoomControls
+                zoom={editor.zoom}
+                onZoomChange={editor.handleZoomChange}
+                onCenterPlayer={handleCenterPlayer}
+                onFitMap={handleFitMap}
+              />
+
+              {/* Vignette suave */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'var(--pixel-vignette)',
+                  pointerEvents: 'none',
+                  zIndex: 38,
+                }}
+              />
+
+              {/* Barra Flutuante de Ações Rápidas (1-Click HUD) */}
+              {selectedEntry && selectedAgentId !== null && !editor.isEditMode && (
+                <QuickActionHud
+                  cliente={selectedEntry.cliente}
+                  palette={selectedEntry.palette}
+                  onWalkTo={() => handleWalkToAgent(selectedAgentId)}
+                  onClose={() => handleSelectAgent(null)}
+                />
+              )}
+
+              {/* Dica de Controles de Movimento (canto inferior esquerdo — recolhível e semântico) */}
+              {!editor.isEditMode && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 12,
+                    left: 12,
+                    zIndex: 45,
+                  }}
+                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#121420]/90 px-2.5 py-1.5 text-[10.5px] text-white/80 shadow-xl backdrop-blur-md sm:text-[11px]"
+                >
+                  {mostrarDicasTeclado ? (
+                    <>
+                      <span className="hidden items-center gap-1 sm:inline-flex">
+                        <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          WASD
+                        </kbd>
+                        <span>Andar</span>
+                        <span className="mx-0.5 text-white/30" aria-hidden="true">
+                          ·
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          Arrastar
+                        </kbd>
+                        <span>Câmera</span>
+                      </span>
+                      <span className="text-white/30" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                          Clique
+                        </kbd>
+                        <span>Abrir Ficha</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMostrarDicasTeclado(false)}
+                        aria-label="Ocultar legenda de controles"
+                        title="Ocultar legenda de controles"
+                        className="ml-1 flex h-5 w-5 items-center justify-center rounded text-white/50 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        ✕
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setMostrarDicasTeclado(true)}
+                      aria-label="Mostrar atalhos e controles do mapa"
+                      title="Mostrar controles do mapa"
+                      className="inline-flex items-center gap-1 px-1 py-0.5 font-semibold text-white/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                    >
+                      <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.2 font-mono text-[10px] text-white">
+                        ?
+                      </kbd>
+                      <span>Controles</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Barra Superior de Ações do Editor (Undo / Redo / Salvar / Restaurar Padrão) */}
+              {editor.isEditMode && (
+                <>
+                  <div
+                    role="toolbar"
+                    aria-label="Ações de edição do mapa"
+                    style={{
+                      position: 'absolute',
+                      top: 12,
+                      left: 12,
+                      zIndex: 'var(--pixel-controls-z)',
+                    }}
+                    className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#141624]/95 p-1.5 shadow-2xl backdrop-blur-md"
+                  >
+                    <button
+                      type="button"
+                      onClick={editor.handleUndo}
+                      disabled={editorState.undoStack.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:pointer-events-none disabled:opacity-35"
+                      title="Desfazer (Ctrl+Z)"
+                    >
+                      <span aria-hidden="true">↶</span>
+                      <span>Desfazer</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setMostrarRoster(false)}
-                      aria-label="Fechar lista lateral"
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-xs text-fg-dim hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:hidden"
+                      onClick={editor.handleRedo}
+                      disabled={editorState.redoStack.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:pointer-events-none disabled:opacity-35"
+                      title="Refazer (Ctrl+Y)"
                     >
-                      ✕
+                      <span aria-hidden="true">↷</span>
+                      <span>Refazer</span>
                     </button>
-                  </div>
-                </div>
-
-                <div className="flex-1 divide-y divide-line overflow-y-auto">
-                  {clientesVisiveis.map((c, idx) => {
-                    const id = getIdForSlug(tema === 'autocenter' ? c.canonico || c.slug : c.slug);
-                    const palette = paletteForSlug(c.slug);
-                    const selecionado = selectedAgentId === id;
-                    const m = agentMeta[id];
-                    const baiaNum = idx + 1;
-                    const contatos = c.contatosVinculados ?? [];
-                    const dmsPendentes = c.dmsAguardando ?? 0;
-                    const buscaAtiva = busca.trim().length > 0;
-                    const aberto =
-                      expandedProjetos[c.slug] !== undefined
-                        ? expandedProjetos[c.slug]
-                        : expandirTodosContatos || selecionado || dmsPendentes > 0 || buscaAtiva;
-
-                    const toggleProjeto = () => {
-                      if (selecionado) {
-                        handleSelectAgent(null);
-                        setCanalDrawerSelecionado(null);
-                      } else {
-                        handleSelectAgent(id);
-                        setCanalDrawerSelecionado(null);
-                        setExpandedProjetos((prev) => ({ ...prev, [c.slug]: true }));
-                      }
-                      if (typeof window !== 'undefined' && window.innerWidth < 860) {
-                        setMostrarRoster(false);
-                      }
-                    };
-
-                    return (
-                      <div key={c.slug} className="flex flex-col">
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          aria-pressed={selecionado}
-                          aria-label={`${c.nome}, ${
-                            tema === 'autocenter'
-                              ? ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento'
-                              : `Baia #${baiaNum}`
-                          }, ${
-                            c.aguardando
-                              ? `aguardando resposta ${c.waitingLabel ?? 'pendente'}`
-                              : dmsPendentes > 0
-                                ? `${dmsPendentes} DM aguardando`
-                                : 'em dia'
-                          }`}
-                          onClick={toggleProjeto}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              toggleProjeto();
-                            }
-                          }}
-                          className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
-                            selecionado
-                              ? 'bg-selected text-fg ring-1 ring-inset ring-accent/40'
-                              : 'hover:bg-surface-2'
-                          }`}
-                        >
-                          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-[#161822]">
-                            <CharSprite charIndex={palette} size={24} />
-                            {selecionado && (
-                              <span
-                                aria-hidden="true"
-                                className="absolute -top-1 -left-1 h-2.5 w-2.5 rounded-full border border-surface bg-accent"
-                              />
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                aria-hidden="true"
-                                className={`h-2 w-2 shrink-0 rounded-full ${
-                                  m?.pulse ? 'animate-pulse' : ''
-                                }`}
-                                style={{ background: m?.dotColor ?? '#22c55e' }}
-                              />
-                              <span className="truncate text-[12.5px] font-semibold text-fg">
-                                {c.nome}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] font-medium text-fg-dim">
-                              <span className="truncate">
-                                {tema === 'autocenter'
-                                  ? `${ZONA_ROTULO[c.zonaAutocenter ?? ''] ?? 'Atendimento'} · `
-                                  : `Baia #${baiaNum} · `}
-                                {c.aguardando && c.waitingLabel
-                                  ? `Sem resposta (${c.waitingLabel})`
-                                  : dmsPendentes > 0
-                                    ? `🔴 ${dmsPendentes} DM sem resposta`
-                                    : c.repoNome
-                                      ? c.repoNome
-                                      : 'Em dev'}
-                              </span>
-                              {c.msgsCliente30d > 0 && (
-                                <span className="shrink-0 font-mono text-[10.5px] font-semibold tabular-nums text-fg-dim">
-                                  {c.msgsCliente30d}m
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {contatos.length > 0 && (
-                            <button
-                              type="button"
-                              aria-expanded={aberto}
-                              aria-label={`${
-                                aberto ? 'Recolher' : 'Expandir'
-                              } ${contatos.length} ${contatos.length === 1 ? 'contato' : 'contatos'} de ${c.nome}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setExpandedProjetos((prev) => ({
-                                  ...prev,
-                                  [c.slug]: !aberto,
-                                }));
-                              }}
-                              title="Mostrar/ocultar contatos e conversas fora do grupo"
-                              className={`inline-flex h-6 shrink-0 items-center gap-0.5 rounded border px-1.5 text-[10px] font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                                dmsPendentes > 0
-                                  ? 'border-danger/50 bg-danger-bg text-danger'
-                                  : aberto
-                                    ? 'border-line-2 bg-elevated text-fg'
-                                    : 'border-line bg-surface-2 text-fg-dim hover:text-fg'
-                              }`}
-                            >
-                              <span aria-hidden="true">{dmsPendentes > 0 ? '💬' : '👥'}</span>
-                              <span className="font-mono">{contatos.length}</span>
-                              <span aria-hidden="true">{aberto ? '▴' : '▾'}</span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            aria-label={`Caminhar até a mesa de ${c.nome}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectAgent(id);
-                              handleWalkToAgent(id);
-                            }}
-                            title="Ir até a mesa com seu personagem"
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-xs text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                          >
-                            🚶
-                          </button>
-                        </div>
-
-                        {/* Dropdown de Contatos do Grupo + DMs Monitoradas */}
-                        {aberto && contatos.length > 0 && (
-                          <div className="border-t border-line bg-surface-2 pt-1 pr-2.5 pb-1.5 pl-6">
-                            {contatos.map((ct, cIdx) => {
-                              const ehUltimo = cIdx === contatos.length - 1;
-                              const temDm = Boolean(ct.dmSlug);
-                              const dmAtivaNoDrawer =
-                                selecionado &&
-                                temDm &&
-                                canalDrawerSelecionado !== null &&
-                                (ct.dmSlug === canalDrawerSelecionado ||
-                                  ct.dmSlugs.includes(canalDrawerSelecionado));
-
-                              const selectContato = () => {
-                                handleSelectAgent(id);
-                                if (temDm && ct.dmSlug) {
-                                  setCanalDrawerSelecionado(ct.dmSlug);
-                                } else {
-                                  setCanalDrawerSelecionado(null);
-                                }
-                                if (typeof window !== 'undefined' && window.innerWidth < 860) {
-                                  setMostrarRoster(false);
-                                }
-                              };
-
-                              return (
-                                <div
-                                  key={ct.id}
-                                  role="button"
-                                  tabIndex={0}
-                                  aria-label={`Contato ${ct.nome} (${temDm ? 'DM' : 'Grupo'})`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    selectContato();
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      selectContato();
-                                    }
-                                  }}
-                                  className={`group flex cursor-pointer flex-col rounded-md px-2 py-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                                    dmAtivaNoDrawer
-                                      ? 'bg-selected font-semibold text-fg ring-1 ring-inset ring-accent/40'
-                                      : ct.aguardando
-                                        ? 'bg-danger-bg/60 text-fg hover:bg-danger-bg'
-                                        : 'text-fg-dim hover:bg-elevated hover:text-fg'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between gap-1.5">
-                                    <div className="flex min-w-0 items-center gap-1.5">
-                                      <span
-                                        aria-hidden="true"
-                                        className="font-mono text-[10px] text-fg-dim"
-                                      >
-                                        {ehUltimo ? '└─' : '├─'}
-                                      </span>
-                                      <span aria-hidden="true" className="shrink-0 text-[11px]">
-                                        {temDm ? '💬' : '👤'}
-                                      </span>
-                                      <span className="truncate font-semibold text-fg">
-                                        {ct.nome}
-                                      </span>
-                                    </div>
-
-                                    <div className="flex shrink-0 items-center gap-1">
-                                      {ct.aguardando ? (
-                                        <span className="inline-flex items-center gap-1 rounded border border-danger/30 bg-danger-bg px-1.5 py-0.2 font-mono text-[9.5px] font-bold tabular-nums text-danger">
-                                          <span
-                                            aria-hidden="true"
-                                            className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500"
-                                          />
-                                          {ct.waitingLabel ?? 'DM'}
-                                        </span>
-                                      ) : temDm ? (
-                                        <span
-                                          className="rounded border border-line bg-surface px-1.5 py-0.2 font-mono text-[9.5px] font-medium tabular-nums text-fg-dim"
-                                          title={`Chat individual monitorado (${ct.dmSlug})`}
-                                        >
-                                          {ct.atividadeLabel
-                                            ? `DM · ${ct.atividadeLabel}`
-                                            : `DM · ${ct.mensagensDm}m`}
-                                        </span>
-                                      ) : (
-                                        <span className="text-[10px] font-medium text-fg-dim">
-                                          grupo
-                                        </span>
-                                      )}
-
-                                      {temDm && ct.dmSlug && (
-                                        <Link
-                                          href={`/g/${encodeURIComponent(ct.dmSlug)}`}
-                                          onClick={(e) => e.stopPropagation()}
-                                          aria-label={`Abrir conversa completa de ${ct.nome}`}
-                                          title={`Abrir conversa individual de ${ct.nome}`}
-                                          className="rounded px-1 text-[10px] font-semibold text-fg-dim hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                        >
-                                          ↗
-                                        </Link>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {temDm && ct.ultimaPreview && (
-                                    <div className="mt-0.5 truncate pl-6 text-[10.5px] font-normal text-fg-dim">
-                                      {ct.ultimaPreview}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {/* Seção de Projetos Pausados / Fora de Desenvolvimento (Mesas Vazias) */}
-                  {tema !== 'autocenter' && escopo === 'em_dev' && clientesPausados.length > 0 && (
-                    <div className="bg-surface-2">
-                      <button
-                        type="button"
-                        aria-expanded={mostrarPausados}
-                        onClick={() => setMostrarPausados((v) => !v)}
-                        className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] font-bold tracking-wider uppercase text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                      >
-                        <span>
-                          💤 Fora de Dev / Mesa Vazia ({clientesPausados.length})
-                        </span>
-                        <span aria-hidden="true">{mostrarPausados ? '▾' : '▸'}</span>
-                      </button>
-
-                      {mostrarPausados && (
-                        <div className="divide-y divide-line border-t border-line">
-                          {clientesPausados.map((c) => {
-                            const id = getIdForSlug(c.slug);
-                            const selecionado = selectedAgentId === id;
-                            return (
-                              <div
-                                key={c.slug}
-                                role="button"
-                                tabIndex={0}
-                                aria-pressed={selecionado}
-                                onClick={() => handleSelectAgent(selecionado ? null : id)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    handleSelectAgent(selecionado ? null : id);
-                                  }
-                                }}
-                                className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
-                                  selecionado
-                                    ? 'bg-selected text-fg ring-1 ring-inset ring-accent/40'
-                                    : 'text-fg-dim hover:bg-elevated hover:text-fg'
-                                }`}
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate font-semibold text-fg">{c.nome}</div>
-                                  <div className="truncate text-[10.5px] text-fg-dim">
-                                    Mesa vazia · {c.repoNome ?? '0 msgs (30d)'}
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleToggleMesa(c.slug, 'ocupar_mesa');
-                                  }}
-                                  className="shrink-0 rounded border border-ok/40 bg-ok-bg px-2 py-0.5 text-[10px] font-semibold text-ok transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                                  title="Colocar este projeto em uma mesa do escritório"
-                                >
-                                  + Mesa
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </aside>
-            )}
-
-            {/* Palco 2D Pixel Office */}
-            <div
-              ref={containerRef}
-              className="relative min-w-0 flex-1 overflow-hidden bg-[#12131c]"
-            >
-              {!layoutReady ? (
-                <CenaLoaderEscritorio
-                  progress={loadingProgress}
-                  step={loadingStep}
-                  totalProjetos={clientesVisiveis.length}
-                />
-              ) : (
-                <>
-                  <OfficeCanvas
-                    officeState={officeState}
-                    onClick={handleSelectAgent}
-                    isEditMode={editor.isEditMode}
-                    editorState={editorState}
-                    onEditorTileAction={editor.handleEditorTileAction}
-                    onEditorEraseAction={editor.handleEditorEraseAction}
-                    onEditorSelectionChange={editor.handleEditorSelectionChange}
-                    onDeleteSelected={editor.handleDeleteSelected}
-                    onRotateSelected={editor.handleRotateSelected}
-                    onDragMove={editor.handleDragMove}
-                    editorTick={editor.editorTick}
-                    zoom={editor.zoom}
-                    onZoomChange={editor.handleZoomChange}
-                    panRef={editor.panRef}
-                    faseIluminacao={faseIluminacao}
-                    natalAtivo={natalAtivo}
-                    temaRef={temaRef}
-                  />
-
-                  <AreaLabelsOverlay
-                    officeState={officeState}
-                    containerRef={containerRef}
-                    zoom={editor.zoom}
-                    panRef={editor.panRef}
-                    visible={mostrarAreas && !editor.isEditMode}
-                    tema={appliedTema}
-                  />
-
-                  <AgentLabels
-                    officeState={officeState}
-                    agents={
-                      appliedTema === 'autocenter'
-                        ? [...activeAgentIds, ATTENDANT_VENDAS_ID, ATTENDANT_FINANCEIRO_ID]
-                        : activeAgentIds
-                    }
-                    agentMeta={
-                      appliedTema === 'autocenter'
-                        ? {
-                            ...agentMeta,
-                            [ATTENDANT_VENDAS_ID]: { nome: 'Vendas', dotColor: '#3b82f6' },
-                            [ATTENDANT_FINANCEIRO_ID]: { nome: 'Financeiro', dotColor: '#22c55e' },
-                          }
-                        : agentMeta
-                    }
-                    containerRef={containerRef}
-                    zoom={editor.zoom}
-                    panRef={editor.panRef}
-                    subagentCharacters={emptySubagents}
-                    onSelectAgent={(id) => handleSelectAgent(id)}
-                    playerLabel="Você"
-                  />
-
-                  <ChatBubblesOverlay
-                    officeState={officeState}
-                    bubbles={chatBubbles}
-                    containerRef={containerRef}
-                    zoom={editor.zoom}
-                    panRef={editor.panRef}
-                    visible={mostrarBaloes && !editor.isEditMode}
-                    onSelectAgent={(id) => handleSelectAgent(id)}
-                  />
-
-                  <ZoomControls
-                    zoom={editor.zoom}
-                    onZoomChange={editor.handleZoomChange}
-                    onCenterPlayer={handleCenterPlayer}
-                  />
-
-                  {/* Vignette suave */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background: 'var(--pixel-vignette)',
-                      pointerEvents: 'none',
-                      zIndex: 38,
-                    }}
-                  />
-
-                  <ToolOverlay
-                    officeState={officeState}
-                    agents={activeAgentIds}
-                    agentTools={agentTools}
-                    subagentCharacters={emptySubagents}
-                    containerRef={containerRef}
-                    zoom={editor.zoom}
-                    panRef={editor.panRef}
-                    onCloseAgent={() => {}}
-                    onWalkTo={handleWalkToAgent}
-                  />
-
-                  {/* Barra Flutuante de Ações Rápidas (1-Click HUD) */}
-                  {selectedEntry && selectedAgentId !== null && !editor.isEditMode && (
-                    <QuickActionHud
-                      cliente={selectedEntry.cliente}
-                      palette={selectedEntry.palette}
-                      baiaIndex={selectedEntry.baiaIndex}
-                      onWalkTo={() => handleWalkToAgent(selectedAgentId)}
-                      onClose={() => handleSelectAgent(null)}
-                    />
-                  )}
-
-                  {/* Dica de Controles de Movimento (canto inferior esquerdo — recolhível e semântico) */}
-                  {!editor.isEditMode && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        bottom: 12,
-                        left: 12,
-                        zIndex: 45,
-                      }}
-                      className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#121420]/90 px-2.5 py-1.5 text-[10.5px] text-white/80 shadow-xl backdrop-blur-md sm:text-[11px]"
+                    <div className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={editor.handleSave}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 text-xs font-semibold text-white shadow transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
                     >
-                      {mostrarDicasTeclado ? (
-                        <>
-                          <span className="hidden items-center gap-1 sm:inline-flex">
-                            <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                              WASD
-                            </kbd>
-                            <span>Andar</span>
-                            <span className="mx-0.5 text-white/30" aria-hidden="true">
-                              ·
-                            </span>
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                              Arrastar
-                            </kbd>
-                            <span>Câmera</span>
-                          </span>
-                          <span className="text-white/30" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                              Clique
-                            </kbd>
-                            <span>Andar / Abrir Ficha</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setMostrarDicasTeclado(false)}
-                            aria-label="Ocultar legenda de controles"
-                            title="Ocultar legenda de controles"
-                            className="ml-1 flex h-5 w-5 items-center justify-center rounded text-white/50 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                          >
-                            ✕
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setMostrarDicasTeclado(true)}
-                          aria-label="Mostrar atalhos e controles do mapa"
-                          title="Mostrar controles do mapa"
-                          className="inline-flex items-center gap-1 px-1 py-0.5 font-semibold text-white/80 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                        >
-                          <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.2 font-mono text-[10px] text-white">
-                            ?
-                          </kbd>
-                          <span>Controles</span>
-                        </button>
-                      )}
-                    </div>
-                  )}
+                      <span aria-hidden="true">💾</span>
+                      <span>Salvar Mapa</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetDefaultMap}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      title="Restaurar mapa original de fábrica"
+                    >
+                      <span aria-hidden="true">↺</span>
+                      <span>Restaurar Padrão</span>
+                    </button>
+                    {showRotateHint && (
+                      <span className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 text-xs text-amber-200">
+                        <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
+                          R
+                        </kbd>{' '}
+                        girar ·{' '}
+                        <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
+                          T
+                        </kbd>{' '}
+                        estado ·{' '}
+                        <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
+                          Del
+                        </kbd>{' '}
+                        remover
+                      </span>
+                    )}
+                  </div>
 
-                  {/* Barra Superior de Ações do Editor (Undo / Redo / Salvar / Restaurar Padrão) */}
-                  {editor.isEditMode && (
-                    <>
-                      <div
-                        role="toolbar"
-                        aria-label="Ações de edição do mapa"
-                        style={{
-                          position: 'absolute',
-                          top: 12,
-                          left: 12,
-                          zIndex: 'var(--pixel-controls-z)',
-                        }}
-                        className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#141624]/95 p-1.5 shadow-2xl backdrop-blur-md"
-                      >
-                        <button
-                          type="button"
-                          onClick={editor.handleUndo}
-                          disabled={editorState.undoStack.length === 0}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:pointer-events-none disabled:opacity-35"
-                          title="Desfazer (Ctrl+Z)"
-                        >
-                          <span aria-hidden="true">↶</span>
-                          <span>Desfazer</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={editor.handleRedo}
-                          disabled={editorState.redoStack.length === 0}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:pointer-events-none disabled:opacity-35"
-                          title="Refazer (Ctrl+Y)"
-                        >
-                          <span aria-hidden="true">↷</span>
-                          <span>Refazer</span>
-                        </button>
-                        <div className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
-                        <button
-                          type="button"
-                          onClick={editor.handleSave}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-600 px-3 text-xs font-semibold text-white shadow transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-                        >
-                          <span aria-hidden="true">💾</span>
-                          <span>Salvar Mapa</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleResetDefaultMap}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-                          title="Restaurar mapa original de fábrica"
-                        >
-                          <span aria-hidden="true">↺</span>
-                          <span>Restaurar Padrão</span>
-                        </button>
-                        {showRotateHint && (
-                          <span className="ml-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 text-xs text-amber-200">
-                            <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
-                              R
-                            </kbd>{' '}
-                            girar ·{' '}
-                            <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
-                              T
-                            </kbd>{' '}
-                            estado ·{' '}
-                            <kbd className="rounded border border-amber-400/40 bg-amber-500/20 px-1 font-mono text-[10px] font-bold">
-                              Del
-                            </kbd>{' '}
-                            remover
-                          </span>
-                        )}
-                      </div>
-
-                      <EditorToolbar
-                        activeTool={editorState.activeTool}
-                        selectedTileType={editorState.selectedTileType}
-                        selectedFurnitureType={editorState.selectedFurnitureType}
-                        selectedFurnitureUid={editorState.selectedFurnitureUid}
-                        selectedFurnitureColor={selectedFurnitureColor}
-                        floorColor={editorState.floorColor}
-                        wallColor={editorState.wallColor}
-                        onToolChange={editor.handleToolChange}
-                        onTileTypeChange={editor.handleTileTypeChange}
-                        onFloorColorChange={editor.handleFloorColorChange}
-                        onWallColorChange={editor.handleWallColorChange}
-                        onSelectedFurnitureColorChange={editor.handleSelectedFurnitureColorChange}
-                        onFurnitureTypeChange={editor.handleFurnitureTypeChange}
-                        loadedAssets={loadedAssets}
-                      />
-                    </>
-                  )}
+                  <EditorToolbar
+                    activeTool={editorState.activeTool}
+                    selectedTileType={editorState.selectedTileType}
+                    selectedFurnitureType={editorState.selectedFurnitureType}
+                    selectedFurnitureUid={editorState.selectedFurnitureUid}
+                    selectedFurnitureColor={selectedFurnitureColor}
+                    floorColor={editorState.floorColor}
+                    wallColor={editorState.wallColor}
+                    onToolChange={editor.handleToolChange}
+                    onTileTypeChange={editor.handleTileTypeChange}
+                    onFloorColorChange={editor.handleFloorColorChange}
+                    onWallColorChange={editor.handleWallColorChange}
+                    onSelectedFurnitureColorChange={editor.handleSelectedFurnitureColorChange}
+                    onFurnitureTypeChange={editor.handleFurnitureTypeChange}
+                    loadedAssets={loadedAssets}
+                  />
                 </>
               )}
-            </div>
-          </>
-        )}
+            </>
+          )}
+        </div>
 
         {/* Gaveta Lateral do Cliente Selecionado */}
         {selectedEntry && selectedAgentId !== null && (
@@ -2425,17 +1924,11 @@ export function EscritorioView({
             presenca={presencas[selectedEntry.cliente.slug]}
             autonomo={autonomo[selectedEntry.cliente.slug]}
             notaInicial={notas[selectedEntry.cliente.slug] ?? ''}
-            seatLabel={
-              tema === 'autocenter'
-                ? `${ZONA_ROTULO[selectedEntry.cliente.zonaAutocenter ?? ''] ?? 'Atendimento'}${
-                    selectedEntry.cliente.responsavelNome
-                      ? ` · ${selectedEntry.cliente.responsavelNome}`
-                      : ''
-                  }`
-                : selectedEntry.baiaIndex > 0
-                  ? `Baia #${selectedEntry.baiaIndex} · Sentado em sua mesa de desenvolvimento`
-                  : 'Fora de desenvolvimento · Mesa vazia'
-            }
+            seatLabel={`${ZONA_ROTULO[selectedEntry.cliente.zonaAutocenter ?? ''] ?? 'Recepção'}${
+              selectedEntry.cliente.responsavelNome
+                ? ` · ${selectedEntry.cliente.responsavelNome}`
+                : ''
+            }`}
             canalSelecionado={canalDrawerSelecionado}
             onSelectCanal={setCanalDrawerSelecionado}
             dmsDisponiveis={dmsDisponiveis}
@@ -2444,7 +1937,6 @@ export function EscritorioView({
               setCanalDrawerSelecionado(null);
             }}
             onWalkTo={() => {
-              if (aba !== 'mapa') setAba('mapa');
               handleWalkToAgent(selectedAgentId);
             }}
             onRefreshEstado={refreshEstado}

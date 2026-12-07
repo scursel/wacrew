@@ -13,9 +13,15 @@ interface ZoomControlsProps {
   zoom: number;
   onZoomChange: (zoom: number) => void;
   onCenterPlayer?: () => void;
+  onFitMap?: () => void;
 }
 
-export function ZoomControls({ zoom, onZoomChange, onCenterPlayer }: ZoomControlsProps) {
+export function ZoomControls({
+  zoom,
+  onZoomChange,
+  onCenterPlayer,
+  onFitMap,
+}: ZoomControlsProps) {
   const [showLevel, setShowLevel] = useState(false);
   const [fadeOut, setFadeOut] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,22 +153,57 @@ export function ZoomControls({ zoom, onZoomChange, onCenterPlayer }: ZoomControl
           </svg>
         </button>
 
-        {onCenterPlayer && (
-          <>
-            <div className="my-0.5 h-px w-5 bg-white/15" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={onCenterPlayer}
-              aria-label="Centralizar câmera no seu personagem"
-              title="Centralizar câmera em Você"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-blue-300 transition-colors hover:bg-blue-500/20 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-95"
+        {(onFitMap || onCenterPlayer) && (
+          <div className="my-0.5 h-px w-5 bg-white/15" aria-hidden="true" />
+        )}
+
+        {onFitMap && (
+          <button
+            type="button"
+            onClick={onFitMap}
+            aria-label="Enquadrar planta completa do Autocenter"
+            title="Ver planta completa"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-95"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.1"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-              </svg>
-            </button>
-          </>
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+            </svg>
+          </button>
+        )}
+
+        {onCenterPlayer && (
+          <button
+            type="button"
+            onClick={onCenterPlayer}
+            aria-label="Centralizar câmera no seu personagem"
+            title="Centralizar câmera em Você"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-blue-300 transition-colors hover:bg-blue-500/20 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-95"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+            </svg>
+          </button>
         )}
       </div>
     </>

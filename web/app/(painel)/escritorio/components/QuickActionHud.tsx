@@ -4,10 +4,17 @@ import { useState } from 'react';
 import type { ClienteEscritorio } from '@/lib/escritorio-estado';
 import { CharSprite } from './CharSprite';
 
+const ZONA_ROTULO: Record<string, string> = {
+  recepcao: 'Recepção',
+  vendas: 'Vendas',
+  financeiro: 'Financeiro',
+  outros: 'Outros',
+  saindo: 'Saindo',
+};
+
 interface QuickActionHudProps {
   cliente: ClienteEscritorio;
   palette: number;
-  baiaIndex: number;
   onWalkTo: () => void;
   onClose: () => void;
 }
@@ -15,7 +22,6 @@ interface QuickActionHudProps {
 export function QuickActionHud({
   cliente,
   palette,
-  baiaIndex,
   onWalkTo,
   onClose,
 }: QuickActionHudProps) {
@@ -31,10 +37,13 @@ export function QuickActionHud({
       ? `https://wa.me/${telefoneLimpo}`
       : 'https://web.whatsapp.com/';
 
+  const zonaLabel = ZONA_ROTULO[cliente.zonaAutocenter ?? ''] ?? 'Recepção';
+
   const handleCopiarDados = async () => {
     const dados = [
       `Cliente: ${cliente.nome}`,
-      `Slug: ${cliente.slug}`,
+      `Setor: ${zonaLabel}`,
+      cliente.responsavelNome ? `Atendente: ${cliente.responsavelNome}` : null,
       primeiroContatoComDm ? `Contato: ${primeiroContatoComDm.nome}` : null,
     ]
       .filter(Boolean)
@@ -59,7 +68,7 @@ export function QuickActionHud({
       aria-label={`Ações rápidas para ${cliente.nome}`}
       style={{
         position: 'absolute',
-        bottom: 20,
+        bottom: 18,
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 50,
@@ -67,11 +76,11 @@ export function QuickActionHud({
       className="flex max-w-[94vw] items-center gap-2 rounded-2xl border border-white/15 bg-[#121420]/95 px-3 py-2 shadow-2xl backdrop-blur-md sm:gap-3 sm:px-4 sm:py-2.5"
     >
       {/* Sprite do NPC + Info Básica */}
-      <div className="flex items-center gap-2.5 border-r border-white/10 pr-2.5 sm:pr-3.5">
+      <div className="flex min-w-0 items-center gap-2.5 border-r border-white/10 pr-2.5 sm:pr-3.5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#1c1f30]">
           <CharSprite charIndex={palette} size={28} />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 max-w-[220px] sm:max-w-[280px]">
           <div className="flex items-center gap-1.5">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${
@@ -84,9 +93,10 @@ export function QuickActionHud({
             </span>
           </div>
           <span className="block truncate text-[10.5px] font-medium text-white/65">
-            {baiaIndex > 0 ? `Baia #${baiaIndex}` : 'Lounge'} ·{' '}
+            {zonaLabel}
+            {cliente.responsavelNome ? ` · ${cliente.responsavelNome}` : ''} ·{' '}
             {cliente.aguardando
-              ? `${isCritico ? 'Crítico' : 'Sem resposta'} (${cliente.waitingLabel ?? 'pendente'})`
+              ? `${isCritico ? 'Crítico' : 'Aguardando'} (${cliente.waitingLabel ?? 'pendente'})`
               : dmsPendentes > 0
                 ? `${dmsPendentes} DM sem resposta`
                 : 'Em dia'}
@@ -113,24 +123,24 @@ export function QuickActionHud({
         <button
           type="button"
           onClick={handleCopiarDados}
-          aria-label="Copiar resumo do projeto e contatos"
-          title="Copiar resumo do projeto e contatos"
+          aria-label="Copiar resumo do atendimento"
+          title="Copiar resumo do atendimento"
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-[0.98] sm:text-xs"
         >
           <span aria-hidden="true">{copiado ? '✓' : '📋'}</span>
           <span className="hidden sm:inline">{copiado ? 'Copiado!' : 'Copiar'}</span>
         </button>
 
-        {/* Ir até a mesa com seu personagem */}
+        {/* Ir até o cliente com seu personagem */}
         <button
           type="button"
           onClick={onWalkTo}
-          aria-label={`Caminhar até a mesa de ${cliente.nome}`}
-          title="Caminhar até a mesa do cliente"
+          aria-label={`Caminhar até ${cliente.nome}`}
+          title="Caminhar até o cliente"
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/12 bg-white/5 px-2.5 text-[11px] font-medium text-white/85 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 active:scale-[0.98] sm:text-xs"
         >
           <span aria-hidden="true">🚶</span>
-          <span className="hidden lg:inline">Ir à Mesa</span>
+          <span className="hidden lg:inline">Ir até lá</span>
         </button>
 
         {/* Fechar HUD */}

@@ -109,6 +109,11 @@ interface ZDrawable {
   draw: (ctx: CanvasRenderingContext2D) => void;
 }
 
+export interface CharacterStatusHighlights {
+  urgentIds?: ReadonlySet<number>;
+  typingIds?: ReadonlySet<number>;
+}
+
 export function renderScene(
   ctx: CanvasRenderingContext2D,
   furniture: FurnitureInstance[],
@@ -119,8 +124,10 @@ export function renderScene(
   selectedAgentId: number | null,
   hoveredAgentId: number | null,
   ambient?: SnapshotAmbientAutocenter | null,
+  statusHighlights?: CharacterStatusHighlights,
 ): void {
   const drawables: ZDrawable[] = [];
+  const nowSec = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
 
   // Furniture
   for (const f of furniture) {
@@ -142,11 +149,12 @@ export function renderScene(
     const cached = getCachedSprite(spriteData, zoom);
     // Sitting offset: shift character down when seated so they visually sit in the chair
     const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
+    const jumpOffset = offsetPuloPx(ch);
     // Anchor at bottom-center of character — round to integer device pixels.
     // Reaction jump only shifts the drawing, never the tile position.
     const drawX = Math.round(offsetX + ch.x * zoom - cached.width / 2);
     const drawY = Math.round(
-      offsetY + (ch.y + sittingOffset + offsetPuloPx(ch)) * zoom - cached.height,
+      offsetY + (ch.y + sittingOffset + jumpOffset) * zoom - cached.height,
     );
 
     // Sort characters by bottom of their tile (not center) so they render
@@ -169,9 +177,78 @@ export function renderScene(
       continue;
     }
 
-    // White outline: full opacity for selected, 50% for hover
     const isSelected = selectedAgentId !== null && ch.id === selectedAgentId;
     const isHovered = hoveredAgentId !== null && ch.id === hoveredAgentId;
+    const isUrgent = Boolean(statusHighlights?.urgentIds?.has(ch.id));
+    const isTyping = Boolean(statusHighlights?.typingIds?.has(ch.id));
+    const isPlayer = ch.isPlayerControlled;
+
+    // Ground contact shadow + subtle underfoot status/selection ring (keeps heads clean)
+    const footX = Math.round(offsetX + ch.x * zoom);
+    const footY = Math.round(offsetY + (ch.y + sittingOffset - 1) * zoom);
+    const jumpScale = Math.max(0.7, 1 + jumpOffset / 18);
+    drawables.push({
+      zY: charZY - OUTLINE_Z_SORT_OFFSET * 2,
+      draw: (c) => {
+        c.save();
+        // Soft grounded contact shadow
+        c.fillStyle = 'rgba(12, 16, 28, 0.28)';
+        c.beginPath();
+        c.ellipse(footX, footY, 5.4 * zoom * jumpScale, 2.3 * zoom * jumpScale, 0, 0, Math.PI * 2);
+        c.fill();
+
+        // Status / focus ring around feet
+        if (isSelected || isHovered || isUrgent || isTyping || isPlayer) {
+          const pulse = 0.55 + 0.45 * Math.sin(nowSec * 3.8 + ch.id * 0.7);
+          const rx = (isSelected ? 7.8 : 7.0) * zoom;
+          const ry = (isSelected ? 3.5 : 3.1) * zoom;
+          c.lineWidth = Math.max(1, (isSelected ? 1.5 : 1.1) * zoom * 0.75);
+          if (isSelected) {
+            c.strokeStyle = 'rgba(96, 165, 250, 0.95)';
+            c.fillStyle = 'rgba(59, 130, 246, 0.16)';
+          } else if (isTyping) {
+            c.strokeStyle = `rgba(96, 165, 250, ${0.45 + 0.45 * pulse})`;
+            c.fillStyle = `rgba(59, 130, 246, ${0.08 + 0.08 * pulse})`;
+          } else if (isUrgent) {
+            c.strokeStyle = `rgba(248, 113, 113, ${0.42 + 0.45 * pulse})`;
+            c.fillStyle = `rgba(239, 68, 68, ${0.08 + 0.1 * pulse})`;
+          } else if (isHovered) {
+            c.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+            c.fillStyle = 'rgba(255, 255, 255, 0.08)';
+          } else {
+            c.strokeStyle = 'rgba(96, 165, 250, 0.5)';
+            c.fillStyle = 'rgba(96, 165, 250, 0.1)';
+          }
+          c.beginPath();
+          c.ellipse(footX, footY, rx, ry, 0, 0, Math.PI * 2);
+          c.fill();
+          c.stroke();
+        }
+
+        // Expanding ripple when a fresh live message arrives (keeps above-head space clean)
+        if (ch.reacaoMensagem) {
+          const progress = Math.min(1, ch.reacaoMensagem.timer / REACAO_ALERTA_DURATION_SEC);
+          const wave = (progress * 2) % 1;
+          const rippleAlpha = (1 - wave) * (1 - progress * 0.5) * 0.75;
+          c.strokeStyle = `rgba(248, 113, 113, ${rippleAlpha})`;
+          c.lineWidth = Math.max(1, zoom * 0.8);
+          c.beginPath();
+          c.ellipse(
+            footX,
+            footY,
+            (6 + wave * 10) * zoom,
+            (2.8 + wave * 4.5) * zoom,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          c.stroke();
+        }
+        c.restore();
+      },
+    });
+
+    // White outline: full opacity for selected, 50% for hover
     if (isSelected || isHovered) {
       const outlineAlpha = isSelected ? SELECTED_OUTLINE_ALPHA : HOVERED_OUTLINE_ALPHA;
       const outlineData = getOutlineSprite(spriteData);
@@ -547,13 +624,15 @@ export function renderLighting(
     ctx.fill();
   }
 
-  // Focal ambient lights in the office: Recepção, Lounge / Café, Sala Reuniões e Alas
+  // Focal ambient lights in the Autocenter: Recepção, Vendas, Peças, Financeiro, Oficina & Corredor
   const focalLights = [
-    { col: 24, row: 3.5, rad: 45, r: 254, g: 240, b: 138, a: 0.22 }, // Recepção Central
-    { col: 40, row: 3.5, rad: 48, r: 253, g: 224, b: 71, a: 0.25 }, // Cafeteria / Lounge
-    { col: 7.5, row: 3.5, rad: 38, r: 254, g: 240, b: 138, a: 0.18 }, // Sala Reuniões
-    { col: 11, row: 17, rad: 55, r: 125, g: 211, b: 252, a: 0.10 }, // Ala Oeste (SaaS)
-    { col: 36, row: 17, rad: 55, r: 125, g: 211, b: 252, a: 0.10 }, // Ala Leste (Operações)
+    { col: 9.5, row: 5.5, rad: 54, r: 254, g: 240, b: 138, a: 0.22 }, // Recepção
+    { col: 25.5, row: 5.5, rad: 46, r: 253, g: 224, b: 71, a: 0.22 }, // Vendas
+    { col: 40.5, row: 5.5, rad: 48, r: 254, g: 243, b: 199, a: 0.18 }, // Peças
+    { col: 11, row: 18.5, rad: 56, r: 186, g: 230, b: 253, a: 0.18 }, // Financeiro
+    { col: 11, row: 29.5, rad: 58, r: 224, g: 242, b: 254, a: 0.15 }, // Oficina Oeste
+    { col: 38.5, row: 23.5, rad: 70, r: 224, g: 242, b: 254, a: 0.16 }, // Oficina Leste
+    { col: 25, row: 22, rad: 44, r: 254, g: 240, b: 138, a: 0.14 }, // Corredor Central
   ];
   for (const fl of focalLights) {
     const fx = Math.round(offsetX + fl.col * TILE_SIZE * zoom);
@@ -606,46 +685,6 @@ export function renderBubbles(
     ctx.save();
     if (alpha < 1.0) ctx.globalAlpha = alpha;
     ctx.drawImage(cached, bubbleX, bubbleY);
-    ctx.restore();
-  }
-  renderReacaoMensagem(ctx, characters, offsetX, offsetY, zoom);
-}
-
-/**
- * Marcador "!" vermelho acima da cabeça enquanto a reação a mensagem nova
- * dura; acompanha o pulo e some com um fade curto no fim.
- */
-function renderReacaoMensagem(
-  ctx: CanvasRenderingContext2D,
-  characters: Character[],
-  offsetX: number,
-  offsetY: number,
-  zoom: number,
-): void {
-  for (const ch of characters) {
-    const r = ch.reacaoMensagem;
-    if (!r || ch.matrixEffect === 'despawn') continue;
-
-    const restante = REACAO_ALERTA_DURATION_SEC - r.timer;
-    const alpha = restante < BUBBLE_FADE_DURATION_SEC ? Math.max(0, restante / BUBBLE_FADE_DURATION_SEC) : 1;
-    const sittingOff = ch.state === CharacterState.TYPE ? BUBBLE_SITTING_OFFSET_PX : 0;
-    const topo = ch.y + sittingOff + offsetPuloPx(ch) - BUBBLE_VERTICAL_OFFSET_PX;
-    const cx = Math.round(offsetX + ch.x * zoom);
-    const baseY = Math.round(offsetY + topo * zoom);
-
-    // "!" em pixel-art: haste 2×5 e ponto 2×2, com contorno escuro de 1 px
-    const px = Math.max(1, Math.round(zoom));
-    const haste = { x: cx - px, y: baseY - 9 * px, w: 2 * px, h: 5 * px };
-    const ponto = { x: cx - px, y: baseY - 3 * px, w: 2 * px, h: 2 * px };
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(20, 8, 10, 0.9)';
-    ctx.fillRect(haste.x - px, haste.y - px, haste.w + 2 * px, haste.h + 2 * px);
-    ctx.fillRect(ponto.x - px, ponto.y - px, ponto.w + 2 * px, ponto.h + 2 * px);
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(haste.x, haste.y, haste.w, haste.h);
-    ctx.fillRect(ponto.x, ponto.y, ponto.w, ponto.h);
     ctx.restore();
   }
 }
@@ -713,6 +752,7 @@ export function renderFrame(
   natalAtivo?: boolean,
   ambientAutocenter?: SnapshotAmbientAutocenter | null,
   isAutocenter = false,
+  statusHighlights?: CharacterStatusHighlights,
 ): { offsetX: number; offsetY: number } {
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -778,7 +818,18 @@ export function renderFrame(
   // Draw furniture + characters (z-sorted)
   const selectedId = selection?.selectedAgentId ?? null;
   const hoveredId = selection?.hoveredAgentId ?? null;
-  renderScene(ctx, allFurniture, characters, offsetX, offsetY, zoom, selectedId, hoveredId, ambientAutocenter);
+  renderScene(
+    ctx,
+    allFurniture,
+    characters,
+    offsetX,
+    offsetY,
+    zoom,
+    selectedId,
+    hoveredId,
+    ambientAutocenter,
+    statusHighlights,
+  );
 
   // 2D Shaders: God-Rays (diagonal sunbeams), cloud shadows, warm lamp halos & pollen/fireflies
   renderWorldAtmosphereAndTraffic(

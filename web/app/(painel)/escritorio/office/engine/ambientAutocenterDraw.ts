@@ -74,6 +74,20 @@ export function drawablesAmbientAutocenter(
     out.push({
       zY: snapshot.carro.zY,
       draw: (ctx) => {
+        ctx.save();
+        ctx.fillStyle = 'rgba(12, 16, 28, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(
+          fx + cached.width / 2,
+          fy + cached.height - 2 * zoom,
+          cached.width * 0.44,
+          3.2 * zoom,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
         if (flipX) {
           ctx.save();
           ctx.translate(fx + cached.width, fy);
@@ -94,10 +108,18 @@ export function drawablesAmbientAutocenter(
     const cached = getCachedSprite(spriteData, zoom);
     const drawX = Math.round(offsetX + m.x * zoom - cached.width / 2);
     const drawY = Math.round(offsetY + m.y * zoom - cached.height);
+    const footX = Math.round(offsetX + m.x * zoom);
+    const footY = Math.round(offsetY + (m.y - 1) * zoom);
     const charZY = m.y + 0.5;
     out.push({
       zY: charZY,
       draw: (ctx) => {
+        ctx.save();
+        ctx.fillStyle = 'rgba(12, 16, 28, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(footX, footY, 5.2 * zoom, 2.2 * zoom, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
         ctx.drawImage(cached, drawX, drawY);
       },
     });

@@ -49,6 +49,8 @@ interface OfficeCanvasProps {
   faseIluminacao?: 'dia' | 'tarde' | 'noite';
   natalAtivo?: boolean;
   temaRef: React.MutableRefObject<'saas' | 'autocenter'>;
+  urgentAgentIdsRef?: React.MutableRefObject<Set<number>>;
+  typingAgentIdsRef?: React.MutableRefObject<Set<number>>;
 }
 
 export function OfficeCanvas({
@@ -69,6 +71,8 @@ export function OfficeCanvas({
   faseIluminacao,
   natalAtivo = true,
   temaRef,
+  urgentAgentIdsRef,
+  typingAgentIdsRef,
 }: OfficeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -334,6 +338,10 @@ export function OfficeCanvas({
           natalAtivoRef.current,
           ambientSnap,
           layoutPareceAutocenter(layout),
+          {
+            urgentIds: urgentAgentIdsRef?.current,
+            typingIds: typingAgentIdsRef?.current,
+          },
         );
         offsetRef.current = { x: offsetX, y: offsetY };
 
@@ -347,7 +355,18 @@ export function OfficeCanvas({
       stop();
       observer.disconnect();
     };
-  }, [officeState, resizeCanvas, isEditMode, editorState, _editorTick, zoom, panRef, temaRef]);
+  }, [
+    officeState,
+    resizeCanvas,
+    isEditMode,
+    editorState,
+    _editorTick,
+    zoom,
+    panRef,
+    temaRef,
+    urgentAgentIdsRef,
+    typingAgentIdsRef,
+  ]);
 
   // Convert CSS mouse coords to world (sprite pixel) coords
   const screenToWorld = useCallback(

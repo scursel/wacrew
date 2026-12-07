@@ -6,6 +6,11 @@ import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
 import type { OfficeState } from '../office/engine/officeState';
 import { TILE_SIZE } from '../office/types';
 
+export interface ZoneOccupancyBadge {
+  total: number;
+  waiting: number;
+}
+
 interface AreaLabelsOverlayProps {
   officeState: OfficeState;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -13,6 +18,7 @@ interface AreaLabelsOverlayProps {
   panRef: React.RefObject<{ x: number; y: number }>;
   visible?: boolean;
   tema?: EscritorioTema;
+  zoneCounts?: Record<string, ZoneOccupancyBadge>;
 }
 
 export function AreaLabelsOverlay({
@@ -22,6 +28,7 @@ export function AreaLabelsOverlay({
   panRef,
   visible = true,
   tema = 'autocenter',
+  zoneCounts,
 }: AreaLabelsOverlayProps) {
   const zones = areaZonesParaTema(tema);
   const [, setTick] = useState(0);
@@ -67,6 +74,9 @@ export function AreaLabelsOverlay({
       {zones.map((z) => {
         const screenX = (deviceOffsetX + z.col * TILE_SIZE * zoom) / dpr;
         const screenY = (deviceOffsetY + z.row * TILE_SIZE * zoom) / dpr;
+        const stats = zoneCounts?.[z.id];
+        const hasPeople = Boolean(stats && stats.total > 0);
+        const hasWaiting = Boolean(stats && stats.waiting > 0);
 
         return (
           <div
@@ -77,21 +87,72 @@ export function AreaLabelsOverlay({
               top: screenY,
               transform: 'translate(-50%, -50%)',
               pointerEvents: 'none',
-              zIndex: 15,
-              background: 'rgba(12, 14, 22, 0.62)',
-              border: `1px solid ${z.color}44`,
-              borderRadius: 4,
-              padding: '1px 7px',
+              zIndex: 18,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: 'rgba(13, 16, 26, 0.78)',
+              border: `1px solid ${z.color}48`,
+              borderRadius: 6,
+              padding: '2px 8px',
               fontSize: '10px',
-              fontWeight: 600,
-              letterSpacing: '0.02em',
+              fontWeight: 700,
+              letterSpacing: '0.03em',
               color: z.color,
               whiteSpace: 'nowrap',
-              backdropFilter: 'blur(2px)',
+              backdropFilter: 'blur(4px)',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.35)',
               userSelect: 'none',
             }}
           >
-            {z.label}
+            <span
+              aria-hidden="true"
+              style={{
+                width: 5,
+                height: 5,
+                borderRadius: 9999,
+                background: z.color,
+                opacity: 0.85,
+                flexShrink: 0,
+              }}
+            />
+            <span>{z.label}</span>
+            {hasPeople && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  marginLeft: 2,
+                  padding: '0 5px',
+                  borderRadius: 9999,
+                  background: hasWaiting
+                    ? 'rgba(239, 68, 68, 0.24)'
+                    : 'rgba(255, 255, 255, 0.1)',
+                  border: hasWaiting
+                    ? '1px solid rgba(248, 113, 113, 0.45)'
+                    : '1px solid rgba(255, 255, 255, 0.14)',
+                  color: hasWaiting ? '#fecaca' : 'rgba(255, 255, 255, 0.88)',
+                  fontFamily: 'var(--font-mono), monospace',
+                  fontSize: '9.5px',
+                  fontWeight: 700,
+                  lineHeight: '14px',
+                }}
+              >
+                {hasWaiting && (
+                  <span
+                    className="pixel-agents-pulse"
+                    style={{
+                      width: 4,
+                      height: 4,
+                      borderRadius: '50%',
+                      background: '#ef4444',
+                    }}
+                  />
+                )}
+                {stats!.total}
+              </span>
+            )}
           </div>
         );
       })}

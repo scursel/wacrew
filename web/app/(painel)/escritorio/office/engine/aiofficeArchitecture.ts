@@ -870,6 +870,38 @@ function paintAutocenter(
     }
   }
 
+  // Tapetes sutis nas áreas de espera/atendimento e na entrada sul.
+  drawRug(buf, Math.round(13.2 * T), Math.round(4.1 * T), Math.round(4.6 * T), Math.round(3.6 * T), '#395575', 612);
+  drawRug(buf, Math.round(23.1 * T), Math.round(5.6 * T), Math.round(4.5 * T), Math.round(2.4 * T), '#8c5a3c', 613);
+
+  // Marcações de piso industriais sutis nas 7 baias de elevador da Oficina.
+  const serviceBays = [
+    [2, 27],
+    [8, 27],
+    [15, 27],
+    [30, 15],
+    [42, 15],
+    [30, 27],
+    [42, 27],
+  ] as const;
+  for (const [bc, br] of serviceBays) {
+    const bx = bc * T;
+    const by = br * T;
+    const bw = 5 * T;
+    const bh = 4 * T;
+    const mark = '#d6b05c88';
+    const corner = 7;
+    // Cantoneiras amarelas sutis delimitando cada box de serviço
+    buf.hline(bx + 1, bx + corner, by + 1, mark);
+    buf.vline(bx + 1, by + 1, by + corner, mark);
+    buf.hline(bx + bw - 1 - corner, bx + bw - 2, by + 1, mark);
+    buf.vline(bx + bw - 2, by + 1, by + corner, mark);
+    buf.hline(bx + 1, bx + corner, by + bh - 2, mark);
+    buf.vline(bx + 1, by + bh - 1 - corner, by + bh - 2, mark);
+    buf.hline(bx + bw - 1 - corner, bx + bw - 2, by + bh - 2, mark);
+    buf.vline(bx + bw - 2, by + bh - 1 - corner, by + bh - 2, mark);
+  }
+
   // O tapete acompanha a abertura no perímetro sul.
   const entrada = tileMap.at(-1) ?? [];
   const inicio = entrada.findIndex((tile) => AUTOCENTER_FLOORS[tile] !== undefined);
@@ -911,7 +943,14 @@ function paintAutocenter(
           buf.hline(x, x + T - 1, y + T, '#1e223430');
         }
         if (tiles[col - 1] !== TileType.WALL) buf.vline(x, y, y + T - 1, '#485068');
-        if (tiles[col + 1] !== TileType.WALL) buf.vline(x + T - 1, y, y + T - 1, '#272b3b');
+        if (tiles[col + 1] !== TileType.WALL) {
+          buf.vline(x + T - 1, y, y + T - 1, '#272b3b');
+          // Sombra de contato lateral projetada no piso a leste de paredes verticais
+          if (AUTOCENTER_FLOORS[tiles[col + 1]] !== undefined) {
+            buf.vline(x + T, y, y + T - 1, '#1e223428');
+            buf.vline(x + T + 1, y, y + T - 1, '#1e223412');
+          }
+        }
       }
     }
   }

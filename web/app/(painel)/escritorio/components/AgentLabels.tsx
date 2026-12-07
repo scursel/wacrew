@@ -1,7 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-
+import {
+  estimarLarguraEtiqueta,
+  resolverPosicoesEtiquetas,
+  type LabelLayoutItem,
+} from '@/lib/escritorio-label-layout';
 import { CHARACTER_SITTING_OFFSET_PX } from '../constants';
 import type { SubagentCharacter } from '../office/components/ToolOverlay';
 import { offsetPuloPx } from '../office/engine/characters';
@@ -15,6 +19,8 @@ export interface AgentLabelMeta {
   dotColor?: string;
   pulse?: boolean;
   urgente?: boolean;
+  digitando?: boolean;
+  atendente?: boolean;
 }
 
 interface AgentLabelsProps {
@@ -27,6 +33,27 @@ interface AgentLabelsProps {
   subagentCharacters: SubagentCharacter[];
   onSelectAgent?: (id: number) => void;
   playerLabel?: string;
+}
+
+interface LabelEntry {
+  id: number;
+  anchorX: number;
+  anchorY: number;
+  isLeader: boolean;
+  isPlayer: boolean;
+  isSub: boolean;
+  isAttendant: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  isUrgente: boolean;
+  isTyping: boolean;
+  isPulse: boolean;
+  dotColor: string;
+  rawLabel: string;
+  labelText: string;
+  subLabel?: string;
+  canClick: boolean;
+  priority: number;
 }
 
 export function AgentLabels({
@@ -92,198 +119,313 @@ export function AgentLabels({
   const selectedId = officeState.selectedAgentId;
   const hoveredId = officeState.hoveredAgentId;
 
+  const entries: LabelEntry[] = [];
+  const layoutItems: LabelLayoutItem[] = [];
+  const pillH = isMobile ? 18 : 20;
+
+  for (const id of allIds) {
+    const ch = officeState.characters.get(id);
+    if (!ch || ch.matrixEffect === 'despawn') continue;
+
+    const isLeader = id === LEADER_ID;
+    const isPlayer = id === PLAYER_ID;
+    const isSub = subLabelMap.has(id);
+    const meta = agentMeta[id];
+    const isAttendant = Boolean(meta?.atendente);
+    const isSelected = selectedId === id;
+    const isHovered = hoveredId === id;
+    const isUrgente = meta?.urgente ?? false;
+    const isTyping = meta?.digitando ?? false;
+    const isPulse = meta?.pulse ?? false;
+
+    // Em telas mobile muito estreitas com muitos personagens, preserva legibilidade
+    const isQuietClient =
+      !isLeader &&
+      !isPlayer &&
+      !isAttendant &&
+      !isSub &&
+      !isSelected &&
+      !isHovered &&
+      !isUrgente &&
+      !isPulse;
+    if (isMobile && agents.length > 14 && isQuietClient) {
+      continue;
+    }
+
+    const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
+    const anchorX = (deviceOffsetX + ch.x * zoom) / dpr;
+    const headTopY = (deviceOffsetY + (ch.y + sittingOffset + offsetPuloPx(ch) - 24) * zoom) / dpr;
+    const anchorY = headTopY - (isMobile ? 21 : 23);
+
+    // Pula rótulos muito fora da área visível
+    if (
+      anchorX < -160 ||
+      anchorX > rect.width + 160 ||
+      anchorY < -80 ||
+      anchorY > rect.height + 80
+    ) {
+      continue;
+    }
+
+    let dotColor = meta?.dotColor ?? 'transparent';
+    if (isLeader) dotColor = '#f59e0b';
+    else if (isPlayer) dotColor = '#60a5fa';
+
+    const rawLabel = isLeader
+      ? 'Recepção'
+      : isPlayer
+        ? playerLabel
+        : isSub
+          ? subLabelMap.get(id)!
+          : meta?.nome || ch.folderName || `Cliente #${id}`;
+
+    const labelText =
+      isMobile && !isSelected && !isHovered && !isLeader && !isPlayer
+        ? rawLabel.split(/\s+/).slice(0, 2).join(' ')
+        : rawLabel;
+
+    const canClick = !isLeader && !isPlayer && !isAttendant && !isSub && Boolean(onSelectAgent);
+
+    const priority = isSelected
+      ? 100
+      : isHovered
+        ? 95
+        : isPlayer
+          ? 80
+          : isLeader || isAttendant
+            ? 70
+            : isTyping
+              ? 60
+              : isUrgente
+                ? 50
+                : 10;
+
+    entries.push({
+      id,
+      anchorX,
+      anchorY,
+      isLeader,
+      isPlayer,
+      isSub,
+      isAttendant,
+      isSelected,
+      isHovered,
+      isUrgente,
+      isTyping,
+      isPulse,
+      dotColor,
+      rawLabel,
+      labelText,
+      subLabel: meta?.subLabel,
+      canClick,
+      priority,
+    });
+
+    layoutItems.push({
+      id,
+      anchorX,
+      anchorY,
+      width: estimarLarguraEtiqueta(labelText, isMobile),
+      height: pillH,
+      priority,
+    });
+  }
+
+  const positions = resolverPosicoesEtiquetas(layoutItems);
+
   return (
     <>
-      {allIds.map((id) => {
-        const ch = officeState.characters.get(id);
-        if (!ch) return null;
+      {entries.map((entry) => {
+        const pos = positions.get(entry.id) ?? {
+          id: entry.id,
+          x: entry.anchorX,
+          y: entry.anchorY,
+          shifted: false,
+        };
+        const dx = entry.anchorX - pos.x;
+        const dy = entry.anchorY + pillH - (pos.y + pillH);
+        const showStem = pos.shifted && Math.hypot(dx, dy) > 8 && Math.hypot(dx, dy) < 68;
+        const stemLen = showStem ? Math.max(4, Math.round(Math.hypot(dx, dy))) : 0;
+        const stemAngle = showStem ? (Math.atan2(dy, dx) * 180) / Math.PI : 0;
 
-        if (ch.matrixEffect === 'despawn') return null;
+        const isRoleBadge = entry.isLeader || entry.isAttendant;
 
-        const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
-        const screenX = (deviceOffsetX + ch.x * zoom) / dpr;
-        const screenY = (deviceOffsetY + (ch.y + sittingOffset + offsetPuloPx(ch) - 24) * zoom) / dpr - (isMobile ? 12 : 16);
+        const bg = entry.isSelected
+          ? 'rgba(20, 32, 56, 0.96)'
+          : entry.isHovered
+            ? 'rgba(22, 26, 40, 0.96)'
+            : entry.isPlayer
+              ? 'rgba(23, 37, 84, 0.88)'
+              : entry.isLeader
+                ? 'rgba(54, 34, 12, 0.86)'
+                : entry.isAttendant
+                  ? 'rgba(18, 28, 42, 0.86)'
+                  : entry.isUrgente
+                    ? 'rgba(42, 14, 19, 0.88)'
+                    : 'rgba(15, 18, 28, 0.82)';
 
-        const isLeader = id === LEADER_ID;
-        const isPlayer = id === PLAYER_ID;
-        const isSub = subLabelMap.has(id);
-        const isSelected = selectedId === id;
-        const isHovered = hoveredId === id;
+        const border = entry.isSelected
+          ? '1.5px solid #60a5fa'
+          : entry.isHovered
+            ? '1px solid rgba(148, 163, 184, 0.7)'
+            : entry.isPlayer
+              ? '1px solid rgba(96, 165, 250, 0.65)'
+              : entry.isLeader
+                ? '1px solid rgba(251, 191, 36, 0.55)'
+                : entry.isTyping
+                  ? '1px solid rgba(96, 165, 250, 0.6)'
+                  : entry.isUrgente
+                    ? '1px solid rgba(248, 113, 113, 0.55)'
+                    : '1px solid rgba(255, 255, 255, 0.14)';
 
-        const meta = agentMeta[id];
-        let dotColor = meta?.dotColor ?? 'transparent';
-        const isPulse = meta?.pulse ?? false;
-        const isUrgente = meta?.urgente ?? false;
-
-        if (isLeader) {
-          dotColor = '#f59e0b';
-        } else if (isPlayer) {
-          dotColor = '#60a5fa';
-        }
-
-        // On mobile, if there are many characters (> 12), hide non-urgent lounge labels unless selected/hovered
-        const isIdleInLounge =
-          !isLeader &&
-          !isPlayer &&
-          !isSub &&
-          !isSelected &&
-          !isHovered &&
-          !isUrgente &&
-          !isPulse &&
-          !meta?.subLabel;
-
-        if (isMobile && agents.length > 10 && isIdleInLounge) {
-          return null;
-        }
-
-        const rawLabel = isLeader
-          ? 'Recepção'
-          : isPlayer
-            ? playerLabel
-            : isSub
-              ? subLabelMap.get(id)!
-              : meta?.nome || ch.folderName || `Cliente #${id}`;
-
-        const labelText =
-          isMobile && !isSelected && !isLeader && !isPlayer
-            ? rawLabel.split(/\s+/).slice(0, 2).join(' ')
-            : rawLabel;
-
-        const canClick = !isLeader && !isPlayer && !isSub && Boolean(onSelectAgent);
+        const textColor = entry.isLeader
+          ? '#fde68a'
+          : entry.isPlayer
+            ? '#bfdbfe'
+            : entry.isUrgente && !entry.isSelected
+              ? '#ffe4e6'
+              : 'rgba(248, 250, 252, 0.95)';
 
         return (
           <div
-            key={id}
-            role={canClick ? 'button' : undefined}
-            tabIndex={canClick ? 0 : undefined}
+            key={entry.id}
+            role={entry.canClick ? 'button' : undefined}
+            tabIndex={entry.canClick ? 0 : undefined}
             aria-label={
-              canClick
-                ? `${rawLabel}${meta?.subLabel ? `, aguardando ${meta.subLabel}` : ''}`
+              entry.canClick
+                ? `${entry.rawLabel}${entry.subLabel ? `, aguardando ${entry.subLabel}` : ''}`
                 : undefined
             }
             onClick={
-              canClick
+              entry.canClick
                 ? (e) => {
                     e.stopPropagation();
-                    onSelectAgent?.(id);
+                    onSelectAgent?.(entry.id);
                   }
                 : undefined
             }
-            onKeyDown={
-              canClick
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onSelectAgent?.(id);
+            onMouseEnter={
+              entry.canClick
+                ? () => {
+                    officeState.hoveredAgentId = entry.id;
+                  }
+                : undefined
+            }
+            onMouseLeave={
+              entry.canClick
+                ? () => {
+                    if (officeState.hoveredAgentId === entry.id) {
+                      officeState.hoveredAgentId = null;
                     }
                   }
                 : undefined
             }
-            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
+            onKeyDown={
+              entry.canClick
+                ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectAgent?.(entry.id);
+                    }
+                  }
+                : undefined
+            }
+            className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
             style={{
               position: 'absolute',
-              left: screenX,
-              top: screenY,
+              left: pos.x,
+              top: pos.y,
               transform: 'translateX(-50%)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              pointerEvents: canClick ? 'auto' : 'none',
-              cursor: canClick ? 'pointer' : 'default',
-              zIndex: isSelected ? 42 : isUrgente ? 41 : 40,
+              pointerEvents: entry.canClick ? 'auto' : 'none',
+              cursor: entry.canClick ? 'pointer' : 'default',
+              zIndex: entry.isSelected
+                ? 44
+                : entry.isHovered
+                  ? 43
+                  : entry.isPlayer
+                    ? 42
+                    : entry.isUrgente
+                      ? 41
+                      : 40,
             }}
           >
-            {isLeader && (
-              <span
-                style={{
-                  fontSize: '12px',
-                  lineHeight: 1,
-                  marginBottom: 1,
-                  filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.8))',
-                }}
-              >
-                👑
-              </span>
-            )}
             <div
               style={{
-                display: 'flex',
+                display: 'inline-flex',
                 alignItems: 'center',
-                gap: 4,
-                background: isLeader
-                  ? 'rgba(245, 158, 11, 0.25)'
-                  : isPlayer
-                    ? 'rgba(59, 130, 246, 0.28)'
-                    : isSelected
-                      ? 'rgba(30, 32, 48, 0.96)'
-                      : isUrgente
-                        ? 'rgba(69, 18, 24, 0.92)'
-                        : 'rgba(18, 20, 30, 0.86)',
-                border: isLeader
-                  ? '1px solid rgba(245, 158, 11, 0.6)'
-                  : isPlayer
-                    ? '1px solid rgba(96, 165, 250, 0.7)'
-                    : isSelected
-                      ? '1.5px solid #93c5fd'
-                      : isUrgente
-                        ? '1px solid rgba(248, 113, 113, 0.65)'
-                        : '1px solid rgba(255,255,255,0.16)',
-                borderRadius: 3,
-                padding: isMobile ? '1px 4px' : '1px 6px',
+                gap: 5,
+                height: pillH,
+                background: bg,
+                border,
+                borderRadius: 9999,
+                padding: isMobile ? '0 6px' : '0 8px',
                 whiteSpace: 'nowrap',
-                maxWidth: isMobile ? 120 : 165,
-                boxShadow: isSelected
-                  ? '0 0 0 2px rgba(59, 130, 246, 0.35), 0 2px 6px rgba(0,0,0,0.6)'
-                  : '0 2px 4px rgba(0,0,0,0.45)',
+                maxWidth: entry.isSelected || entry.isHovered ? 220 : isMobile ? 104 : 132,
+                boxShadow: entry.isSelected
+                  ? '0 0 0 2px rgba(96, 165, 250, 0.3), 0 3px 10px rgba(0, 0, 0, 0.5)'
+                  : entry.isHovered
+                    ? '0 3px 10px rgba(0, 0, 0, 0.5)'
+                    : '0 2px 5px rgba(0, 0, 0, 0.42)',
+                backdropFilter: 'blur(4px)',
+                transition: 'transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease',
+                transform: entry.isHovered || entry.isSelected ? 'translateY(-1px)' : undefined,
               }}
             >
-              {dotColor !== 'transparent' && (
+              {entry.dotColor !== 'transparent' && (
                 <span
-                  className={isPulse ? 'pixel-agents-pulse' : undefined}
+                  className={entry.isPulse ? 'pixel-agents-pulse' : undefined}
                   style={{
                     width: isMobile ? 5 : 6,
                     height: isMobile ? 5 : 6,
                     borderRadius: '50%',
-                    background: dotColor,
+                    background: entry.dotColor,
                     flexShrink: 0,
-                    boxShadow: isUrgente ? `0 0 6px ${dotColor}` : undefined,
+                    boxShadow:
+                      entry.isUrgente || entry.isTyping
+                        ? `0 0 6px ${entry.dotColor}`
+                        : undefined,
                   }}
                 />
               )}
               <span
                 style={{
-                  fontSize: isMobile ? '10px' : isSub ? '11px' : '12px',
-                  fontStyle: isSub ? 'italic' : undefined,
-                  fontWeight: isLeader || isPlayer || isSelected ? 700 : 600,
+                  fontSize: isMobile ? '10px' : '11px',
+                  fontStyle: entry.isSub ? 'italic' : undefined,
+                  fontWeight: isRoleBadge || entry.isPlayer || entry.isSelected ? 700 : 600,
                   fontFamily: 'var(--font-sans), system-ui, sans-serif',
-                  color: isLeader
-                    ? '#fbbf24'
-                    : isPlayer
-                      ? '#93c5fd'
-                      : 'rgba(255, 255, 255, 0.94)',
+                  color: textColor,
                   letterSpacing: '-0.01em',
+                  lineHeight: 1,
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                 }}
               >
-                {labelText}
+                {entry.isSelected || entry.isHovered ? entry.rawLabel : entry.labelText}
               </span>
-              {meta?.subLabel && (!isMobile || isSelected || isUrgente) && (
-                <span
-                  style={{
-                    fontSize: isMobile ? '9px' : '10px',
-                    fontFamily: 'var(--font-mono), monospace',
-                    fontWeight: 600,
-                    color: isUrgente ? '#fca5a5' : 'rgba(255, 255, 255, 0.7)',
-                    marginLeft: 2,
-                    flexShrink: 0,
-                  }}
-                >
-                  · {meta.subLabel}
-                </span>
-              )}
             </div>
+
+            {showStem && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: pillH - 1,
+                  width: stemLen,
+                  height: 1,
+                  transformOrigin: '0 50%',
+                  transform: `rotate(${stemAngle}deg)`,
+                  background: entry.isUrgente
+                    ? 'linear-gradient(90deg, rgba(248,113,113,0.55), rgba(248,113,113,0.08))'
+                    : 'linear-gradient(90deg, rgba(255,255,255,0.38), rgba(255,255,255,0.05))',
+                  pointerEvents: 'none',
+                }}
+              />
+            )}
           </div>
         );
       })}
