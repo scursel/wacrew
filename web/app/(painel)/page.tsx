@@ -2,7 +2,7 @@ import { CabecalhoPagina, CorpoPagina, Grade12, Icone } from "@/app/components/u
 import { Kbd } from "@/app/components/ui/Kbd";
 import { montarHojeAtual } from "@/lib/hoje-atual";
 import { Buscar } from "./_hoje/Buscar";
-import { CardEsperando, CardLimites, CardSinais } from "./_hoje/Cards";
+import { CardEsperando, CardSinais } from "./_hoje/Cards";
 import { CardAgenda, CardIa } from "./_hoje/CardsVivos";
 import { Faixa } from "./_hoje/Faixa";
 import { LinkBotao } from "./_hoje/LinkBotao";
@@ -40,7 +40,6 @@ export default async function HojePage() {
           <CardAgenda />
           <CardIa ia={d.ia} chats={d.chats} />
           <CardSinais sinais={d.sinais} />
-          <CardLimites limites={d.limites} />
         </Grade12>
       </CorpoPagina>
     </ProvedorHoje>

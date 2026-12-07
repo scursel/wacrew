@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { readStatus } from './config';
 import { montarDashboardAtual } from './dashboard-atual';
 import { conversasDaRequisicao } from './caixa-dados';
-import { listarFeatures } from './features';
 import {
   type ContratoNoLimite,
   contratosNoLimite,
@@ -104,7 +103,7 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
     buildInbox({ grupos }),
     readStatus(),
     montarDashboardAtual(),
-    listarFeatures(),
+    Promise.resolve([]),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),

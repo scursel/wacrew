@@ -154,7 +154,7 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
       title={contexto === "trabalho" ? "Nenhum cliente ainda" : "Nenhuma conversa ainda"}
       description={
         contexto === "trabalho"
-          ? "Quem recebeu orçamento (texto, PDF ou foto) aparece aqui sozinho. Também entram grupos monitorados e conversas com etiqueta de empresa, contrato ou entrega. As outras ficam em Todas as conversas."
+          ? "Quem recebeu orçamento (texto, PDF ou foto) aparece aqui sozinho. Também entram grupos monitorados e conversas com etiqueta. As outras ficam em Todas as conversas."
           : "As conversas aparecem aqui assim que o coletor guardar a primeira mensagem."
       }
     />

@@ -79,13 +79,6 @@ export default async function PainelPage({
             }
           />
         </Card>
-        <Card largura="p" altura="compacta" icone={<Icone nome="package" />} titulo="Entregas" meta={p.entregas.nomeMes}>
-          <Indicador
-            grande={numero.format(p.entregas.atual)}
-            rodape={rodapes.entregas}
-            barras={<Barrinhas valores={p.entregas.meses.map((m) => m.n)} cor="var(--color-accent)" />}
-          />
-        </Card>
 
         <Card
           largura="g"
@@ -117,15 +110,6 @@ export default async function PainelPage({
         </Card>
         <Card largura="p" altura="padrao" icone={<Icone nome="flag" />} titulo="Clientes mais ativos" meta={`mensagens, ${dias}`}>
           <MaisAtivos itens={p.maisAtivos} />
-        </Card>
-        <Card
-          largura="p"
-          altura="padrao"
-          icone={<Icone nome="package" />}
-          titulo="Entregas por mês"
-          meta={p.entregas.media !== null ? `média ${umaCasa.format(p.entregas.media)}` : "últimos 12 meses"}
-        >
-          <GraficoColunas meses={p.entregas.meses} media={p.entregas.media} />
         </Card>
 
         <Card

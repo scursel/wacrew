@@ -1,10 +1,9 @@
 import { atividadeDiaria } from './clientes-tabela';
 import { type Role, buildContacts, numberFromJid, roleOf } from './contacts';
-import { CONTRATO_PADRAO, type Contrato, readContratos } from './contratos';
+import { CONTRATO_PADRAO, type Contrato, type Feature } from './dashboard';
 import { type Sinal, ehDoCliente, montarDashboard } from './dashboard';
 import { type GroupSummary, listGroups, readGroupRecords } from './data';
 import { lerUsuarios } from './equipe/usuarios';
-import { type Feature, listarFeatures } from './features';
 import { type GroupVerdict, evaluateGroup } from './inbox';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
 import { fundirMensagens, slugsIrmaosDeDm } from './dm-irmaos';
@@ -187,8 +186,8 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
     listGroups(),
     buildContacts(),
     readTriage(),
-    readContratos(),
-    listarFeatures(),
+    Promise.resolve({} as Record<string, Contrato>),
+    Promise.resolve([] as Feature[]),
     lerUsuarios(),
     lerOrcamentos(),
   ]);

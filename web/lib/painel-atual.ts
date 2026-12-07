@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import { conversasDaRequisicao } from './caixa-dados';
 import { buildContacts, numberFromJid, roleOf } from './contacts';
 import { readGroupRecords } from './data';
-import { listarFeatures } from './features';
 import { cachedByStat } from './file-cache';
 import {
   autorDaMensagem,
@@ -98,6 +97,7 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
 
 /** O Painel do período, com as entregas registradas (o arquivo é lido a cada pedido). */
 export async function painelAtual(periodo: Periodo): Promise<Painel> {
-  const [conversas, features] = await Promise.all([conversasDoAtendimento(), listarFeatures()]);
+  const conversas = await conversasDoAtendimento();
+  const features: never[] = [];
   return montarPainel(conversas, features, Date.now(), periodo);
 }

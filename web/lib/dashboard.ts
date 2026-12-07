@@ -1,7 +1,34 @@
 import { diaBrt } from './agenda-semana';
 import type { Role } from './contacts';
-import type { Contrato } from './contratos';
-import type { Feature } from './features';
+export type EstadoContrato = 'ativo' | 'encerrado' | 'pausado' | 'sem';
+
+export interface Contrato {
+  estado: EstadoContrato;
+  inicio: string | null;
+  fim: string | null;
+  valorMensal: number | null;
+  limiteMensagens: number | null;
+  nota: string;
+}
+
+export const CONTRATO_PADRAO: Contrato = {
+  estado: 'sem',
+  inicio: null,
+  fim: null,
+  valorMensal: null,
+  limiteMensagens: null,
+  nota: '',
+};
+
+export interface Feature {
+  id: string;
+  slug: string;
+  nome: string;
+  ref: string | null;
+  origem: 'mcp' | 'pr';
+  por: string | null;
+  em: string;
+}
 import type { EntradaMetrica } from './metricas';
 
 /**

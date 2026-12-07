@@ -11,10 +11,6 @@ import { listGroups, readGroupMessages } from './data';
 import type { TriageState } from './triage';
 import { readTriage, setAlert, setAutonomo, setMuted, setNote, setResolved, setTypos, setEtiquetas, setLatenciaMaxima } from './triage';
 import { readAgentSeen, setAgentSeenMany } from './agent-seen';
-import type { Contrato } from './contratos';
-import { readContratos, setContrato } from './contratos';
-import type { EntradaFeature, Feature } from './features';
-import { listarFeatures, registrarFeature } from './features';
 import type { Dashboard } from './dashboard';
 import type { CaixaEntrada, OpcoesCaixa } from './caixa-de-entrada';
 import type { EntradaEvento, EstadoAgenda, Evento, PatchEvento } from './google/evento';
@@ -399,37 +395,6 @@ export async function dsEditarPerfil(args: PerfilArgs): Promise<void> {
   if (args.name) await fwd('/profile/name', { name: args.name });
   if (args.status) await fwd('/profile/status', { status: args.status });
   if (args.picturePath) await fwd('/profile/picture', { path: args.picturePath });
-}
-
-export async function dsContratos(): Promise<Record<string, Contrato>> {
-  if (mcpRemote()) return cloudJson('/api/contratos');
-  return readContratos();
-}
-export async function dsSetContrato(slug: string, patch: Partial<Contrato>): Promise<Contrato> {
-  if (mcpRemote()) {
-    const res = await cloudPost('/api/contratos', { slug, patch });
-    return ((await res.json()) as { contrato: Contrato }).contrato;
-  }
-  return setContrato(slug, patch);
-}
-
-export async function dsFeatures(filtro: { slug?: string; desde?: string } = {}): Promise<Feature[]> {
-  if (mcpRemote()) {
-    const q = new URLSearchParams();
-    if (filtro.slug) q.set('slug', filtro.slug);
-    if (filtro.desde) q.set('desde', filtro.desde);
-    return cloudJson(`/api/features?${q.toString()}`);
-  }
-  return listarFeatures(filtro);
-}
-// cloudPost usa Basic Auth do painel; /api/v1/features exige Bearer. Por isso o
-// remoto chama a rota do PAINEL (/api/features, POST abaixo), não a v1.
-export async function dsRegistrarFeature(entrada: EntradaFeature): Promise<{ feature: Feature; duplicada: boolean }> {
-  if (mcpRemote()) {
-    const res = await cloudPost('/api/features', entrada);
-    return (await res.json()) as { feature: Feature; duplicada: boolean };
-  }
-  return registrarFeature(entrada);
 }
 
 export async function dsDashboard(): Promise<Dashboard> {

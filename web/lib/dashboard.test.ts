@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRATO_PADRAO, type Contrato } from './contratos';
-import { type Feature } from './features';
+import { CONTRATO_PADRAO, type Contrato, type Feature } from './dashboard';
 import { ATIVO_MIN_MSGS, explicarSinal, montarDashboard } from './dashboard';
 import type { EntradaMetrica } from './metricas';
 

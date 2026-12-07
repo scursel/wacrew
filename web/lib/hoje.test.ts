@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Contrato } from './contratos';
+import type { Contrato } from './dashboard';
 import type { Evento } from './google/evento';
 import {
   agendaDoDia,

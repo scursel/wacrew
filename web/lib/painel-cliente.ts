@@ -1,10 +1,8 @@
 import { cache } from 'react';
 import { desdeQuando, midiaDaConversa, type PainelCliente, pessoasDaConversa, resumoContrato, rotuloSinal, chaveDia } from './caixa';
 import { buildContacts, displayNameOf, pessoaDe, roleOf } from './contacts';
-import { readContratos } from './contratos';
 import { explicarSinal, montarDashboard } from './dashboard';
 import type { MessageRecord } from './data';
-import { listarFeatures } from './features';
 import { autonomoDosIrmaos } from './dm-irmaos';
 import type { TriageState } from './triage';
 
@@ -45,8 +43,9 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
 
   const agora = Date.now();
   const hoje = chaveDia(new Date(agora).toISOString());
-  const [contratos, features] = await Promise.all([readContratos(), listarFeatures({ slug: b.slug })]);
-  const contrato = contratos[b.slug] ?? null;
+  const contratos = {};
+  const features: never[] = [];
+  const contrato = null;
   const linha = montarDashboard(
     [{ slug: b.slug, nome: b.nome, mensagens: b.registros.map((r) => ({ timestamp: r.timestamp, fromMe: Boolean(r.fromMe) })) }],
     contratos,
@@ -68,7 +67,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
       resumo: resumoContrato(contrato, hoje),
       entregas: { d30: linha?.features30d ?? 0, total: linha?.featuresTotal ?? features.length },
       mensagensCliente30d: linha?.msgsCliente30d ?? 0,
-      limiteMensagens: contrato?.limiteMensagens ?? null,
+      limiteMensagens: null,
       autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
       copiloto: Boolean(triage.copilot[b.slug] || (b.irmaos ?? []).some((s) => triage.copilot[s])),
       silenciado: Boolean(triage.muted[b.slug]),

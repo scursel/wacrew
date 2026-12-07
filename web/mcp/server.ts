@@ -79,8 +79,6 @@ import {
   dsReact,
   dsSetTypos,
   dsSetEtiquetas,
-  dsSetContrato,
-  dsRegistrarFeature,
   dsDashboard,
   dsCaixaEntrada,
   dsGerarVoz,
@@ -92,7 +90,6 @@ import {
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
 import { numberFromJid, roleOf, sendableDmJid } from "../lib/contacts";
-import { patchDaTool } from "../lib/contrato-mcp";
 import { explicarSinal } from "../lib/dashboard";
 
 // Ambiente (.env da raiz, WAC_DATA_DIR fixo neste repo) é resolvido em ./env, importado
@@ -1885,94 +1882,6 @@ server.registerTool(
       return ok({ grupo, etiquetas }, `Etiquetas de "${grupo}": ${etiquetas.join(", ") || "(nenhuma)"}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao etiquetar");
-    }
-  },
-);
-
-server.registerTool(
-  "definir_contrato",
-  {
-    description:
-      "Define o estado comercial de um chat: estado (ativo/encerrado/pausado/sem), início e fim (YYYY-MM-DD), " +
-      "valor mensal e nota. Só os campos passados mudam. O dashboard cruza isso com a atividade pra apontar " +
-      "cliente ativo demais pro contrato, renovação próxima e custo por entrega. Pra ler, use a tool dashboard. " +
-      "limite_mensagens = mensagens do cliente em 30 dias que o plano comporta (null tira o limite); acima dele o dashboard aponta acima-do-contrato.",
-    inputSchema: {
-      grupo: z.string().describe("slug do grupo ou DM"),
-      estado: z.enum(["ativo", "encerrado", "pausado", "sem"]).optional(),
-      inicio: z.string().nullable().optional().describe("YYYY-MM-DD ou null"),
-      fim: z.string().nullable().optional().describe("YYYY-MM-DD ou null"),
-      valorMensal: z.number().nullable().optional().describe("reais por mês, ou null"),
-      limite_mensagens: z
-        .number()
-        .int()
-        .min(1)
-        .nullable()
-        .optional()
-        .describe("mensagens do cliente em 30 dias que o plano comporta (inteiro ≥ 1); null tira o limite"),
-      nota: z.string().optional(),
-    },
-  },
-  async ({ grupo, ...args }) => {
-    try {
-      const contrato = await dsSetContrato(grupo, patchDaTool(args));
-      return ok({ grupo, contrato }, `Contrato de "${grupo}": ${contrato.estado}${contrato.fim ? ` até ${contrato.fim}` : ""}.`);
-    } catch (e) {
-      return fail(e instanceof Error ? e.message : "falha ao definir contrato");
-    }
-  },
-);
-
-server.registerTool(
-  "registrar_feature",
-  {
-    description:
-      "Registra uma funcionalidade ENTREGUE pra um cliente (chame ao concluir uma entrega). Alimenta o contador " +
-      "de entregas por cliente do dashboard. Se passar `ref` (URL do PR/issue) e ela já estiver registrada NESTE " +
-      "chat, não duplica (a mesma ref em outro cliente é outra entrega). PRs mergeados que fecham issues da " +
-      "triagem entram sozinhos; use esta tool pro que não passou por PR.",
-    inputSchema: {
-      grupo: z.string().describe("slug do grupo ou DM do cliente"),
-      nome: z.string().describe("nome curto da funcionalidade, em pt-BR"),
-      ref: z.string().optional().describe("URL do PR, issue ou commit (opcional; deduplica)"),
-    },
-  },
-  async ({ grupo, nome, ref }) => {
-    try {
-      const r = await dsRegistrarFeature({ slug: grupo, nome, ref: ref ?? null, origem: "mcp", por: "mcp" });
-      return ok(
-        { grupo, feature: r.feature, duplicada: r.duplicada },
-        r.duplicada ? `Já registrada: "${r.feature.nome}" (${r.feature.em}).` : `Entrega registrada pra "${grupo}": ${nome}.`,
-      );
-    } catch (e) {
-      return fail(e instanceof Error ? e.message : "falha ao registrar entrega");
-    }
-  },
-);
-
-server.registerTool(
-  "dashboard",
-  {
-    description:
-      "Visão de negócio por cliente: atividade 30 d, contrato, entregas 30 d/total, mensagens e valor por entrega, " +
-      "e SINAIS (encerrado-ativo, sem-contrato-ativo, pausado-ativo, renovacao-30d, sem-entrega-30d) com uma frase " +
-      "explicando cada um. Use pra responder 'quem está ativo demais pro contrato', 'quem renova este mês', " +
-      "'quantas entregas o cliente X recebeu'. `so_sinais: true` devolve só as linhas com sinal. Contratos e " +
-      "entregas refletem na hora; atividade de mensagens pode ter até 60 s de atraso.",
-    inputSchema: {
-      so_sinais: z.boolean().optional().describe("true = só clientes com algum sinal"),
-    },
-  },
-  async ({ so_sinais }) => {
-    try {
-      const d = await dsDashboard();
-      const linhas = (so_sinais ? d.linhas.filter((l) => l.sinais.length > 0) : d.linhas).map((l) => ({
-        ...l,
-        sinais_explicados: l.sinais.map((s) => `${s}: ${explicarSinal(s)}`),
-      }));
-      return text({ geradoEm: d.geradoEm, totais: d.totais, linhas });
-    } catch (e) {
-      return fail(e instanceof Error ? e.message : "falha ao montar dashboard");
     }
   },
 );

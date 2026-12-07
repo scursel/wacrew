@@ -5,21 +5,19 @@ import { type MidiaResumo, type PainelCliente as Dados, type Tom, quandoCurto } 
 import { instanteLongo } from "@/lib/formatar-data";
 import { ContextoCard } from "../ContextoCard";
 import { BotaoOrcamento } from "../BotaoOrcamento";
-import { ContratoForm } from "../ContratoForm";
 import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
 import { useRotas } from "../RotasPainel";
 import type { ContatoCrm } from "@/lib/contatos-crm";
 import { Avatar, Button, Field, IconButton, Input, MedidorUso, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
-type IdSecao = "resumo" | "contato" | "orcamento" | "contrato" | "pessoas" | "notas" | "copiloto" | "midia";
+type IdSecao = "resumo" | "contato" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
 
 const CHAVE_SECOES = "wac-painel-secoes";
 const ABERTAS_PADRAO: Record<IdSecao, boolean> = {
   resumo: true,
   contato: true,
   orcamento: true,
-  contrato: true,
   pessoas: true,
   notas: true,
   copiloto: true,
@@ -134,7 +132,6 @@ export function PainelCliente({
   const dono = dados.dono;
   const ref = useRef<HTMLElement>(null);
   const [abertas, setAbertas] = useState(ABERTAS_PADRAO);
-  const [editandoContrato, setEditandoContrato] = useState(false);
   const [copilotoAtivo, setCopilotoAtivo] = useState(Boolean(dono?.copiloto));
   const [salvandoCopiloto, setSalvandoCopiloto] = useState(false);
   useEffect(() => {
@@ -280,74 +277,6 @@ export function PainelCliente({
       {dono && (
         <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
           <BotaoOrcamento slug={dados.slug} aoMudar={onSalvo} />
-        </Secao>
-      )}
-
-      {dono && (
-        <Secao id="contrato" titulo="Contrato" aberta={abertas.contrato} onAlternar={alternar}>
-          <Pares
-            itens={[
-              {
-                rotulo: "Situação",
-                valor: (
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className={cn("h-2 w-2 rounded-full", PONTO[dono.resumo.estado.tom])} aria-hidden />
-                    {dono.resumo.estado.rotulo}
-                  </span>
-                ),
-              },
-              ...(dono.resumo.valor
-                ? [
-                    {
-                      rotulo: "Plano",
-                      valor: (() => {
-                        const [periodo, preco] = (dono.resumo.valor as string).split(" · ");
-                        return (
-                          <>
-                            {periodo} · <span className="font-mono tabular-nums">{preco}</span>
-                          </>
-                        );
-                      })(),
-                    },
-                  ]
-                : []),
-              ...(dono.resumo.inicio ? [{ rotulo: "Início", valor: dono.resumo.inicio }] : []),
-              ...(dono.resumo.renova ? [{ rotulo: "Renova", valor: dono.resumo.renova }] : []),
-              {
-                rotulo: "Entregas",
-                valor: (
-                  <>
-                    <span className="font-mono tabular-nums">{dono.entregas.d30}</span> em 30 dias,{" "}
-                    <span className="font-mono tabular-nums">{dono.entregas.total}</span> no total
-                  </>
-                ),
-              },
-            ]}
-          />
-          {/* Mensagens do cliente em 30 dias contra o limite do plano; sem limite, a contagem e o aviso na mesma linha. */}
-          {dono.limiteMensagens !== null ? (
-            <MedidorUso
-              className="mt-4"
-              rotulo="Mensagens em 30 dias"
-              rotuloAcessivel="Mensagens do cliente em 30 dias"
-              valor={dono.mensagensCliente30d}
-              limite={dono.limiteMensagens}
-            />
-          ) : (
-            <div className="mt-4 flex items-baseline justify-between gap-2 text-[12.5px] text-fg-dim">
-              <span className="min-w-0 truncate">Mensagens em 30 dias</span>
-              <span className="whitespace-nowrap">
-                <b className="font-mono font-medium tabular-nums text-fg">{new Intl.NumberFormat("pt-BR").format(dono.mensagensCliente30d)}</b>
-                {" · "}
-                <MedidorUso valor={dono.mensagensCliente30d} limite={null} />
-              </span>
-            </div>
-          )}
-          {dono.contrato?.nota && <p className="mt-3 text-[12.5px] leading-relaxed text-fg-dim">{dono.contrato.nota}</p>}
-          <Button variant="ghost" size="sm" className="-ml-2.5 mt-2" aria-expanded={editandoContrato} onClick={() => setEditandoContrato((v) => !v)}>
-            {editandoContrato ? "Fechar edição" : "Editar contrato"}
-          </Button>
-          {editandoContrato && <ContratoForm slug={dados.slug} aoSalvar={onSalvo} />}
         </Secao>
       )}
 

@@ -4,7 +4,7 @@
  * navegador filtra e ordena com as mesmas funções. Datas sempre em Brasília.
  */
 import { hhmm, minutosBrt } from './agenda-semana';
-import type { Contrato, EstadoContrato } from './contratos';
+import type { Contrato, EstadoContrato } from './dashboard';
 import { dataCurta } from './formatar-data';
 
 const DIA_MS = 86_400_000;

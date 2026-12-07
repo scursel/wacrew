@@ -119,18 +119,6 @@ export function Faixa({ d }: { d: DadosHoje }) {
           </>
         )}
       </Celula>
-      <Celula
-        indice={4}
-        rotulo={
-          <>
-            <Icone nome="package" className="text-fg-faint" />
-            Entregas em {entregas.nomeMes}
-          </>
-        }
-      >
-        {entregas.atual}
-        <Apoio>{textoEntregasAnteriores(entregas.anterior, entregas.nomeMesAnterior)}</Apoio>
-      </Celula>
     </section>
   );
 }

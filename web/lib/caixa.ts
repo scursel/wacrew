@@ -3,7 +3,7 @@
  * servem ao servidor, ao cliente e aos testes. Datas sempre no fuso de Brasília,
  * para o HTML do servidor bater com o do navegador.
  */
-import type { Contrato } from './contratos';
+import type { Contrato } from './dashboard';
 import type { Sinal } from './dashboard';
 
 const FUSO = 'America/Sao_Paulo';

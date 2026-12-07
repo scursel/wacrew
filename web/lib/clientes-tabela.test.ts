@@ -12,7 +12,7 @@ import {
   rotuloUltimaMsg,
   totaisDaTabela,
 } from './clientes-tabela';
-import type { Contrato } from './contratos';
+import type { Contrato } from './dashboard';
 
 // 12/10/2026 15:00 em Brasília.
 const AGORA = Date.parse('2026-10-12T18:00:00Z');

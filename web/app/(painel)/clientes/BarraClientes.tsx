@@ -98,7 +98,7 @@ export function BarraClientes({
             <ItemMenu
               tipo="radio"
               marcado={contexto === "trabalho"}
-              dica="Grupos e conversas com empresa, contrato ou entrega"
+              dica="Grupos, orçamentos e conversas com etiqueta"
               aoEscolher={() => {
                 aoMudarContexto("trabalho");
                 fechar();

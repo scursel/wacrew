@@ -1,5 +1,5 @@
 import { diaBrt, hhmm, minutosBrt } from './agenda-semana';
-import type { Contrato } from './contratos';
+import type { Contrato } from './dashboard';
 import { explicarSinal, type LinhaDashboard, type Sinal } from './dashboard';
 import type { Evento } from './google/evento';
 import { MESES } from './painel';

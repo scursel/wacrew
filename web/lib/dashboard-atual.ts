@@ -2,10 +2,8 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readGroupsConfig } from './config';
 import { type Contacts, buildContacts, numberFromJid, roleOf } from './contacts';
-import { CONTRATO_PADRAO, type Contrato, readContratos } from './contratos';
-import { type Dashboard, montarDashboard } from './dashboard';
+import { CONTRATO_PADRAO, type Contrato, type Dashboard, type Feature, montarDashboard } from './dashboard';
 import { type MessageRecord, conversationName, readGroupRecords } from './data';
-import { listarFeatures } from './features';
 import type { EntradaMetrica } from './metricas';
 import { DATA_DIR } from './paths';
 import { slugify } from './slug';
@@ -80,7 +78,8 @@ export async function montarDashboardAtual(): Promise<Dashboard> {
     entradas.push({ slug, nome: g.name, mensagens: comPapel(registros, contatos) });
   }
 
-  const [contratos, features] = await Promise.all([readContratos(), listarFeatures()]);
+  const contratos: Record<string, Contrato> = {};
+  const features: Feature[] = [];
 
   // Cliente atendido por DM não aparece no groups.config (que só lista grupos),
   // mas o contrato e as entregas dele existem — então entra no dashboard assim
