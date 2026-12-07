@@ -54,6 +54,8 @@ interface LabelEntry {
   subLabel?: string;
   canClick: boolean;
   priority: number;
+  /** Lotação: sem pílula de nome, só um pontinho na âncora. */
+  isDotOnly: boolean;
 }
 
 export function AgentLabels({
@@ -152,6 +154,11 @@ export function AgentLabels({
       continue;
     }
 
+    // No desktop lotado, cliente quieto vira só um pontinho na âncora: 30
+    // pílulas de até 132px não cabem nos 800px do mapa. O hover (ou a
+    // seleção) tira o cliente dessa condição e a pílula volta a aparecer.
+    const isDotOnly = !isMobile && agents.length > 14 && isQuietClient;
+
     const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
     const anchorX = (deviceOffsetX + ch.x * zoom) / dpr;
     const headTopY = (deviceOffsetY + (ch.y + sittingOffset + offsetPuloPx(ch) - 24) * zoom) / dpr;
@@ -219,16 +226,21 @@ export function AgentLabels({
       subLabel: meta?.subLabel,
       canClick,
       priority,
+      isDotOnly,
     });
 
-    layoutItems.push({
-      id,
-      anchorX,
-      anchorY,
-      width: estimarLarguraEtiqueta(labelText, isMobile),
-      height: pillH,
-      priority,
-    });
+    // Quietos ocultos não entram no desempilhamento: só quem tem pílula
+    // precisa de posição sem sobreposição.
+    if (!isDotOnly) {
+      layoutItems.push({
+        id,
+        anchorX,
+        anchorY,
+        width: estimarLarguraEtiqueta(labelText, isMobile),
+        height: pillH,
+        priority,
+      });
+    }
   }
 
   const positions = resolverPosicoesEtiquetas(layoutItems);
@@ -236,6 +248,72 @@ export function AgentLabels({
   return (
     <>
       {entries.map((entry) => {
+        if (entry.isDotOnly) {
+          const dotBg = entry.dotColor === 'transparent' ? '#9ca3af' : entry.dotColor;
+          return (
+            <div
+              key={entry.id}
+              role={entry.canClick ? 'button' : undefined}
+              tabIndex={entry.canClick ? 0 : undefined}
+              aria-label={
+                entry.canClick
+                  ? `${entry.rawLabel}${entry.subLabel ? `, aguardando ${entry.subLabel}` : ''}`
+                  : undefined
+              }
+              onClick={
+                entry.canClick
+                  ? (e) => {
+                      e.stopPropagation();
+                      onSelectAgent?.(entry.id);
+                    }
+                  : undefined
+              }
+              onMouseEnter={
+                entry.canClick
+                  ? () => {
+                      officeState.hoveredAgentId = entry.id;
+                    }
+                  : undefined
+              }
+              onMouseLeave={
+                entry.canClick
+                  ? () => {
+                      if (officeState.hoveredAgentId === entry.id) {
+                        officeState.hoveredAgentId = null;
+                      }
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                entry.canClick
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelectAgent?.(entry.id);
+                      }
+                    }
+                  : undefined
+              }
+              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+              style={{
+                position: 'absolute',
+                left: entry.anchorX,
+                top: entry.anchorY,
+                transform: 'translate(-50%, -50%)',
+                width: 7,
+                height: 7,
+                borderRadius: '50%',
+                background: dotBg,
+                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.4)',
+                pointerEvents: entry.canClick ? 'auto' : 'none',
+                cursor: entry.canClick ? 'pointer' : 'default',
+                zIndex: 40,
+              }}
+            />
+          );
+        }
+
         const pos = positions.get(entry.id) ?? {
           id: entry.id,
           x: entry.anchorX,
