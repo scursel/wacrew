@@ -31,7 +31,6 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       { id: "agenda", label: "Agenda", section: "Ir para", run: go("/agenda") },
       { id: "painel", label: "Painel", section: "Ir para", run: go("/dashboard") },
       { id: "equipe", label: "Equipe", section: "Ir para", run: go("/equipe") },
-      { id: "links", label: "Links de projeto", section: "Ir para", run: go("/links") },
       { id: "contatos", label: "Contatos", section: "Ir para", run: go("/novo?modo=contato") },
       { id: "config", label: "Configurações", section: "Ir para", run: go("/config") },
       { id: "novo", label: "Nova conversa", section: "Ações", run: go("/novo") },

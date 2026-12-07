@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { type FilaEntrada, JANELA_INICIAL_MS, selecionarFila } from "@/lib/agente-fila";
 import { preflight, respostaOk, rota } from "@/lib/api-v1";
 import { readGroupRecords } from "@/lib/data";
-import { readLinks } from "@/lib/links";
 import { readTriage } from "@/lib/triage";
 import { readTriagemSeen } from "@/lib/triagem-seen";
 
@@ -17,7 +16,8 @@ export const dynamic = "force-dynamic";
  */
 export const GET = rota("read", async ({ req }) => {
   const forcar = new URL(req.url).searchParams.get("slug")?.trim() || null;
-  const [links, triagem, seen] = await Promise.all([readLinks(), readTriage(), readTriagemSeen()]);
+  const [triagem, seen] = await Promise.all([readTriage(), readTriagemSeen()]);
+  const links: Record<string, { repoPath?: string; github?: string; cliente?: string; brainDir?: string }> = {};
   const entradas: FilaEntrada[] = [];
   for (const [slug, link] of Object.entries(links)) {
     if (forcar && slug !== forcar) continue;

@@ -2,13 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Contacts } from './contacts';
 import type { GroupSummary } from './data';
 import type { InboxItem } from './inbox';
-import type { LinksMap } from './links';
-import { contarDoCliente, encerramento, montarCaixa, projetoDe, separarEspera } from './caixa-de-entrada';
-
-const links: LinksMap = {
-  'acme-app': { repoPath: '/Users/x/SaaS-clientes/acme', cliente: 'Acme', tipo: 'grupo', notas: '', github: 'org/acme' },
-  'dm-5511': { repoPath: '/Users/x/SaaS-clientes/same', cliente: 'Same', tipo: 'dm', notas: '' },
-};
+import { contarDoCliente, encerramento, montarCaixa, separarEspera } from './caixa-de-entrada';
 
 const grupo = (slug: string, lastTimestamp: string): GroupSummary => ({
   slug,
@@ -33,26 +27,16 @@ const espera = (slug: string, waitingMs: number): InboxItem => ({
   waitingLabel: 'há 3h',
 });
 
-describe('projetoDe', () => {
-  it('traz cliente, pasta do repo e github do links.json', () => {
-    expect(projetoDe(links, 'acme-app')).toEqual({ cliente: 'Acme', repo: 'acme', github: 'org/acme' });
-  });
-  it('github ausente vira null; chat sem link não tem projeto', () => {
-    expect(projetoDe(links, 'dm-5511')?.github).toBeNull();
-    expect(projetoDe(links, 'outro')).toBeNull();
-  });
-});
-
 describe('montarCaixa', () => {
   const grupos = [grupo('acme-app', '2026-10-28T12:00:00.000Z'), grupo('dm-5511', '2026-10-28T14:00:00.000Z'), grupo('calado', '2026-10-28T15:00:00.000Z')];
 
-  it('pendentes: só quem espera, na ordem da fila, com projeto e espera traduzidos', () => {
-    const itens = montarCaixa([espera('acme-app', 3 * 3600_000)], grupos, links, null, Date.parse('2026-10-28T14:30:00.000Z'));
+  it('pendentes: só quem espera, na ordem da fila, com espera traduzida', () => {
+    const itens = montarCaixa([espera('acme-app', 3 * 3600_000)], grupos, null, Date.parse('2026-10-28T14:30:00.000Z'));
     expect(itens).toEqual([
       {
         grupo: 'acme-app',
         nome: 'Nome acme-app',
-        projeto: { cliente: 'Acme', repo: 'acme', github: 'org/acme' },
+        projeto: null,
         esperando: {
           motivo: 'cliente_esperando',
           de: 'Tânia',
@@ -76,7 +60,7 @@ describe('montarCaixa', () => {
       ['dm-5511', 1],
       ['calado', 0],
     ]);
-    const itens = montarCaixa([espera('acme-app', 1)], grupos, links, mov);
+    const itens = montarCaixa([espera('acme-app', 1)], grupos, mov);
     expect(itens.map((i) => [i.grupo, i.esperando ? 'espera' : 'ok', i.do_cliente_desde])).toEqual([
       ['acme-app', 'espera', 2],
       ['dm-5511', 'ok', 1],

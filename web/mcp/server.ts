@@ -1998,22 +1998,18 @@ server.registerTool(
   "caixa_de_entrada",
   {
     description:
-      "Quem está esperando resposta e de qual projeto, em todos os chats coletados (o operador não precisa " +
-      "abrir o WhatsApp). Use pra 'quem me mandou mensagem?', 'tem cliente esperando?', 'o que rolou hoje?'. " +
-      "Cada item traz o chat, o `projeto` (cliente, pasta do repo e GitHub, quando o chat está linkado) e, se " +
-      "alguém espera, `esperando` (quem, prévia, desde quando, há quanto tempo); pendentes vêm primeiro, quem " +
-      "espera há mais tempo no topo. Esperando = a última fala é de cliente (ou te mencionaram) e ninguém da " +
-      "conta respondeu depois; chat silenciado ou marcado resolvido não entra. Só lê: não marca nada como " +
-      "visto (ao contrário de `novidades`). `todos: true` inclui os chats em que cliente escreveu desde `desde` " +
-      "mesmo já respondidos, com `do_cliente_desde`. Conversa que o cliente fechou (\"ok\", \"combinado\", " +
-      "\"valeu\", figurinha) não entra: vem só a contagem em `encerrados`. Espera cuja última fala do cliente " +
-      "passou de `dias` (default 7) vem resumida em `antigos` (nome e tempo). Ao responder o operador, agrupe " +
-      "por projeto, diga em uma linha o que cada um quer e ainda descarte o que for só social; cite os " +
-      "`antigos` numa linha. Num repositório ligado a um chat (`.claude/whatsapp.json`, bloco wa-link no " +
-      "CLAUDE.md), passe `grupos` com o(s) slug(s) dele em vez de ler a caixa inteira; pra 'teve mensagem nova?' " +
-      "esta tool basta, e `ler_mensagens` (bem mais caro) só entra se precisar do conteúdo. Se vier `avisos` " +
-      "(serviço de IA falhando), mostre ANTES de tudo, numa linha cada. Mostre a data e hora de Brasília da última mensagem (`ultima_brt`) com quanto " +
-      "tempo faz em relação a `agora_brt` (ex: \"28/10 09:34, há 2h\"). Pra ler a conversa, `ler_mensagens(grupo)`.",
+      "Quem está esperando resposta em todos os chats coletados (o operador não precisa abrir o WhatsApp). " +
+      "Use pra 'quem me mandou mensagem?', 'tem cliente esperando?', 'o que rolou hoje?'. " +
+      "Cada item traz o chat e, se alguém espera, `esperando` (quem, prévia, desde quando, há quanto tempo); " +
+      "pendentes vêm primeiro, quem espera há mais tempo no topo. Esperando = a última fala é de cliente " +
+      "(ou te mencionaram) e ninguém da conta respondeu depois; chat silenciado ou marcado resolvido não entra. " +
+      "Só lê: não marca nada como visto (ao contrário de `novidades`). `todos: true` inclui os chats em que " +
+      "cliente escreveu desde `desde` mesmo já respondidos, com `do_cliente_desde`. Conversa que o cliente " +
+      "fechou (\"ok\", \"combinado\", \"valeu\", figurinha) não entra: vem só a contagem em `encerrados`. " +
+      "Espera cuja última fala do cliente passou de `dias` (default 7) vem resumida em `antigos` (nome e tempo). " +
+      "Se vier `avisos` (serviço de IA falhando), mostre ANTES de tudo, numa linha cada. Mostre a data e hora " +
+      "de Brasília da última mensagem (`ultima_brt`) com quanto tempo faz em relação a `agora_brt` (ex: \"28/10 09:34, há 2h\"). " +
+      "Pra ler a conversa, `ler_mensagens(grupo)`.",
     inputSchema: {
       todos: z.boolean().optional().describe("default false = só quem espera resposta; true = também o que se mexeu desde `desde`"),
       desde: z.string().optional().describe("ISO (ex 2026-10-28T09:00:00-03:00); só no modo todos; default = últimas 24 h"),

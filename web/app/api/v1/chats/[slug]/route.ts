@@ -19,7 +19,6 @@ import {
   dsSetResolved,
   dsTriage,
 } from "@/lib/data-source";
-import { readLinks } from "@/lib/links";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,11 +30,10 @@ function slugDaUrl(req: Request): string {
   return slug;
 }
 
-/** Estado de triagem + vínculo GitHub do chat, na forma exposta pela API v1. */
+/** Estado de triagem do chat, na forma exposta pela API v1. */
 async function triagemDoChat(slug: string) {
-  const [triagem, links] = await Promise.all([dsTriage(), readLinks()]);
+  const triagem = await dsTriage();
   return {
-    github: links[slug]?.github ?? null,
     triage: {
       mode: triagem.autonomo?.[slug] === true ? "autonomous" : "confirm",
       muted: triagem.muted?.[slug] === true,

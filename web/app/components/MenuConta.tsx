@@ -7,7 +7,6 @@ import { useTema } from "./ThemeToggle";
 
 const LINKS: Array<{ href: string; rotulo: string }> = [
   { href: "/equipe", rotulo: "Equipe" },
-  { href: "/links", rotulo: "Links de projeto" },
   { href: "/novo?modo=contato", rotulo: "Contatos" },
   { href: "/config", rotulo: "Configurações" },
 ];

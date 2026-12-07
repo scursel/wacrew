@@ -3,7 +3,6 @@ import { buildContacts, numberFromJid, roleOf, type Contacts } from './contacts'
 import { type GroupSummary, listGroups, readGroupRecords } from './data';
 import { horaBRT } from './context';
 import { buildInbox, type InboxItem } from './inbox';
-import { type LinksMap, readLinks } from './links';
 import { relativeLabel } from './sla';
 import { lerAvisosDeSaude } from './saude-ia';
 import { readTriage } from './triage';
@@ -83,12 +82,6 @@ export interface OpcoesCaixa {
 }
 
 const DIA_MS = 24 * 60 * 60_000;
-
-export function projetoDe(links: LinksMap, slug: string): ProjetoDoChat | null {
-  const l = links[slug];
-  if (!l) return null;
-  return { cliente: l.cliente, repo: basename(l.repoPath), github: l.github || null };
-}
 
 function paraEspera(i: InboxItem, agora: number): EsperaDoChat {
   return {
@@ -185,7 +178,6 @@ export function contarDoCliente(
 export function montarCaixa(
   inbox: InboxItem[],
   grupos: GroupSummary[],
-  links: LinksMap,
   movimentados: Map<string, number> | null,
   agora: number = Date.now(),
 ): ItemCaixaEntrada[] {
@@ -195,7 +187,7 @@ export function montarCaixa(
     return {
       grupo: slug,
       nome: g?.name ?? nome,
-      projeto: projetoDe(links, slug),
+      projeto: null,
       esperando: espera ? paraEspera(espera, agora) : null,
       do_cliente_desde: movimentados ? (movimentados.get(slug) ?? 0) : null,
       ultima: { previa: g?.lastPreview ?? null, quando: g?.lastTimestamp ?? null },
@@ -215,7 +207,7 @@ export function montarCaixa(
 
 export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntrada> {
   const filtro = opts.grupos?.length ? new Set(opts.grupos) : null;
-  const [todosGrupos, links, triage] = await Promise.all([listGroups(), readLinks(), readTriage()]);
+  const [todosGrupos, triage] = await Promise.all([listGroups(), readTriage()]);
   // Silenciado some da fila do painel; aqui também, nos dois modos.
   const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[g.slug]);
   const fila = await buildInbox({ grupos, ...(filtro ? { slugs: filtro } : {}) });
@@ -229,14 +221,14 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
     antigos: antigos.map((i) => ({
       grupo: i.slug,
       nome: i.groupName,
-      projeto: projetoDe(links, i.slug)?.repo ?? null,
+      projeto: null,
       ha: i.waitingLabel,
       ultima_brt: horaBRT(i.timestamp),
     })),
   };
 
   if (!opts.todos) {
-    const itens = montarCaixa(inbox, grupos, links, null, agora);
+    const itens = montarCaixa(inbox, grupos, null, agora);
     return { modo: 'pendentes', desde: null, total: itens.length, itens, ...extra };
   }
 
@@ -246,6 +238,6 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const contagens = await Promise.all(
     recentes.map(async (g) => [g.slug, contarDoCliente(await readGroupRecords(g.slug), desde, contacts)] as const),
   );
-  const itens = montarCaixa(inbox, grupos, links, new Map(contagens), agora);
+  const itens = montarCaixa(inbox, grupos, new Map(contagens), agora);
   return { modo: 'todos', desde, total: itens.length, itens, ...extra };
 }

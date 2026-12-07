@@ -3,7 +3,7 @@ import type { CaixaEntrada } from './caixa-de-entrada';
 import type { ContextoAtribuicao } from './caixa-dados';
 import type { GroupSummary } from './data';
 import type { Dashboard } from './dashboard';
-import type { LinksMap } from './links';
+type LinksMap = Record<string, { repoPath?: string; github?: string; cliente?: string }>;
 import type { TriageState } from './triage';
 import { CATALOGO_VAZIO, montarClientesAutocenter } from './escritorio-estado';
 import { cfgPadraoDeDepartamentos } from './escritorio-zonas';
