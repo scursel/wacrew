@@ -1567,7 +1567,7 @@ server.registerTool(
       const { ctx, modo, trava } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "editado", operador_pediu === true);
       if (travado) return travado;
-      const rev = revisar({ ...ctx, baloes: [texto.trim()] });
+      const rev = revisar({ ...ctx, agora: new Date(), baloes: [texto.trim()] });
       if (!rev.ok) return fail(`revisão recusou (${rev.resumo}); nada foi editado. Sugestões: ${rev.sugestoes.join("; ")}.`);
       const { jid, label } = await resolveDestino(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
