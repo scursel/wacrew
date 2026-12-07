@@ -22,13 +22,13 @@ const OFICINA_RECTS = [
 
 export type ZonaAutocenterBbox = 'recepcao' | 'vendas' | 'financeiro' | 'outros';
 
-/** Bboxes de atendimento. Peças compartilha Vendas e Outros ocupa um nicho no Financeiro. */
+/** Bboxes de atendimento. Vendas e Peças formam uma sala única e Outros ocupa um nicho no Financeiro. */
 export const AUTOCENTER_ZONA_BBOX: Record<
   ZonaAutocenterBbox,
   { c0: number; r0: number; w: number; h: number }
 > = {
-  recepcao: { c0: 1, r0: 2, w: 18, h: 7 },
-  vendas: { c0: 20, r0: 2, w: 29, h: 7 },
+  recepcao: { c0: 1, r0: 2, w: 24, h: 7 },
+  vendas: { c0: 26, r0: 2, w: 23, h: 7 },
   financeiro: { c0: 1, r0: 14, w: 17, h: 9 },
   outros: { c0: 18, r0: 18, w: 4, h: 5 },
 };

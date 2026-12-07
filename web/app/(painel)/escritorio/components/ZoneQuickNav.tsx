@@ -12,9 +12,9 @@ export interface ZoneCameraTarget {
 }
 
 export const AUTOCENTER_ZONE_TARGETS: readonly ZoneCameraTarget[] = [
-  { id: 'recepcao', label: 'Recepção', color: '#fde68a', col: 10, row: 5.5, areaId: 'ac-recepcao' },
-  { id: 'vendas', label: 'Vendas', color: '#93c5fd', col: 27, row: 5.5, areaId: 'ac-vendas' },
-  { id: 'financeiro', label: 'Financeiro', color: '#a7f3d0', col: 11, row: 18, areaId: 'ac-financeiro' },
+  { id: 'recepcao', label: 'Recepção', color: '#fde68a', col: 12.5, row: 5.5, areaId: 'ac-recepcao' },
+  { id: 'vendas', label: 'Vendas e Peças', color: '#93c5fd', col: 37, row: 5.5, areaId: 'ac-vendas' },
+  { id: 'financeiro', label: 'Financeiro', color: '#a7f3d0', col: 9, row: 18, areaId: 'ac-financeiro' },
   { id: 'oficina', label: 'Oficina', color: '#fca5a5', col: 38, row: 23, areaId: 'ac-oficina' },
 ];
 

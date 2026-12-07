@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
- * Planta Autocenter V7 (50 × 36).
- * A galeria liga Recepção, Vendas e Peças ao corredor sul. As soleiras
- * sinalizam a transição do atendimento para as duas alas da Oficina.
+ * Planta Autocenter V9 (50 × 36).
+ * Recepção ampla com duas salas de espera simétricas em torno do balcão
+ * central; Vendas e Peças numa sala única; Financeiro com oito estações
+ * em duas fileiras. A galeria de mármore liga as três portas ao corredor
+ * sul. As soleiras sinalizam a transição do atendimento para as duas
+ * alas da Oficina.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const COLS = 50;
 const ROWS = 36;
-const VERSION = 8;
+const VERSION = 9;
 
 const WALL = 0;
 const MARBLE = 1;
@@ -64,10 +67,9 @@ function addAnchor(uid, col, row) {
 }
 
 // Pisos das salas e alas. As duas alas da oficina também incluem as soleiras.
-fillRect(1, 2, 18, 7, CARPET, BLUE_CARPET);
-fillRect(20, 2, 12, 7, WOOD);
-fillRect(33, 2, 16, 7, TILE_CHECK);
-fillRect(1, 10, 18, 2, MARBLE);
+fillRect(1, 2, 24, 7, CARPET, BLUE_CARPET);
+fillRect(26, 2, 23, 7, WOOD);
+fillRect(1, 10, 48, 2, MARBLE);
 fillRect(1, 12, 21, 11, TILE_WHITE);
 fillRect(28, 12, 21, 23, CONCRETE, GREY_CONCRETE);
 fillRect(1, 23, 21, 12, CONCRETE, GREY_CONCRETE);
@@ -80,16 +82,15 @@ fillRect(49, 0, 1, 36, WALL);
 fillRect(0, 35, 23, 1, WALL);
 fillRect(27, 35, 23, 1, WALL);
 
-// Divisórias do atendimento norte e portas para a galeria.
-fillRect(19, 0, 1, 10, WALL);
-fillRect(32, 0, 1, 10, WALL);
-fillRect(1, 9, 4, 1, WALL);
-fillRect(8, 9, 16, 1, WALL);
-fillRect(28, 9, 11, 1, WALL);
-fillRect(42, 9, 7, 1, WALL);
-fillRect(5, 9, 3, 1, CARPET, BLUE_CARPET);
-fillRect(24, 9, 4, 1, WOOD);
-fillRect(39, 9, 3, 1, TILE_CHECK);
+// Divisória entre a recepção e a sala única de vendas e peças, com uma
+// porta em cada sala para a galeria.
+fillRect(25, 0, 1, 10, WALL);
+fillRect(1, 9, 10, 1, WALL);
+fillRect(11, 9, 3, 1, CARPET, BLUE_CARPET);
+fillRect(14, 9, 11, 1, WALL);
+fillRect(26, 9, 10, 1, WALL);
+fillRect(36, 9, 3, 1, WOOD);
+fillRect(39, 9, 10, 1, WALL);
 
 // Paredes norte de dois tiles. As aberturas ficam nos alinhamentos das passagens.
 fillRect(1, 12, 9, 2, WALL);
@@ -110,73 +111,78 @@ fillRect(27, 18, 1, 2, CONCRETE, GREY_CONCRETE);
 fillRect(27, 29, 1, 2, CONCRETE, GREY_CONCRETE);
 addAnchor('door-exit', 25, 34);
 
-// Recepção — balcão à esquerda e espera agrupada em torno de mesas baixas.
+// Recepção — balcão central no eixo da porta, com duas salas de espera
+// simétricas (sofá, mesa de centro e poltrona) e uma fileira de espera
+// ao sul. Plantas emolduram a entrada.
 addWall('rec-elev-1', 'AIO_ELEVATOR', 2, 0);
-addWall('rec-paint', 'AIO_PAINTING_0', 8, 0);
-addWall('rec-elev-2', 'AIO_ELEVATOR', 11, 0);
+addWall('rec-paint', 'AIO_PAINTING_0', 12, 0);
+addWall('rec-elev-2', 'AIO_ELEVATOR', 22, 0);
 addFloor('rec-palm', 'AIO_PLANT_PALM', 1, 2);
-addFloor('rec-main-desk', 'AIO_RECEPTION_DESK', 6, 5);
-addAnchor('post-rec', 7, 3);
-addFloor('seat-rec-1', 'AIO_CAFE_CHAIR_RIGHT', 2, 4);
-addFloor('seat-rec-2', 'AIO_CAFE_CHAIR_RIGHT', 2, 7);
-addFloor('seat-rec-3', 'AIO_SOFA_DOWN', 14, 3);
-addFloor('seat-rec-4', 'AIO_ARMCHAIR_LEFT', 17, 6);
-addFloor('seat-rec-5', 'AIO_ARMCHAIR_LEFT', 17, 8);
-addFloor('seat-rec-6', 'AIO_CHAIR_BACK_BLUE', 7, 6);
-addFloor('seat-rec-7', 'AIO_CAFE_CHAIR_RIGHT', 12, 6);
-addFloor('rec-table-w', 'AIO_CAFE_TABLE', 3, 6);
-addFloor('rec-table', 'AIO_COFFEE_TABLE', 14, 6);
-addFloor('rec-plant-sofa', 'AIO_PLANT_MONSTERA', 13, 3);
-addFloor('rec-plant-lounge', 'AIO_PLANT_FERN', 18, 8);
-addFloor('rec-plant-n', 'AIO_PLANT_FICUS', 18, 3);
-addFloor('rec-plant-s', 'AIO_PLANT_FERN', 1, 8);
+addFloor('rec-ficus', 'AIO_PLANT_FICUS', 24, 2);
+addFloor('rec-main-desk', 'AIO_RECEPTION_DESK', 10, 5);
+addAnchor('post-rec', 11, 3);
+addFloor('seat-rec-1', 'AIO_SOFA_DOWN', 3, 3);
+addFloor('rec-table-w', 'AIO_COFFEE_TABLE', 3, 5);
+addFloor('seat-rec-2', 'AIO_ARMCHAIR_LEFT', 7, 4);
+addFloor('seat-rec-3', 'AIO_SOFA_DOWN', 19, 3);
+addFloor('rec-table-e', 'AIO_COFFEE_TABLE', 20, 5);
+addFloor('seat-rec-4', 'AIO_ARMCHAIR_RIGHT', 17, 4);
+addFloor('seat-rec-5', 'AIO_CHAIR_BACK_BLUE', 4, 7);
+addFloor('seat-rec-6', 'AIO_CHAIR_BACK_BLACK', 8, 7);
+addFloor('seat-rec-7', 'AIO_CHAIR_BACK_GREEN', 16, 7);
+addFloor('seat-rec-8', 'AIO_CHAIR_BACK_RED', 20, 7);
+addFloor('rec-plant-sw', 'AIO_PLANT_FERN', 1, 8);
+addFloor('rec-plant-se', 'AIO_PLANT_FERN', 24, 8);
+addFloor('rec-plant-door-w', 'AIO_PLANT_MONSTERA', 9, 8);
+addFloor('rec-plant-door-e', 'AIO_PLANT_MONSTERA', 15, 8);
 addFloor('hall-plant-w', 'AIO_PLANT_FICUS', 1, 11);
 addFloor('hall-plant-mid', 'AIO_PLANT_FICUS', 14, 11);
 addFloor('hall-plant-rec', 'AIO_PLANT_MONSTERA', 18, 11);
 addFloor('hall-plant-vnd', 'AIO_PLANT_MONSTERA', 31, 11);
+addFloor('hall-plant-e', 'AIO_PLANT_MONSTERA', 44, 11);
 
-// Vendas — balcão no meio, equipamentos na parede e atendimento voltado para a galeria.
-addWall('vnd-clock', 'AIO_CLOCK', 27, 0);
-addFloor('vnd-plant-n', 'AIO_PLANT_FICUS', 20, 2);
-addFloor('vnd-filing-1', 'AIO_FILING_CABINET', 22, 2);
-addFloor('vnd-filing-2', 'AIO_FILING_CABINET', 23, 2);
-addFloor('vnd-cooler', 'AIO_WATER_COOLER', 24, 2);
-addFloor('vnd-shelf-1', 'AIO_BOOKSHELF_0', 28, 2);
-addFloor('vnd-shelf-2', 'AIO_BOOKSHELF_1', 30, 2);
-addFloor('vnd-binders', 'AIO_BINDER_SHELF', 25, 2);
-addFloor('vnd-desk', 'AIO_DESK_WOOD_0', 24, 5);
-addFloor('vnd-counter-1', 'AIO_COUNTER_DRAWERS', 26, 5);
-addFloor('vnd-counter-2', 'AIO_COUNTER_PLAIN', 27, 5);
-addFloor('vnd-printer', 'AIO_PRINTER', 28, 5);
-addAnchor('post-vnd', 25, 3);
-addFloor('seat-vnd-1', 'AIO_CHAIR_BACK_BLUE', 24, 6);
-addFloor('seat-vnd-2', 'AIO_CHAIR_BACK_BLACK', 26, 6);
-addFloor('seat-vnd-3', 'AIO_SOFA_DOWN', 20, 6);
-addFloor('vnd-side-counter', 'AIO_COUNTER_DRAWERS', 31, 6);
-addFloor('vnd-side-supplies', 'AIO_COUNTER_PLAIN', 31, 8);
-addFloor('vnd-plant-s', 'AIO_PLANT_BONSAI', 20, 8);
-
-// Peças — extensão de Vendas com entrada própria, expositores e um corredor entre as prateleiras.
-addWall('pcs-shelf-wall-w', 'AIO_SHELF_WALL', 37, 0);
-addWall('pcs-shelf-wall-e', 'AIO_SHELF_WALL', 42, 0);
+// Vendas e peças — uma sala só, piso único de madeira: balcão de vendas
+// a oeste, peças a leste, e um vão livre no meio ligando a porta ao fundo.
+addWall('vnd-clock', 'AIO_CLOCK', 37, 0);
+addWall('pcs-shelf-wall-w', 'AIO_SHELF_WALL', 30, 0);
+addWall('pcs-shelf-wall-e', 'AIO_SHELF_WALL', 43, 0);
+addFloor('vnd-filing-1', 'AIO_FILING_CABINET', 27, 2);
+addFloor('vnd-filing-2', 'AIO_FILING_CABINET', 28, 2);
+addFloor('vnd-shelf-1', 'AIO_BOOKSHELF_0', 30, 2);
+addFloor('vnd-shelf-2', 'AIO_BOOKSHELF_1', 33, 2);
+addFloor('vnd-binders', 'AIO_BINDER_SHELF', 36, 2);
+addFloor('vnd-binders-2', 'AIO_BINDER_SHELF', 38, 2);
+addFloor('vnd-cooler', 'AIO_WATER_COOLER', 46, 2);
+addFloor('vnd-plant-n', 'AIO_PLANT_BONSAI', 48, 2);
+addFloor('seat-vnd-3', 'AIO_SOFA_DOWN', 26, 3);
+addAnchor('post-vnd', 30, 3);
 addFloor('pcs-shelf-1', 'AIO_BOOKSHELF_1', 35, 3);
-addFloor('pcs-counter', 'AIO_COUNTER_DRAWERS', 39, 3);
-addFloor('pcs-display', 'ASSET_136', 40, 3);
-addFloor('pcs-shelf-2', 'AIO_BOOKSHELF_0', 44, 3);
-addFloor('pcs-shelf-3', 'ASSET_18', 35, 6);
-addFloor('pcs-shelf-4', 'ASSET_18', 44, 6);
-addFloor('pcs-crates', 'ASSET_139', 46, 6);
-addFloor('pcs-crates-w', 'ASSET_135', 37, 6);
-addFloor('pcs-rack-w', 'ASSET_24', 33, 10, RACK_STEEL);
-addFloor('pcs-rack-e', 'ASSET_24', 45, 10, RACK_STEEL);
-for (const [i, [col, row]] of [
-  [33, 3], [33, 5], [33, 7], [47, 3], [48, 3], [48, 6], [48, 8],
-  [35, 10], [36, 10], [44, 10], [47, 10], [48, 10],
-].entries()) {
-  addFloor(`pcs-tires-${i + 1}`, 'AC_TIRE_STACK', col, row);
-}
+addFloor('pcs-shelf-2', 'ASSET_18', 40, 3);
+addFloor('pcs-shelf-3', 'ASSET_18', 44, 3);
+addFloor('vnd-desk', 'AIO_DESK_WOOD_0', 29, 5);
+addFloor('vnd-counter-1', 'AIO_COUNTER_DRAWERS', 31, 5);
+addFloor('vnd-counter-2', 'AIO_COUNTER_PLAIN', 32, 5);
+addFloor('vnd-printer', 'AIO_PRINTER', 33, 5);
+addFloor('pcs-counter', 'AIO_COUNTER_DRAWERS', 38, 5);
+addFloor('pcs-display', 'ASSET_136', 40, 5);
+addFloor('pcs-crates', 'ASSET_139', 46, 5);
+addFloor('seat-vnd-1', 'AIO_CHAIR_BACK_BLUE', 29, 6);
+addFloor('seat-vnd-2', 'AIO_CHAIR_BACK_BLACK', 31, 6);
+addFloor('pcs-shelf-4', 'ASSET_18', 35, 6);
+addFloor('pcs-shelf-5', 'ASSET_18', 44, 6);
+addFloor('pcs-crates-w', 'ASSET_135', 46, 6);
+addFloor('pcs-tires-1', 'AC_TIRE_STACK', 48, 3);
+addFloor('pcs-tires-2', 'AC_TIRE_STACK', 48, 4);
+addFloor('pcs-tires-3', 'AC_TIRE_STACK', 47, 6);
+addFloor('pcs-tires-4', 'AC_TIRE_STACK', 48, 6);
+addFloor('pcs-tires-5', 'AC_TIRE_STACK', 47, 8);
+addFloor('pcs-tires-6', 'AC_TIRE_STACK', 48, 8);
+addFloor('pcs-rack-w', 'ASSET_24', 34, 7, RACK_STEEL);
+addFloor('pcs-rack-e', 'ASSET_24', 46, 7, RACK_STEEL);
+addFloor('vnd-plant-s', 'AIO_PLANT_BONSAI', 26, 8);
 
-// Financeiro — a bancada de arquivo enquadra quatro estações e uma ilha de impressão.
+// Financeiro — oito estações em duas fileiras de quatro, com um balcão de
+// apoio no fim de cada fileira e circulação livre entre elas.
 addWall('fin-board', 'AIO_WHITEBOARD', 2, 12);
 addWall('fin-poster', 'ASSET_118', 15, 12);
 addWall('fin-clock', 'AIO_CLOCK', 20, 12);
@@ -188,21 +194,28 @@ addFloor('fin-shelf', 'AIO_BINDER_SHELF', 17, 14);
 addFloor('fin-print-counter', 'AIO_COUNTER_DRAWERS', 18, 14);
 addFloor('fin-printer', 'AIO_PRINTER', 19, 14);
 addFloor('fin-cooler', 'AIO_WATER_COOLER', 21, 14);
-addFloor('fin-desk-1', 'AIO_DESK_WOOD_0', 5, 17);
-addFloor('fin-desk-side-1', 'AIO_COUNTER_DRAWERS', 7, 17);
-addFloor('fin-desk-2', 'AIO_DESK_WOOD_1', 15, 17);
-addFloor('fin-desk-side-2', 'AIO_COUNTER_DRAWERS', 17, 17);
-addFloor('fin-desk-3', 'AIO_DESK_WOOD_2', 2, 20);
-addFloor('fin-desk-side-3', 'AIO_COUNTER_PLAIN', 4, 20);
-addFloor('fin-desk-4', 'AIO_DESK_WOOD_0', 9, 20);
-addFloor('fin-bin', 'AIO_TRASH_BIN', 6, 20);
-addAnchor('post-fin', 6, 15);
-addFloor('seat-fin-1', 'AIO_CHAIR_BACK_GREEN', 5, 18);
-addFloor('seat-fin-2', 'AIO_CHAIR_BACK_BLACK', 15, 18);
-addFloor('seat-fin-3', 'AIO_CHAIR_BACK_RED', 2, 21);
-addFloor('seat-fin-4', 'AIO_CHAIR_BACK_BLUE', 9, 21);
+addAnchor('post-fin', 8, 15);
+addFloor('fin-desk-1', 'AIO_DESK_WOOD_0', 2, 17);
+addFloor('fin-desk-2', 'AIO_DESK_WOOD_1', 6, 17);
+addFloor('fin-desk-3', 'AIO_DESK_WOOD_2', 10, 17);
+addFloor('fin-desk-4', 'AIO_DESK_WOOD_0', 14, 17);
+addFloor('fin-counter-n', 'AIO_COUNTER_DRAWERS', 16, 17);
+addFloor('seat-fin-1', 'AIO_CHAIR_BACK_GREEN', 2, 18);
+addFloor('seat-fin-2', 'AIO_CHAIR_BACK_BLACK', 6, 18);
+addFloor('seat-fin-3', 'AIO_CHAIR_BACK_RED', 10, 18);
+addFloor('seat-fin-4', 'AIO_CHAIR_BACK_BLUE', 14, 18);
+addFloor('fin-desk-5', 'AIO_DESK_WOOD_1', 2, 20);
+addFloor('fin-desk-6', 'AIO_DESK_WOOD_2', 6, 20);
+addFloor('fin-desk-7', 'AIO_DESK_WOOD_0', 10, 20);
+addFloor('fin-desk-8', 'AIO_DESK_WOOD_1', 14, 20);
+addFloor('fin-counter-s', 'AIO_COUNTER_PLAIN', 16, 20);
+addFloor('fin-bin', 'AIO_TRASH_BIN', 5, 20);
+addFloor('seat-fin-5', 'AIO_CHAIR_BACK_BLUE', 2, 21);
+addFloor('seat-fin-6', 'AIO_CHAIR_BACK_GREEN', 6, 21);
+addFloor('seat-fin-7', 'AIO_CHAIR_BACK_BLACK', 10, 21);
+addFloor('seat-fin-8', 'AIO_CHAIR_BACK_RED', 14, 21);
 addFloor('fin-plant-w', 'AIO_PLANT_FERN', 1, 22);
-addFloor('fin-plant-e', 'AIO_PLANT_FICUS', 12, 22);
+addFloor('fin-plant-e', 'AIO_PLANT_FICUS', 21, 22);
 addFloor('out-desk', 'AIO_DESK_WOOD_1', 18, 20);
 addFloor('seat-out-1', 'AIO_CHAIR_BACK_BLACK', 18, 21);
 addFloor('seat-out-2', 'AIO_CHAIR_BACK_BLUE', 19, 21);
