@@ -91,6 +91,7 @@ import {
   dsAgendaEventos } from "../lib/data-source";
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
+import { mensagensDoDiaBrt, validarDataDia } from "../lib/resumo-dia";
 import { numberFromJid, roleOf, sendableDmJid } from "../lib/contacts";
 import { explicarSinal } from "../lib/dashboard";
 
@@ -647,7 +648,7 @@ server.registerTool(
   {
     description:
       "Devolve TODAS as mensagens de um chat num dia (texto + transcrições, transcrevendo os áudios que faltam) pra você resumir. " +
-      "Default: hoje (data em UTC). Pras mensagens recentes sem recorte por dia, use 'ler_mensagens'.",
+      "Default: hoje (data em Brasília). Pras mensagens recentes sem recorte por dia, use 'ler_mensagens'.",
     inputSchema: {
       grupo: z.string().describe("slug do grupo"),
       data: z.string().optional().describe("YYYY-MM-DD; default = hoje"),
@@ -656,8 +657,8 @@ server.registerTool(
   async ({ grupo: grupoPedido, data }) => {
     try {
       const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
-      const dia = data ?? new Date().toISOString().slice(0, 10);
-      let msgs = (await mensagensDaConversa(grupo)).msgs.filter((m) => m.timestamp.startsWith(dia));
+      const dia = data === undefined ? diaBrt(Date.now()) : validarDataDia(data);
+      let msgs = mensagensDoDiaBrt((await mensagensDaConversa(grupo)).msgs, dia);
       // Transcreve os áudios/vídeos LOCAIS do dia que faltam (modelo morno, com
       // teto — não pendura a chamada nos que só estão na nuvem nem em lotes grandes).
       const pend = pendingMedia(msgs);
@@ -665,7 +666,7 @@ server.registerTool(
       if (pend.length) {
         const r = await transcribeBatch(grupo, pend);
         restantes = r.restantes;
-        msgs = (await mensagensDaConversa(grupo)).msgs.filter((m) => m.timestamp.startsWith(dia));
+        msgs = mensagensDoDiaBrt((await mensagensDaConversa(grupo)).msgs, dia);
       }
       const c = await contacts();
       return text({
