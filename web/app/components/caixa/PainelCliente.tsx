@@ -10,7 +10,7 @@ import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
 import { useRotas } from "../RotasPainel";
 import type { ContatoCrm } from "@/lib/contatos-crm";
-import { Avatar, Button, Field, IconButton, Input, MedidorUso, Pares, Textarea, cn, Icone } from "../ui";
+import { Avatar, Button, Field, IconButton, Input, MedidorUso, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
 type IdSecao = "resumo" | "contato" | "orcamento" | "contrato" | "pessoas" | "notas" | "copiloto" | "midia";
 
@@ -135,6 +135,30 @@ export function PainelCliente({
   const ref = useRef<HTMLElement>(null);
   const [abertas, setAbertas] = useState(ABERTAS_PADRAO);
   const [editandoContrato, setEditandoContrato] = useState(false);
+  const [copilotoAtivo, setCopilotoAtivo] = useState(Boolean(dono?.copiloto));
+  const [salvandoCopiloto, setSalvandoCopiloto] = useState(false);
+  useEffect(() => {
+    setCopilotoAtivo(Boolean(dono?.copiloto));
+  }, [dados.slug, dono?.copiloto]);
+
+  async function alternarCopiloto(proximo: boolean) {
+    const anterior = copilotoAtivo;
+    setCopilotoAtivo(proximo);
+    setSalvandoCopiloto(true);
+    try {
+      const res = await fetch("/api/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "copilot", slug: dados.slug, value: proximo }),
+      });
+      if (!res.ok) throw new Error("falha");
+      onSalvo?.();
+    } catch {
+      setCopilotoAtivo(anterior);
+    } finally {
+      setSalvandoCopiloto(false);
+    }
+  }
   const [qtdResumos, setQtdResumos] = useState<number | null>(null);
   const notas = useNotas(dados.slug, dono !== null);
 
@@ -358,12 +382,23 @@ export function PainelCliente({
           </p>
         )}
         {dono && (
-          <Pares
-            className="mt-4"
-            itens={[
-              { rotulo: "Envio da IA", valor: dono.autonomo ? "autônomo" : "com confirmação" },
-            ]}
-          />
+          <>
+            <Pares
+              className="mt-4"
+              itens={[
+                { rotulo: "Envio da IA", valor: dono.autonomo ? "autônomo" : "com confirmação" },
+              ]}
+            />
+            <div className="mt-3 flex items-center justify-between gap-2 text-[13px]">
+              <span className="text-fg-soft">Copiloto IA nesta conversa</span>
+              <Toggle
+                checked={copilotoAtivo}
+                onChange={(v: boolean) => void alternarCopiloto(v)}
+                disabled={salvandoCopiloto}
+                aria-label="Ativar Copiloto IA nesta conversa"
+              />
+            </div>
+          </>
         )}
       </Secao>
 

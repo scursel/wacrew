@@ -358,7 +358,7 @@ const INSTRUCTIONS =
 const server = new McpServer(
   {
     name: "whatsapp-collector",
-    version: process.env.WACREW_MCP_VERSION ?? "0.1.0",
+    version: "0.1.0",
   },
   { instructions: INSTRUCTIONS },
 );
@@ -1736,11 +1736,9 @@ server.registerTool(
   "alertar_chat",
   {
     description:
-      "Liga/desliga a NOTIFICAÇÃO NO MAC (pro humano) quando chega mensagem de cliente num chat — " +
-      "grupo OU DM — por slug. NÃO acorda o agente nem faz o Claude reagir sozinho: é só um aviso de " +
-      "tela pro operador. (Pra o AGENTE ser acordado por mensagem nova — modo monitor/autônomo — arme " +
-      "um Monitor no `data/<slug>/messages.jsonl`, ver CLAUDE.md.) Opt-in por conversa. Depois de " +
-      "notificado, use `novidades` pra puxar o que chegou.",
+      "Liga/desliga o alerta de novidades para um chat — grupo OU DM — por slug. " +
+      "Opt-in por conversa usado por `novidades` e pelo plantão (`--alertar`). " +
+      "Depois de ativado, use `novidades` para puxar o que chegou.",
     inputSchema: {
       grupo: z.string().describe("slug do grupo ou DM (de listar_grupos; DM = dm-<id>)"),
       ativar: z.boolean().describe("true = passa a te notificar; false = para"),

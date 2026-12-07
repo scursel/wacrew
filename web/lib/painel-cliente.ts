@@ -70,6 +70,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
       mensagensCliente30d: linha?.msgsCliente30d ?? 0,
       limiteMensagens: contrato?.limiteMensagens ?? null,
       autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
+      copiloto: Boolean(triage.copilot[b.slug] || (b.irmaos ?? []).some((s) => triage.copilot[s])),
       silenciado: Boolean(triage.muted[b.slug]),
     },
   };

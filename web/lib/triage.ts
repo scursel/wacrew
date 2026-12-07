@@ -239,16 +239,6 @@ export async function setLastSeen(slug: string, isoTimestamp: string): Promise<v
   });
 }
 
-/** Define as fontes de memória vinculadas ao grupo (lista de dirs absolutos). Lista vazia remove. */
-export async function setMemorySources(slug: string, dirs: string[]): Promise<void> {
-  if (!dirs.every((d) => typeof d === 'string')) throw new Error('dirs inválidos');
-  const clean = dirs.filter(Boolean);
-  await alterarTriage((state) => {
-    if (clean.length > 0) state.memorySources[slug] = clean;
-    else delete state.memorySources[slug];
-  });
-}
-
 /** Define as etiquetas de um chat (empresa/contrato). Lista vazia remove. */
 export async function setEtiquetas(slug: string, etiquetas: string[]): Promise<void> {
   const limpas = [...new Set(etiquetas.map((e) => e.trim()).filter(Boolean))];

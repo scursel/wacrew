@@ -937,6 +937,7 @@ export interface PainelCliente {
     /** Limite de mensagens do cliente em 30 dias no contrato; null = sem limite. */
     limiteMensagens: number | null;
     autonomo: boolean;
+    copiloto: boolean;
     silenciado: boolean;
   };
 }

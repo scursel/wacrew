@@ -3,7 +3,7 @@ import { type CompactMsg, compact } from "./context";
 import { readGroupMessages } from "./data";
 import { resolverIrmaosDm } from "./dm-conversa";
 import { fundirMensagens } from "./dm-irmaos";
-import { readBoundMemory, readGroupMemory } from "./memory";
+import { readGroupMemory } from "./memory";
 import { type EntradaResumo, juntarHistoricosResumos, lerResumos } from "./resumo-conversa";
 import { readTriage } from "./triage";
 
@@ -56,9 +56,8 @@ export interface GroupContext {
  * perder contexto quando chega só uma mensagem nova).
  */
 export async function buildContext(slug: string): Promise<GroupContext> {
-  const [{ irmaos, canonico }, triage, todosResumos] = await Promise.all([
+  const [{ irmaos, canonico }, todosResumos] = await Promise.all([
     resolverIrmaosDm(slug),
-    readTriage(),
     lerResumos(),
   ]);
   const listas = await Promise.all(irmaos.map((s) => readGroupMessages(s)));
@@ -69,17 +68,14 @@ export async function buildContext(slug: string): Promise<GroupContext> {
     irmaos.map((s) => (Object.hasOwn(todosResumos, s) ? todosResumos[s] : null)),
   ).slice(0, RESUMOS_CONTEXT_LIMIT);
 
-  // DM partida (telefone × LID): memória e opt-in vivem no slug canônico.
-  const boundDirs = triage.memorySources[canonico] ?? triage.memorySources[slug] ?? [];
-  const [c, groupMemory, sharedMemory] = await Promise.all([
+  // DM partida (telefone × LID): memória vive no slug canônico.
+  const [c, groupMemory] = await Promise.all([
     buildContacts(),
     readGroupMemory(canonico),
-    // Se não há fontes vinculadas, sharedMemory fica vazia — sem fallback pra memória deste projeto.
-    boundDirs.length > 0 ? readBoundMemory(boundDirs) : Promise.resolve(""),
   ]);
   return {
     groupMemory,
-    sharedMemory,
+    sharedMemory: "",
     resumos,
     messages: msgs.map((m) => compact(m, c)),
   };
@@ -88,13 +84,9 @@ export async function buildContext(slug: string): Promise<GroupContext> {
 const SYSTEM_BASE = `Você é um copiloto de IA embutido no painel de WhatsApp do operador (atendimento a clientes).
 Trabalha sempre sobre UM grupo por vez. Responda SEMPRE em português do Brasil (pt-BR), com acentuação correta.
 
-Você recebe, no início da conversa: o CONTEXTO do grupo (mensagens recentes já compactadas —
-quem falou, papel — você/seu time/cliente —, texto, transcrições de áudio, reações) e DUAS
-camadas de memória — use ambas:
-- MEMÓRIA DO PROJETO (Claude Code): base de conhecimento compartilhada que o operador mantém
-  nas sessões com o Claude (decisões, stack, infra, ideias). Vale pra todos os grupos.
-- MEMÓRIA DESTE CLIENTE: fatos curados só deste grupo (nomes, tom de voz, prazos, preferências).
-  Mais específica — quando conflitar com a do projeto, esta prevalece.
+Você recebe, no início da conversa: o CONTEXTO da conversa (mensagens recentes já compactadas —
+quem falou, papel — você/seu time/cliente —, texto, transcrições de áudio, reações) e a
+MEMÓRIA DESTE CLIENTE (fatos curados deste atendimento: veículo, preferências, histórico).
 
 Ações:
 - "resumir": entregue um resumo enxuto em até 6 linhas do que está acontecendo no grupo — pendências,
