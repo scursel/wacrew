@@ -8,8 +8,8 @@ import type { GroupEntry } from './config';
 import { readGroupsConfig } from './config';
 import type { GroupSummary, MessageView } from './data';
 import { listGroups, readGroupMessages } from './data';
-import type { AgenteExecutor, AgenteModo, TriageState } from './triage';
-import { readTriage, setAlert, setAutonomo, setMuted, setNote, setResolved, setTypos, setEtiquetas, setAgente, setExecutor, setLatenciaMaxima } from './triage';
+import type { TriageState } from './triage';
+import { readTriage, setAlert, setAutonomo, setMuted, setNote, setResolved, setTypos, setEtiquetas, setLatenciaMaxima } from './triage';
 import { readAgentSeen, setAgentSeenMany } from './agent-seen';
 import type { Contrato } from './contratos';
 import { readContratos, setContrato } from './contratos';
@@ -110,14 +110,6 @@ export async function dsSetTypos(slug: string, value: boolean): Promise<void> {
 export async function dsSetLatenciaMaxima(slug: string, value: number | null): Promise<void> {
   if (mcpRemote()) { await cloudPost('/api/triage', { action: 'latenciaMaxima', slug, value }); return; }
   return setLatenciaMaxima(slug, value);
-}
-export async function dsSetAgente(slug: string, value: AgenteModo): Promise<void> {
-  if (mcpRemote()) { await cloudPost('/api/triage', { action: 'agente', slug, value }); return; }
-  return setAgente(slug, value);
-}
-export async function dsSetExecutor(slug: string, value: AgenteExecutor): Promise<void> {
-  if (mcpRemote()) { await cloudPost('/api/triage', { action: 'executor', slug, value }); return; }
-  return setExecutor(slug, value);
 }
 export async function dsSetEtiquetas(slug: string, etiquetas: string[]): Promise<void> {
   if (mcpRemote()) { await cloudPost('/api/triage', { action: 'etiquetas', slug, value: etiquetas }); return; }

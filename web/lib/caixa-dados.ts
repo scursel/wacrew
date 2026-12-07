@@ -12,7 +12,6 @@ import {
   OK_VALIDO_MS,
 } from './caixa';
 import { type GroupSummary, listGroups } from './data';
-import { listarDespachos } from './despacho-store';
 import { buildInbox, type InboxItem } from './inbox';
 import { CONTROL_URL, DATA_DIR } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
@@ -144,21 +143,8 @@ async function entregasVivas(): Promise<EntregaViva[]> {
   }
 }
 
-/** Um dia de folga além da validade da pergunta: a passada vem no fuso do operador, não em UTC. */
-const JANELA_DESPACHO_MS = OK_VALIDO_MS + 24 * 60 * 60_000;
-
-/** Perguntas da triagem para o cliente que ainda esperam o "ok N" do operador (só as recentes). */
 async function perguntasPendentes(): Promise<AguardandoOk[]> {
-  const out: AguardandoOk[] = [];
-  const desde = `${new Date(Date.now() - JANELA_DESPACHO_MS).toISOString().slice(0, 10)}T0000`;
-  for (const arquivo of await listarDespachos({ desde })) {
-    for (const item of arquivo.itens) {
-      if (item.acao !== 'enviar' || item.executadoEm) continue;
-      out.push({ slug: item.slug, n: item.n, texto: item.texto ?? item.titulo, desde: arquivo.criadoEm });
-    }
-  }
-  // A mais nova primeiro: a fila mostra uma linha por chat.
-  return out.sort((a, b) => b.desde.localeCompare(a.desde));
+  return [];
 }
 
 /**

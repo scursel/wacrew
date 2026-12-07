@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setAgente, setExecutor, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
+import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
 import { resolverConversa } from "@/lib/equipe/resolver";
 
 export const runtime = "nodejs";
@@ -17,7 +17,7 @@ interface BulkValue {
 }
 
 interface TriagePost {
-  action?: "resolved" | "status" | "snooze" | "markedUnread" | "bulk" | "muted" | "note" | "lastSeen" | "copilot" | "alertar" | "autonomo" | "typos" | "etiquetas" | "agente" | "executor" | "latenciaMaxima" | "ignorarSinal";
+  action?: "resolved" | "status" | "snooze" | "markedUnread" | "bulk" | "muted" | "note" | "lastSeen" | "copilot" | "alertar" | "autonomo" | "typos" | "etiquetas" | "latenciaMaxima" | "ignorarSinal";
   slug?: string;
   value?: string | boolean | number | null | BulkValue | string[];
 }
@@ -143,18 +143,6 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "value deve ser string[]" }, { status: 400 });
       }
       await setEtiquetas(slug, value);
-      break;
-    case "agente":
-      if (value !== "off" && value !== "issue" && value !== "pr") {
-        return NextResponse.json({ error: 'value deve ser "off", "issue" ou "pr"' }, { status: 400 });
-      }
-      await setAgente(slug, value);
-      break;
-    case "executor":
-      if (value !== "claude" && value !== "copilot") {
-        return NextResponse.json({ error: 'value deve ser "claude" ou "copilot"' }, { status: 400 });
-      }
-      await setExecutor(slug, value);
       break;
     case "ignorarSinal":
       if (typeof value !== "boolean") {

@@ -45,11 +45,6 @@ export const GET = rota("read", async ({ req }) => {
       pinned: g.pinned ?? false,
       muted: g.muted ?? false,
       archived: g.archived ?? false,
-      github: null,
-      agent: {
-        mode: triagem.agente[g.slug] ?? "off",
-        executor: triagem.executor[g.slug] ?? "claude",
-      },
     })),
     {
       page: {

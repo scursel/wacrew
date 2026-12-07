@@ -24,11 +24,8 @@ import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
-import { Despacho } from './app/despacho.js';
-import { githubIssues } from './app/github-issues.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
-import { buscarUpstream, versaoBaileysInstalada } from './app/upstream-fetch.js';
 import { obterChavesVapid } from './app/web-push.js';
 import { env } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
@@ -148,32 +145,8 @@ async function main(): Promise<void> {
     sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
-    // Vigia de upstream do Baileys: commits novos na master / versão nova no npm → self-chat.
-    upstream: {
-      versaoInstalada: versaoBaileysInstalada(),
-      buscar: () => buscarUpstream(globalThis.fetch, { token: env.AGENTE_GITHUB_TOKEN ?? null }),
-    },
   });
   void radar.start();
-
-  // Despacho: fila de decisões do operador (digest no self-chat + comandos ok/não).
-  const despacho = new Despacho({
-    dataDir: env.DATA_DIR,
-    connected: () => conectado,
-    selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
-    sendHumano: async (jid, texto, slug) => {
-      await fila.enfileirar({ jid, slug, texto, origem: 'despacho' });
-    },
-    jidDoSlug: (slug) => {
-      const dm = /^dm-(\d+)$/.exec(slug);
-      if (dm?.[1]) return `${dm[1]}@s.whatsapp.net`;
-      for (const [jid, s] of groupConfig.slugMap()) if (s === slug) return jid;
-      return null;
-    },
-    github: env.AGENTE_GITHUB_TOKEN ? githubIssues(env.AGENTE_GITHUB_TOKEN) : null,
-  });
-  void despacho.start();
 
   // Quando a lista de grupos chega, mescla no arquivo e orienta o usuário.
   gateway.onGroups(async (groups) => {
@@ -202,7 +175,6 @@ async function main(): Promise<void> {
     if (!msg.historico) {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
-      void despacho.onMensagem(msg);
       fila.aoMensagem(msg);
     }
     void collector.handle(msg);
@@ -255,17 +227,7 @@ async function main(): Promise<void> {
     fila,
     antiFlood,
   );
-  registerShutdown(
-    gateway,
-    despacho,
-    fila,
-    backfillGrupos,
-    reconciler,
-    radar,
-    presence,
-    server,
-    antiFlood,
-  );
+  registerShutdown(gateway, fila, backfillGrupos, reconciler, radar, presence, server, antiFlood);
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -334,7 +296,6 @@ function watchGroupsConfig(
 /** Encerramento limpo em SIGINT/SIGTERM. */
 function registerShutdown(
   gateway: BaileysGateway,
-  despacho: Despacho,
   fila: FilaEnvio,
   backfill: BackfillGrupos,
   reconciler: Reconciler,
@@ -349,7 +310,6 @@ function registerShutdown(
     closing = true;
     logger.info({ signal }, '🛑 Encerrando...');
     backfill.stop();
-    despacho.stop();
     reconciler.stop();
     radar.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));

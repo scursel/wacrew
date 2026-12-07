@@ -10,10 +10,8 @@ import {
 } from "@/lib/api-v1";
 import { countGroupMessages, listGroups } from "@/lib/data";
 import {
-  dsSetAgente,
   dsSetAutonomo,
   dsSetEtiquetas,
-  dsSetExecutor,
   dsSetMuted,
   dsSetNote,
   dsSetResolved,
@@ -41,10 +39,6 @@ async function triagemDoChat(slug: string) {
       note: triagem.notes?.[slug] ?? null,
       tags: triagem.etiquetas?.[slug] ?? [],
     },
-    agent: {
-      mode: triagem.agente?.[slug] ?? "off",
-      executor: triagem.executor?.[slug] ?? "claude",
-    },
   };
 }
 
@@ -69,7 +63,6 @@ interface CorpoTriagem {
   resolvedAt?: string;
   note?: string;
   tags?: string[];
-  agent?: { mode?: "off" | "issue" | "pr"; executor?: "claude" | "copilot" };
 }
 
 /**
@@ -92,21 +85,6 @@ export const PATCH = rota("write", async ({ req }) => {
   if (corpo.tags !== undefined) {
     if (!Array.isArray(corpo.tags)) throw new ErroApi("invalid_request", "tags deve ser lista");
     await dsSetEtiquetas(slug, corpo.tags.map(String));
-  }
-  if (corpo.agent !== undefined) {
-    const { mode, executor } = corpo.agent ?? {};
-    if (mode !== undefined) {
-      if (mode !== "off" && mode !== "issue" && mode !== "pr") {
-        throw new ErroApi("invalid_request", 'agent.mode deve ser "off", "issue" ou "pr"');
-      }
-      await dsSetAgente(slug, mode);
-    }
-    if (executor !== undefined) {
-      if (executor !== "claude" && executor !== "copilot") {
-        throw new ErroApi("invalid_request", 'agent.executor deve ser "claude" ou "copilot"');
-      }
-      await dsSetExecutor(slug, executor);
-    }
   }
 
   return respostaOk({ slug, ...(await triagemDoChat(slug)) });

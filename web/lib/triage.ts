@@ -4,10 +4,6 @@ import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
 import { slugify } from './slug';
 
-/** Modo do agente de triagem por chat: ausente = 'off' (não lê). */
-export type AgenteModo = 'off' | 'issue' | 'pr';
-/** Quem executa a issue quando o operador aprova: ausente = 'claude'. */
-export type AgenteExecutor = 'claude' | 'copilot';
 /** Ciclo de vida explícito da conversa na inbox. */
 export type StatusConversa = 'aberta' | 'pendente' | 'adiada' | 'resolvida';
 
@@ -28,14 +24,12 @@ export interface TriageState {
   typos: Record<string, true>; // slug -> typo proposital ligado no envio (opt-in por chat; default ausente = OFF)
   memorySources: Record<string, string[]>; // slug -> lista de dirs absolutos de memória vinculados
   etiquetas: Record<string, string[]>; // slug -> etiquetas do chat (empresa/contrato/pessoal)
-  agente: Record<string, AgenteModo>; // slug -> modo do agente de triagem (ausente = off)
-  executor: Record<string, AgenteExecutor>; // slug -> executor da issue (ausente = claude)
   latenciaMaxima: Record<string, number>; // slug -> teto (s) da latência humana da entrega (ausente = padrão)
   sinaisIgnorados: Record<string, string>; // chave "${slug}|${tipo}" -> ISO timestamp de quando foi ignorado
 }
 
 function emptyState(): TriageState {
-  return { resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {}, copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {}, agente: {}, executor: {}, latenciaMaxima: {}, sinaisIgnorados: {} };
+  return { resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {}, copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {}, latenciaMaxima: {}, sinaisIgnorados: {} };
 }
 
 /** Normaliza um objeto cru em Record<string, T>, descartando entradas do tipo errado. */
@@ -53,8 +47,6 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const isTrue = (v: unknown): v is true => v === true;
 const isPositivo = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
-const isAgenteModo = (v: unknown): v is AgenteModo => v === 'issue' || v === 'pr';
-const isExecutor = (v: unknown): v is AgenteExecutor => v === 'copilot';
 const isStatusConversa = (v: unknown): v is StatusConversa =>
   v === 'aberta' || v === 'pendente' || v === 'adiada' || v === 'resolvida';
 const isStringArray = (v: unknown): v is string[] =>
@@ -90,8 +82,6 @@ function normalizeTriage(raw: unknown): TriageState {
     typos: pick(parsed.typos, isTrue),
     memorySources: pickArrays(parsed.memorySources),
     etiquetas: pickArrays(parsed.etiquetas),
-    agente: pick(parsed.agente, isAgenteModo),
-    executor: pick(parsed.executor, isExecutor),
     latenciaMaxima: pick(parsed.latenciaMaxima, isPositivo),
     sinaisIgnorados: pick(parsed.sinaisIgnorados, isString),
   };
@@ -245,24 +235,6 @@ export async function setEtiquetas(slug: string, etiquetas: string[]): Promise<v
   await alterarTriage((state) => {
     if (limpas.length > 0) state.etiquetas[slug] = limpas;
     else delete state.etiquetas[slug];
-  });
-}
-
-/** Define o modo do agente de triagem do chat. 'off' (default) remove a chave. */
-export async function setAgente(slug: string, modo: AgenteModo): Promise<void> {
-  const key = slugify(slug);
-  await alterarTriage((state) => {
-    if (modo === 'off') delete state.agente[key];
-    else state.agente[key] = modo;
-  });
-}
-
-/** Define quem executa as issues aprovadas do chat. 'claude' (default) remove a chave. */
-export async function setExecutor(slug: string, executor: AgenteExecutor): Promise<void> {
-  const key = slugify(slug);
-  await alterarTriage((state) => {
-    if (executor === 'claude') delete state.executor[key];
-    else state.executor[key] = executor;
   });
 }
 

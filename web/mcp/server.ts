@@ -79,8 +79,6 @@ import {
   dsReact,
   dsSetTypos,
   dsSetEtiquetas,
-  dsSetAgente,
-  dsSetExecutor,
   dsSetContrato,
   dsRegistrarFeature,
   dsDashboard,
@@ -1761,8 +1759,7 @@ server.registerTool(
       "Define se um chat está em modo AUTÔNOMO (a IA envia sem confirmar) ou CONFIRMAR (default: a IA " +
       "mostra o texto e espera OK do operador antes de enviar). Persiste por chat — você liga uma vez e " +
       "vale até desligar, sem depender de re-combinar a cada msg. O `responder` lê esse modo. É " +
-      "convenção respeitada pela IA, não trava de código. Também liga o agente de triagem do chat " +
-      "(agente: off/issue/pr) e escolhe o executor (claude/copilot).",
+      "convenção respeitada pela IA, não trava de código.",
     inputSchema: {
       grupo: z.string().describe("slug do grupo ou DM (de listar_grupos; DM = dm-<id>)"),
       autonomo: z
@@ -1782,33 +1779,19 @@ server.registerTool(
         .nullable()
         .optional()
         .describe("teto (segundos) da latência humana das entregas desse chat; null = padrão (4 h)"),
-      agente: z
-        .enum(["off", "issue", "pr"])
-        .optional()
-        .describe(
-          "agente de triagem do chat: off (não lê), issue (cria issue e espera seu ok), pr (issue já sai marcada pro executor)",
-        ),
-      executor: z
-        .enum(["claude", "copilot"])
-        .optional()
-        .describe("quem executa a issue aprovada; default claude"),
     },
   },
-  async ({ grupo, autonomo, typos, agente, executor, latencia_maxima_s }) => {
+  async ({ grupo, autonomo, typos, latencia_maxima_s }) => {
     try {
       if (autonomo !== undefined) await dsSetAutonomo(grupo, autonomo);
       if (typos !== undefined) await dsSetTypos(grupo, typos);
       if (latencia_maxima_s !== undefined) await dsSetLatenciaMaxima(grupo, latencia_maxima_s);
-      if (agente !== undefined) await dsSetAgente(grupo, agente);
-      if (executor !== undefined) await dsSetExecutor(grupo, executor);
       const partes: string[] = [];
       if (autonomo !== undefined) partes.push(`modo ${autonomo ? "AUTÔNOMO" : "CONFIRMAR"}`);
-      if (agente !== undefined) partes.push(`agente ${agente}`);
-      if (executor !== undefined) partes.push(`executor ${executor}`);
       if (typos !== undefined) partes.push(`typos ${typos ? "on" : "off"}`);
       if (latencia_maxima_s !== undefined) partes.push(`latência máxima ${latencia_maxima_s === null ? "padrão" : `${latencia_maxima_s} s`}`);
       return ok(
-        { grupo, modo: autonomo === undefined ? undefined : autonomo ? "autonomo" : "confirmar", typos, agente, executor, latencia_maxima_s },
+        { grupo, modo: autonomo === undefined ? undefined : autonomo ? "autonomo" : "confirmar", typos, latencia_maxima_s },
         partes.length ? `"${grupo}": ${partes.join(", ")}.` : `"${grupo}": nada alterado.`,
       );
     } catch (e) {
