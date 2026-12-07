@@ -17,6 +17,7 @@
 // Primeiro de todos: fixa WAC_DATA_DIR e carrega o .env antes de `../lib/paths` avaliar.
 import "./env";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -36,6 +37,7 @@ import { type MessageView } from "../lib/data";
 import { ensureLocalMedia } from "../lib/cloud-media";
 import { extractDocumentText } from "../lib/documents";
 import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
+import { ehCaminhoAbsoluto } from "../lib/caminho-midia";
 import { marcarRajadas } from "../lib/rajada";
 import { alvoDaReacao, pastaDoChat } from "../lib/reagir-alvo";
 import { canonicalSlug, matchGrupo, slugDoChat } from "../lib/resolve-grupo";
@@ -88,7 +90,8 @@ import {
   dsAgendaCriar,
   dsAgendaEditar,
   dsAgendaEstado,
-  dsAgendaEventos } from "../lib/data-source";
+  dsAgendaEventos,
+  caminhoEnvioMidia } from "../lib/data-source";
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
 import { mensagensDoDiaBrt, validarDataDia } from "../lib/resumo-dia";
@@ -1423,8 +1426,12 @@ server.registerTool(
       const { jid, label } = await resolveDestino(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       // path absoluto = arquivo no disco; relativo = mediaPath dentro de DATA_DIR.
-      // Nenhum dos dois aceita dotfile/dot-dir (segredo de config não é mídia).
-      const abs = path.startsWith("/") ? bloquearDotfile(path) : safeDataPath(path);
+// Absoluto = arquivo novo no disco: passa, mas dotfile/dot-dir continua recusado
+      // (segredo de config não é mídia). Relativo (mediaPath) que não existe aqui (mídia
+      // recebida, ainda só na nuvem) segue como veio: a nuvem resolve no DATA_DIR dela.
+      const abs = ehCaminhoAbsoluto(path)
+        ? bloquearDotfile(path)
+        : caminhoEnvioMidia(path, (rel) => safeDataPath(rel), existsSync);
       if (kind === "document" && !fileName) return fail("fileName é obrigatório para document");
       await dsSendMedia({ jid, kind, path: abs, caption, fileName, mimetype }, { signal: extra.signal });
       return ok({ destino: label, jid, kind }, `Arquivo (${kind}) enviado para "${label}".`);

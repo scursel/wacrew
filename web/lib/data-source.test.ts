@@ -194,6 +194,49 @@ describe('modo REMOTO (flag=1) — busca via HTTP', () => {
     expect(body.path).toBe('/nao/existe/aqui.jpg');
     expect(body.dataBase64).toBeUndefined();
   });
+
+  it('mediaPath relativo não baixado: caminhoEnvioMidia devolve relativo e dsSendMedia remoto o posta assim', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '1');
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
+    const { caminhoEnvioMidia, dsSendMedia } = await import('./data-source');
+    const rel = 'grupo-a/image/nao-baixado.jpg';
+    const path = caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false);
+    expect(path).toBe(rel);
+    await dsSendMedia({ jid: 'x@g.us', kind: 'image', path });
+    const body = JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.path).toBe(rel);
+    expect(body.dataBase64).toBeUndefined();
+  });
+
+  it('mediaPath relativo baixado localmente (remoto): caminhoEnvioMidia devolve o absoluto local', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '1');
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    const { caminhoEnvioMidia } = await import('./data-source');
+    const rel = 'grupo-a/image/baixado.jpg';
+    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => true)).toBe(join('/dados', rel));
+  });
+
+  it('mediaPath relativo em modo LOCAL: caminhoEnvioMidia continua devolvendo o absoluto, sem checar existência', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '0');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+    const { caminhoEnvioMidia } = await import('./data-source');
+    const rel = 'grupo-a/image/nao-baixado.jpg';
+    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false)).toBe(join('/dados', rel));
+  });
+
+  it('mediaPath relativo fora do DATA_DIR: resolveLocal lança antes de qualquer envio', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '1');
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    const { caminhoEnvioMidia } = await import('./data-source');
+    const resolve = (r: string) => {
+      if (r.includes('..')) throw new Error('Caminho fora de DATA_DIR bloqueado');
+      return join('/dados', r);
+    };
+    expect(() => caminhoEnvioMidia('../fora.jpg', resolve, () => false)).toThrow('fora de DATA_DIR');
+  });
 });
 
 describe('escrita LOCAL — delega à lib, sem rede', () => {

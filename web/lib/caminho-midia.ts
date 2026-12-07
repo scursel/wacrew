@@ -28,3 +28,12 @@ export function ehCaminhoDeMidia(rel: string): boolean {
 export function slugDoCaminho(rel: string): string {
   return rel.split('/')[0] ?? '';
 }
+
+/**
+ * Caminho absoluto local: `/x` (POSIX) ou `C:\x` (Windows com letra de unidade).
+ * UNC (`\\servidor\x`) NÃO conta: cai na checagem de DATA_DIR e é recusado, para
+ * o servidor não abrir compartilhamento de rede. Relativo (mediaPath) não casa.
+ */
+export function ehCaminhoAbsoluto(p: string): boolean {
+  return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
+}
