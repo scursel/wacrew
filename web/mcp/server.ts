@@ -44,6 +44,7 @@ import { filtrarContatos } from "../lib/contatos-filtro";
 import { fundirMensagens, slugsIrmaosDeDm } from "../lib/dm-irmaos";
 import { mediaPathPorId, transcribe, transcribeBatch } from "../lib/transcribe";
 import { assistirVideo } from "../lib/assistir-video";
+import { continuacaoDoRecorte, recortarMensagens } from "../lib/recorte-mensagens";
 import { anotarSaude, lerAvisosDeSaude } from "../lib/saude-ia";
 import { ultimaMidiaPath } from "../lib/ultima-midia";
 import { selectNew } from "../lib/novidades";
@@ -457,9 +458,11 @@ server.registerTool(
     description:
       "Lê o histórico de UM chat, grupo ou DM (texto + transcrições já feitas). Pra 'quem está esperando' em todos os chats use " +
       "'caixa_de_entrada'; o que chegou desde a última checagem nos chats com alerta, 'novidades'; um dia inteiro pra resumir, " +
-      "'resumo_do_dia'; achar um termo, 'buscar'. Filtra por data inicial e limita " +
-      "a quantidade. Default: as 50 mais recentes (passe 'limite' maior, ou 'desde', pra ir além) — " +
-      "evita despejar o grupo inteiro quando você só quer o contexto recente. " +
+      "'resumo_do_dia'; achar um termo, 'buscar'. Default: as 50 mais recentes (passe 'limite' maior pra ir além) — " +
+      "evita despejar o grupo inteiro quando você só quer o contexto recente. Com 'desde': as 'limite' primeiras " +
+      "a partir dessa data, em ordem cronológica (desde=X, limite=N = as N msgs em/após X, podendo passar de N pra não cortar " +
+      "msgs com o mesmo horário; pra ler em volta de um " +
+      "resultado de 'buscar', use desde = o timestamp dele). Se truncar, o retorno traz `truncado` e `nota` com como continuar. " +
       "Cada msg traz `timestamp` (UTC) e `hora_brt` (hora de Brasília já convertida) — use a hora_brt " +
       "pra falar de horário com o operador, NÃO leia o UTC como se fosse local. Mídia com texto junto traz " +
       "esse texto em `legenda` (descreve a mídia), não em `texto` (que é msg de texto solta) — assim você " +
@@ -473,13 +476,15 @@ server.registerTool(
           "slug do grupo (de listar_grupos) OU de uma DM: `dm-<55DDDnúmero>` (o número que você já tem, " +
             "só dígitos) ou o jid. Telefone e LID da mesma pessoa são fundidos na leitura.",
         ),
-      desde: z.string().optional().describe("ISO date/datetime; só mensagens a partir daí"),
+      desde: z.string().optional().describe("ISO date/datetime; só mensagens a partir daí (inclusive)"),
       limite: z
         .number()
         .int()
         .positive()
         .optional()
-        .describe("máximo de mensagens (mais recentes); default 50 quando 'desde' também é ausente"),
+        .describe(
+          "máximo de mensagens. Sem 'desde': as mais recentes (default 50). Com 'desde': as primeiras a partir dele, em ordem cronológica",
+        ),
     },
   },
   async ({ grupo, desde, limite }) => {
@@ -489,17 +494,14 @@ server.registerTool(
       const { slug, nota_slug } = await slugDeChat(grupo);
       const notaRename = nota_slug ? { nota_slug } : {};
       const conversa = await mensagensDaConversa(slug);
-      let msgs = conversa.msgs;
-      const totalGrupo = msgs.length;
+      const totalGrupo = conversa.msgs.length;
       const notaFusao =
         conversa.slugs.length > 1
           ? { nota_fusao: `DM lida de ${conversa.slugs.length} slugs da mesma pessoa: ${conversa.slugs.join(", ")}` }
           : {};
-      if (desde) msgs = msgs.filter((m) => m.timestamp >= desde);
-      // Default de 50 só quando nenhum filtro foi dado — senão respeita o que o
-      // agente pediu (desde sem limite traz tudo do período; limite explícito manda).
-      const teto = limite ?? (desde ? undefined : 50);
-      if (teto) msgs = msgs.slice(-teto);
+      // Sem filtro: últimas 50. Com desde: as `limite` primeiras a partir de desde.
+      const recorte = recortarMensagens(conversa.msgs, { desde, limite });
+      const msgs = recorte.msgs;
       const c = await contacts();
       ultimaLeitura.set(slug, Date.now());
       return text({
@@ -507,9 +509,7 @@ server.registerTool(
         ...notaRename,
         ...notaFusao,
         total: msgs.length,
-        ...(msgs.length < totalGrupo && !desde && !limite
-          ? { nota: `mostrando as ${msgs.length} mais recentes de ${totalGrupo}; passe limite/desde p/ mais` }
-          : {}),
+        ...continuacaoDoRecorte(recorte, { desde, totalGrupo }),
         // marcarRajadas agrupa msgs coladas do mesmo remetente (vídeo+texto+áudio
         // numa tacada só ganham o mesmo `rajada` — a IA não mistura assuntos).
         mensagens: marcarRajadas(msgs.map((m) => compact(m, c))),
@@ -526,7 +526,9 @@ server.registerTool(
     description:
       "Busca um texto nas mensagens e transcrições (case and accent insensitive). Sem 'grupo', procura em todos. Retorna os trechos " +
       "que casam (mais recentes primeiro), limitado a 'limite' (default 50) pra não estourar — se " +
-      "truncar, o retorno avisa em 'truncado'. Pra ler a conversa em volta de um resultado, use 'ler_mensagens' com 'desde'.",
+      "truncar, o retorno avisa em 'truncado'. Pra ler a conversa a partir de um resultado, use 'ler_mensagens' com " +
+      "'desde' = o timestamp do resultado e 'limite' (devolve as msgs dali pra frente, em ordem cronológica, " +
+      "começando pelo resultado).",
     inputSchema: {
       texto: z
         .string()
