@@ -34,6 +34,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       { id: "hoje", label: "Hoje", section: "Ir para", run: go("/") },
       { id: "inbox", label: "Caixa de entrada", section: "Ir para", run: go("/inbox") },
       { id: "clientes", label: "Clientes", section: "Ir para", run: go("/clientes") },
+      { id: "escritorio", label: "Escritório", section: "Ir para", run: go("/escritorio") },
       { id: "agenda", label: "Agenda", section: "Ir para", run: go("/agenda") },
       { id: "painel", label: "Painel", section: "Ir para", run: go("/dashboard") },
       { id: "equipe", label: "Equipe", section: "Ir para", run: go("/equipe") },
@@ -72,7 +73,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
   }, [open, query]);
 
   const filtered = useMemo(() => {
-    const q = query.trim();
+const q = query.trim();
     const base = q ? commands.filter((c) => casaBusca(c.label, q)) : commands;
     if (q.length < 2 || msgHits.length === 0) return base;
     const msgCmds: Cmd[] = msgHits.map((m) => ({
@@ -85,7 +86,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
         router.push(`/g/${m.slug}?msg=${encodeURIComponent(m.id)}`);
       },
     }));
-    return [...base, ...msgCmds];
+return [...base, ...msgCmds];
   }, [commands, query, msgHits, router]);
 
   const sections = useMemo(() => [...new Set(filtered.map((c) => c.section))], [filtered]);
@@ -252,7 +253,6 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
             <Kbd>↵</Kbd>
             <span>abrir</span>
           </div>
-          <span className="mono text-[10px] text-fg-faint">signal·room</span>
         </div>
       </div>
     </div>
