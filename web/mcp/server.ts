@@ -50,7 +50,7 @@ import { mediaPathPorId, transcribe, transcribeBatch } from "../lib/transcribe";
 import { assistirVideo } from "../lib/assistir-video";
 import { continuacaoDoRecorte, recortarMensagens } from "../lib/recorte-mensagens";
 import { anotarSaude, lerAvisosDeSaude } from "../lib/saude-ia";
-import { ultimaMidiaPath } from "../lib/ultima-midia";
+import { conteudoDeMidia, escolherMidia } from "../lib/ultima-midia";
 import { selectNew } from "../lib/novidades";
 import { baselineDoChat, carregarBaselinePadrao, contextoDeEscrita, type ContextoEscrita } from "../lib/estilo/contexto";
 import { resumirEstilo } from "../lib/estilo/resumo";
@@ -311,12 +311,20 @@ async function resolverMidia(
   grupo: string,
   mediaPath: string | undefined,
   tipos: readonly string[],
-): Promise<{ path: string } | { erro: string }> {
-  if (mediaPath) return { path: mediaPath };
-  const ultima = ultimaMidiaPath((await mensagensDaConversa(grupo)).msgs, tipos);
-  return ultima
-    ? { path: ultima }
-    : { erro: `nenhuma mídia (${tipos.join("/")}) encontrada em "${grupo}"` };
+): Promise<{ path: string; msg: MessageView | null } | { erro: string }> {
+  if (mediaPath) {
+    // Com path explícito a leitura só enriquece id/hora: se falhar, segue sem eles, mas avisa no stderr.
+    let msgs: MessageView[] = [];
+    try {
+      msgs = (await mensagensDaConversa(grupo)).msgs;
+    } catch (e) {
+      process.stderr.write(`[whatsapp-mcp] sem id/hora da mídia em "${grupo}": ${e instanceof Error ? e.message : e}\n`);
+    }
+    return escolherMidia(msgs, mediaPath, tipos) ?? { erro: `mídia "${mediaPath}" inválida` };
+  }
+  // Sem path, a leitura é a própria busca: se falhar, o erro real sobe.
+  const r = escolherMidia((await mensagensDaConversa(grupo)).msgs, undefined, tipos);
+  return r ?? { erro: `nenhuma mídia (${tipos.join("/")}) encontrada em "${grupo}"` };
 }
 
 /**
@@ -758,10 +766,11 @@ server.registerTool(
       const buf = await readFile(await ensureLocalMedia(r.path));
       const mimeType = IMAGE_MIME[extname(r.path).toLowerCase()] ?? "image/jpeg";
       return {
-        content: [
-          { type: "image" as const, data: buf.toString("base64"), mimeType },
-          ...(nota_slug ? [{ type: "text" as const, text: nota_slug }] : []),
-        ],
+        content: conteudoDeMidia(
+          [{ type: "image" as const, data: buf.toString("base64"), mimeType }],
+          r,
+          nota_slug,
+        ),
       };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler imagem");
@@ -850,10 +859,11 @@ server.registerTool(
       const imgs = await sampleVideoFrames(await ensureLocalMedia(r.path), frames ?? 3);
       if (!imgs.length) return fail("não consegui extrair frames (ffmpeg disponível?)");
       return {
-        content: [
-          ...imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
-          ...(nota_slug ? [{ type: "text" as const, text: nota_slug }] : []),
-        ],
+        content: conteudoDeMidia(
+          imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+          r,
+          nota_slug,
+        ),
       };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler vídeo");
