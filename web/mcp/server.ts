@@ -678,7 +678,14 @@ server.registerTool(
       // transcrever_lote). Pula os que só estão na nuvem e limita por chamada pra
       // não pendurar a chamada baixando/transcrevendo dezenas em série.
       const pend = pendingMedia((await mensagensDaConversa(grupo)).msgs);
-      if (!pend.length) return text("Nenhum áudio/vídeo pendente de transcrição.");
+      if (!pend.length)
+        return text({
+          ...nota,
+          pendentes: 0,
+          transcritos: 0,
+          textos: [],
+          nota: "Nenhum áudio/vídeo pendente de transcrição.",
+        });
       const { textos, restantes, emCache } = await transcribeBatch(grupo, pend);
       return text({
         ...nota,
@@ -2126,7 +2133,7 @@ server.registerTool(
         convidados,
         meet,
       });
-      return text({ criado: resumoParaIa(ev) });
+      return ok({ criado: resumoParaIa(ev) }, "Evento criado no Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao criar o evento");
     }
@@ -2166,7 +2173,7 @@ server.registerTool(
         convidados,
         meet,
       });
-      return text({ editado: resumoParaIa(ev) });
+      return ok({ editado: resumoParaIa(ev) }, "Evento editado no Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao editar o evento");
     }
@@ -2187,7 +2194,7 @@ server.registerTool(
   async ({ agenda, id }) => {
     try {
       await dsAgendaApagar(agenda, id);
-      return text({ ok: true, apagado: id });
+      return ok({ apagado: id }, "Evento apagado do Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao apagar o evento");
     }
