@@ -137,6 +137,8 @@ return [...base, ...msgCmds];
   if (!open) return null;
 
   function onKeyDown(e: React.KeyboardEvent) {
+    // IME: o Enter que confirma uma composição não executa o comando.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setActive((a) => Math.min(a + 1, filtered.length - 1));
