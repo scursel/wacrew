@@ -54,6 +54,27 @@ import { selectNew } from "../lib/novidades";
 import { baselineDoChat, carregarBaselinePadrao, contextoDeEscrita, type ContextoEscrita } from "../lib/estilo/contexto";
 import { resumirEstilo } from "../lib/estilo/resumo";
 import { revisar, type Revisao } from "../lib/estilo/revisar";
+// Recorte local do estado de triagem para um chat (cbb1676 do upstream, sem tocar
+// web/lib/triage.ts nesta frente): cada chave Record<slug, T> vira só o valor do slug
+// (ausente = null); sinaisIgnorados ("slug|tipo") vira { tipo: ISO } do chat.
+function triagemDoGrupo(state: Record<string, unknown>, slug: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(state)) {
+    if (chave === "sinaisIgnorados" && valor && typeof valor === "object") {
+      const sinais: Record<string, string> = {};
+      const prefixo = `${slug}|`;
+      for (const [k, ts] of Object.entries(valor as Record<string, string>)) {
+        if (k.startsWith(prefixo)) sinais[k.slice(prefixo.length)] = ts;
+      }
+      out[chave] = Object.keys(sinais).length > 0 ? sinais : null;
+    } else if (valor && typeof valor === "object") {
+      out[chave] = Object.hasOwn(valor, slug) ? (valor as Record<string, unknown>)[slug] : null;
+    } else {
+      out[chave] = valor ?? null;
+    }
+  }
+  return out;
+}
 import { INSTRUCAO_PRIMEIRA_PESSOA, travaAutonoma, travaQueBloqueia, type Trava } from "../lib/estilo/identidade";
 import { horaBrt, instrucaoDeSaudacao, saudacaoDoHorario, saudacaoNaEntrega } from "../lib/estilo/saudacao";
 import { escolherCandidato } from "../lib/estilo/escolher";
@@ -1983,15 +2004,19 @@ server.registerTool(
   "estado_triagem",
   {
     description:
-      "Retorna o estado de triagem inteiro (resolved/muted/notes/lastSeen/copilot/alertar/autonomo/etiquetas/agente/executor) pra " +
+      "Retorna o estado de triagem (resolved/muted/notes/lastSeen/copilot/alertar/autonomo/typos/memorySources/etiquetas/agente/executor/latenciaMaxima/sinaisIgnorados) pra " +
       "IA saber o que já foi tratado, quais chats acompanha (copilot), quais alertam, e o modo de envio " +
-      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Contrato de cliente não vem aqui: " +
-      "ele fica nas tools dashboard e definir_contrato.",
-    inputSchema: {},
+      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Com `grupo`, devolve só o valor desse chat em cada chave (null = ausente). " +
+      "Contrato de cliente não vem aqui: ele fica nas tools dashboard e definir_contrato.",
+    inputSchema: {
+      grupo: z.string().optional().describe("slug, nome, jid ou nome novo do chat; omitido = estado inteiro"),
+    },
   },
-  async () => {
+  async ({ grupo }) => {
     try {
-      return text(await dsTriage());
+      const state = await dsTriage();
+      if (!grupo) return text(state);
+      return text(triagemDoGrupo(state as unknown as Record<string, unknown>, (await slugDeChat(grupo)).slug));
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler triagem");
     }
