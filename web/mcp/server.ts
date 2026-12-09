@@ -44,6 +44,7 @@ import { canonicalSlug, matchGrupo, slugDoChat } from "../lib/resolve-grupo";
 import { slugify } from "../lib/slug";
 import { skillDeVoz } from "../lib/skill-voz";
 import { filtrarContatos } from "../lib/contatos-filtro";
+import { filtrarGrupos } from "../lib/grupos-filtro";
 import { fundirMensagens, slugsIrmaosDeDm } from "../lib/dm-irmaos";
 import { mediaPathPorId, transcribe, transcribeBatch } from "../lib/transcribe";
 import { assistirVideo } from "../lib/assistir-video";
@@ -455,26 +456,44 @@ server.registerTool(
   "listar_grupos",
   {
     description:
-      "Lista todos os chats coletados, grupos e DMs (slug, nome, nº de mensagens, data da última), mais os grupos monitorados " +
-      "e os renomeados. Comece por aqui: o slug é o identificador que as outras ferramentas pedem. Pra achar uma pessoa por " +
-      "nome ou número, use 'listar_contatos'.",
-    inputSchema: {},
+      "Lista os chats coletados, grupos e DMs (slug, nome, nº de mensagens, data da última), mais os grupos monitorados " +
+      "e os renomeados. Comece por aqui: o slug é o identificador que as outras ferramentas pedem. A conta pode ter " +
+      "milhares de chats: passe `busca` (pedaço do nome ou do slug) e/ou `limite` (default 100). A resposta traz `total`, " +
+      "`mostrados` e `truncado`. Pra achar uma pessoa por nome ou número, use 'listar_contatos'.",
+    inputSchema: {
+      busca: z
+        .string()
+        .optional()
+        .describe("pedaço do nome ou do slug do chat; ignora acento e caixa (ex.: 'familia acao')"),
+      limite: z.number().int().positive().max(500).optional().describe("máximo de chats (default 100)"),
+    },
   },
-  async () => {
-    const grupos = await dsListGroups();
-    const config = await dsGroupsConfig();
-    // Grupo renomeado: o nome atual não bate mais com o slug do diretório.
-    // Avisa pro agente continuar usando o slug estável (o histórico está lá).
-    const renomeados = config
-      .filter((g) => g.slug && slugify(g.name) !== g.slug)
-      .map((g) => ({ slug: g.slug, nome_atual: g.name }));
-    return text({
-      grupos,
-      monitorados: config.filter((g) => g.watch).map((g) => g.name),
-      ...(renomeados.length
-        ? { renomeados, nota: "grupos renomeados: use o `slug` (estável); o nome mudou mas o histórico segue no mesmo diretório" }
-        : {}),
-    });
+async ({ busca, limite }) => {
+    try {
+      const grupos = await dsListGroups();
+      const config = await dsGroupsConfig();
+      const filtrados = filtrarGrupos(grupos, busca, limite ?? 100);
+      // Grupo renomeado: o nome atual não bate mais com o slug do diretório.
+      // Avisa pro agente continuar usando o slug estável (o histórico está lá).
+      const renomeados = config
+        .filter((g) => g.slug && slugify(g.name) !== g.slug)
+        .map((g) => ({ slug: g.slug, nome_atual: g.name }));
+      const notas = [
+        ...(filtrados.truncado ? ["lista truncada: passe `busca` ou aumente `limite` pra ver o resto"] : []),
+        ...(renomeados.length ? ["grupos renomeados: use o `slug` (estável); o nome mudou mas o histórico segue no mesmo diretório"] : []),
+      ];
+      return text({
+        total: filtrados.total,
+        mostrados: filtrados.mostrados.length,
+        ...(filtrados.truncado ? { truncado: true } : {}),
+        grupos: filtrados.mostrados,
+        monitorados: config.filter((g) => g.watch).map((g) => g.name),
+        ...(renomeados.length ? { renomeados } : {}),
+        ...(notas.length ? { nota: notas.join(" ") } : {}),
+      });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "falha ao listar grupos");
+    }
   },
 );
 
