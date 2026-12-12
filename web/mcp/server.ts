@@ -357,9 +357,7 @@ const INSTRUCTIONS_BASE = [
   "MODO POR CHAT (estado_triagem / definir_modo): em 'confirmar' (default) MOSTRE o texto",
   "e espere o OK do operador antes de enviar. É convenção, não trava: não burle.",
   "",
-  "REGISTRE ENTREGAS: ao concluir funcionalidade pra cliente, registrar_feature(grupo, nome, ref).",
-  "",
-  "ENTREGA: responder devolve um TICKET; a msg sai depois, com latência humana. status_envio",
+"ENTREGA: responder devolve um TICKET; a msg sai depois, com latência humana. status_envio",
   "acompanha; cancelar_envio cancela (se o operador disser 'cancela', chame NA HORA).",
   "'Entrega interrompida' no plantão: releia o chat e responda de novo. Em grupo, só quem a",
   "resposta atende interrompe (o citado em `citar`, ou o último cliente que falou). `urgencia: 'agora'`",
@@ -414,8 +412,110 @@ if (CONTAS.length > 1) {
       const { conta, ...resto } = (args ?? {}) as Record<string, unknown> & { conta?: string };
       return comConta(conta, () => handler(resto, extra));
     };
-    return original(nome, { ...config, inputSchema }, comContaHandler);
+return original(nome, { ...config, inputSchema }, comContaHandler);
   };
+}
+
+/**
+ * Registro único das ferramentas: todo registro ganha `title` legível e
+ * annotations honestas (leitura pura, destrutivo, idempotente) para o cliente
+ * MCP mostrar nome amigável e não repetir chamadas sem querer.
+ */
+const TITULOS_TOOL: Record<string, string> = {
+  listar_grupos: "Listar conversas",
+  ler_mensagens: "Ler mensagens",
+  buscar: "Buscar nas mensagens",
+  transcrever: "Transcrever áudio",
+  resumo_do_dia: "Resumo do dia",
+  ver_imagem: "Ver imagem",
+  ver_video: "Ver vídeo",
+  assistir_video: "Assistir vídeo",
+  ler_documento: "Ler documento",
+  listar_contatos: "Listar contatos",
+  preparar_resposta: "Preparar resposta",
+  revisar_texto: "Revisar texto",
+  responder: "Responder no WhatsApp",
+  responder_midia: "Enviar mídia",
+  cancelar_envio: "Cancelar envio",
+  liberar_anti_flood: "Liberar envio bloqueado",
+  status_envio: "Status do envio",
+  editar_mensagem: "Editar mensagem enviada",
+  reagir: "Reagir a mensagem",
+  editar_perfil: "Editar perfil",
+  marcar_resolvido: "Marcar como resolvida",
+  silenciar_grupo: "Silenciar conversa",
+  anotar: "Anotar na conversa",
+  ler_notas: "Ler anotações",
+  alertar_chat: "Avisar de mensagem nova",
+  definir_modo: "Definir modo de envio",
+  novidades: "Novidades desde a última leitura",
+  etiquetar: "Etiquetar conversa",
+  caixa_de_entrada: "Caixa de entrada",
+  estado_triagem: "Estado da triagem",
+  agenda_ver: "Ver agenda",
+  agenda_marcar: "Marcar na agenda",
+  agenda_editar: "Editar evento",
+  agenda_apagar: "Apagar evento",
+  gerar_voz: "Gerar áudio",
+};
+
+/** Ferramentas que só leem: chamá-las de novo não muda o estado de ninguém. */
+const TOOLS_LEITURA = new Set([
+  "listar_grupos",
+  "ler_mensagens",
+  "buscar",
+  "resumo_do_dia",
+  "ver_imagem",
+  "ver_video",
+  "assistir_video",
+  "ler_documento",
+  "listar_contatos",
+  "preparar_resposta",
+  "revisar_texto",
+  "status_envio",
+  "ler_notas",
+  "novidades",
+  "caixa_de_entrada",
+  "estado_triagem",
+  "agenda_ver",
+]);
+
+/** Repetir a chamada com os mesmos argumentos chega ao mesmo estado final. */
+const TOOLS_IDEMPOTENTES = new Set([
+  "definir_modo",
+  "marcar_resolvido",
+  "reagir",
+  "alertar_chat",
+  "etiquetar",
+  "silenciar_grupo",
+  "liberar_anti_flood",
+  "transcrever",
+]);
+
+/** Apagam ou desfazem algo já feito: o cliente deve pedir confirmação. */
+const TOOLS_DESTRUTIVAS = new Set(["agenda_apagar", "cancelar_envio", "editar_mensagem"]);
+
+// biome-ignore lint/suspicious/noExplicitAny: wrapper único; a inferência fina por tool fica no SDK dentro dele
+function registrarTool(
+  nome: string,
+  config: { title?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown> },
+  // biome-ignore lint/suspicious/noExplicitAny: idem
+  handler: (args: any, extra: any) => any,
+) {
+  return server.registerTool(
+    nome,
+    {
+      ...config,
+      title: config.title ?? TITULOS_TOOL[nome] ?? nome,
+      annotations: {
+        ...(TOOLS_LEITURA.has(nome) ? { readOnlyHint: true } : {}),
+        ...(TOOLS_IDEMPOTENTES.has(nome) ? { idempotentHint: true } : {}),
+        ...(TOOLS_DESTRUTIVAS.has(nome) ? { destructiveHint: true } : {}),
+        ...config.annotations,
+      },
+    } as never,
+    handler as never,
+  );
 }
 
 function text(value: unknown) {
@@ -452,7 +552,7 @@ function ok(fields: Record<string, unknown>, msg: string) {
   return text({ ok: true, ...fields, msg });
 }
 
-server.registerTool(
+registrarTool(
   "listar_grupos",
   {
     description:
@@ -499,7 +599,7 @@ const notaLocal = notaModoLocal({ nuvemConfigurada: cloudEnabled(), chats: grupo
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_mensagens",
   {
     description:
@@ -569,7 +669,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "buscar",
   {
     description:
@@ -626,7 +726,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "transcrever",
   {
     description:
@@ -695,7 +795,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "resumo_do_dia",
   {
     description:
@@ -745,7 +845,7 @@ const IMAGE_MIME: Record<string, string> = {
   ".gif": "image/gif",
 };
 
-server.registerTool(
+registrarTool(
   "ver_imagem",
   {
     description:
@@ -829,7 +929,7 @@ async function sampleVideoFrames(absPath: string, count: number): Promise<string
   }
 }
 
-server.registerTool(
+registrarTool(
   "ver_video",
   {
     description:
@@ -872,7 +972,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "assistir_video",
   {
     description:
@@ -920,7 +1020,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_documento",
   {
     description:
@@ -948,7 +1048,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "listar_contatos",
   {
     description:
@@ -1027,7 +1127,7 @@ async function resolveDestino(
     : { jid: null, label: g };
 }
 
-server.registerTool(
+registrarTool(
   "preparar_resposta",
   {
     description:
@@ -1089,7 +1189,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "revisar_texto",
   {
     description:
@@ -1105,7 +1205,7 @@ server.registerTool(
   async ({ grupo, baloes }) => {
     try {
       const { ctx, historico } = await contextoDoChat(grupo, false);
-      const lista = baloes.map((b) => b.trim()).filter(Boolean);
+      const lista = baloes.map((b: string) => b.trim()).filter(Boolean);
       const rev = revisar({ ...ctx, agora: new Date(), baloes: lista });
       const postura = await posturaDoRascunho(historico, lista);
       if (!postura.hits.length) return text(rev);
@@ -1122,7 +1222,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "responder",
   {
     description:
@@ -1249,7 +1349,7 @@ server.registerTool(
     extra,
   ) => {
     try {
-      const listaBase = (baloes ?? []).map((b) => b.trim()).filter(Boolean);
+      const listaBase = (baloes ?? []).map((b: string) => b.trim()).filter(Boolean);
       const textoBase = listaBase.length ? listaBase.join("\n\n") : (textoArg ?? "").trim();
       if (!candidatos && !textoBase) return fail("passe `texto`, `baloes` ou `candidatos`");
       if (candidatos && textoBase) return fail("`candidatos` é exclusivo com `texto`/`baloes`");
@@ -1267,10 +1367,10 @@ server.registerTool(
       let descartados: Array<{ indice: number; score: number; sugestao?: string }> | undefined;
 
       if (candidatos) {
-        const cands = candidatos.map((c) => c.map((b) => b.trim()).filter(Boolean));
+        const cands = candidatos.map((c: string[]) => c.map((b: string) => b.trim()).filter(Boolean));
         // Candidato vazio é recusado de saída: descartar em silêncio desalinharia os
         // índices de `escolhido`/`descartados` e o registro de calibração.
-        const vazio = cands.findIndex((c) => !c.length);
+        const vazio = cands.findIndex((c: string[]) => !c.length);
         if (vazio >= 0) return fail(`candidato ${vazio} está vazio; mande só candidatos com texto`);
         const r = escolherCandidato(cands, { ...ctx, ignorarScore, agora: new Date() });
         if (r.indice < 0) {
@@ -1454,7 +1554,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "responder_midia",
   {
     description:
@@ -1498,7 +1598,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "cancelar_envio",
   {
     description:
@@ -1534,7 +1634,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "liberar_anti_flood",
   {
     description:
@@ -1581,7 +1681,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "status_envio",
   {
     description:
@@ -1612,7 +1712,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "editar_mensagem",
   {
     description:
@@ -1647,7 +1747,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "reagir",
   {
     description:
@@ -1692,7 +1792,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "editar_perfil",
   {
     description:
@@ -1737,7 +1837,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "marcar_resolvido",
   {
     description:
@@ -1764,7 +1864,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "silenciar_grupo",
   {
     description:
@@ -1786,7 +1886,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "anotar",
   {
     description:
@@ -1808,7 +1908,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_notas",
   {
     description: "Lê as notas livres (mini-CRM) gravadas com 'anotar'. Com 'grupo', só a daquele chat; sem, todas. Só lê.",
@@ -1830,7 +1930,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "alertar_chat",
   {
     description:
@@ -1852,7 +1952,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "definir_modo",
   {
     description:
@@ -1900,7 +2000,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "novidades",
   {
     description:
@@ -1964,7 +2064,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "etiquetar",
   {
     description:
@@ -1989,7 +2089,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "caixa_de_entrada",
   {
     description:
@@ -2037,14 +2137,13 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "estado_triagem",
   {
     description:
-      "Retorna o estado de triagem (resolved/muted/notes/lastSeen/copilot/alertar/autonomo/typos/memorySources/etiquetas/agente/executor/latenciaMaxima/sinaisIgnorados) pra " +
+"Retorna o estado de triagem (resolved/status/snoozedUntil/markedUnread/muted/notes/lastSeen/copilot/alertar/autonomo/typos/memorySources/etiquetas/latenciaMaxima/sinaisIgnorados) pra " +
       "IA saber o que já foi tratado, quais chats acompanha (copilot), quais alertam, e o modo de envio " +
-      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Com `grupo`, devolve só o valor desse chat em cada chave (null = ausente). " +
-      "Contrato de cliente não vem aqui: ele fica nas tools dashboard e definir_contrato.",
+      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Com `grupo`, devolve só o valor desse chat em cada chave (null = ausente).",
     inputSchema: {
       grupo: z.string().optional().describe("slug, nome, jid ou nome novo do chat; omitido = estado inteiro"),
     },
@@ -2064,7 +2163,7 @@ const AVISO_CONVIDADOS =
   "CONVIDADOS: o Google manda e-mail de convite na hora. Só inclua convidados quando o operador pedir, " +
   "e antes mostre a ele o evento (título, quando, quem) e espere o OK. Sem convidados, ninguém recebe nada.";
 
-server.registerTool(
+registrarTool(
   "agenda_ver",
   {
     description:
@@ -2096,7 +2195,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_marcar",
   {
     description:
@@ -2109,8 +2208,8 @@ server.registerTool(
       duracao_min: z.number().int().optional().describe("duração em minutos quando não há fim; padrão 30"),
       dia_inteiro: z.boolean().optional().describe("true = evento de dia inteiro"),
       agenda: z.string().optional().describe("id da agenda; padrão a principal"),
-      descricao: z.string().optional(),
-      local: z.string().optional(),
+descricao: z.string().optional().describe("descrição do evento"),
+      local: z.string().optional().describe("local do evento"),
       convidados: z.array(z.string()).optional().describe("e-mails; o Google manda convite por e-mail"),
       meet: z.boolean().optional().describe("true = cria link do Google Meet"),
     },
@@ -2136,7 +2235,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_editar",
   {
     description:
@@ -2145,11 +2244,11 @@ server.registerTool(
     inputSchema: {
       agenda: z.string().describe("id da agenda (vem do agenda_ver)"),
       id: z.string().describe("id do evento (vem do agenda_ver)"),
-      titulo: z.string().optional(),
-      inicio: z.string().optional(),
-      fim: z.string().optional(),
-      duracao_min: z.number().int().optional(),
-      dia_inteiro: z.boolean().optional(),
+titulo: z.string().optional().describe("novo título; omitido = mantém"),
+      inicio: z.string().optional().describe("novo início ISO (sem fuso = Brasília); omitido = mantém"),
+      fim: z.string().optional().describe("novo fim; omitido = mantém (início sem fim mantém a duração)"),
+      duracao_min: z.number().int().optional().describe("nova duração em minutos quando não há fim"),
+      dia_inteiro: z.boolean().optional().describe("true = evento de dia inteiro"),
       descricao: z.string().optional().describe("'' apaga"),
       local: z.string().optional().describe("'' apaga"),
       convidados: z.array(z.string()).optional().describe("lista nova completa de e-mails"),
@@ -2176,7 +2275,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_apagar",
   {
     description:
@@ -2197,7 +2296,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "gerar_voz",
   {
     description:

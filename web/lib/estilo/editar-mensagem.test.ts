@@ -13,10 +13,10 @@ const ctx = { ultimasMinhas: [] as string[], ultimasDoCliente: [] as string[], b
 
 /** Trecho do registerTool("editar_mensagem", ...) real, até o próximo registerTool. */
 function blocoDoRegistroEditar(src: string): string {
-  const m = /server\.registerTool\(\s*"editar_mensagem",/.exec(src);
+  const m = /(?:server\.)?registrarTool\(\s*"editar_mensagem",/.exec(src);
   if (!m) return "";
   const inicio = m.index + m[0].length - '"editar_mensagem",'.length;
-  const fim = src.indexOf("server.registerTool(", inicio);
+  const fim = src.indexOf("registrarTool(", inicio);
   return src.slice(inicio, fim === -1 ? src.length : fim);
 }
 

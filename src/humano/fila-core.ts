@@ -13,7 +13,7 @@ export type MotivoTicket =
   | 'operador';
 export type Urgencia = 'agora' | 'normal' | 'calma';
 export type Regime = 'agora' | 'ativa' | 'fria';
-export type OrigemTicket = 'mcp' | 'despacho' | 'api';
+export type OrigemTicket = 'mcp' | 'api';
 
 export interface OptsTicket {
   typos: boolean;

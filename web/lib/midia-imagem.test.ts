@@ -45,14 +45,12 @@ describe('Bubble: imagens acessíveis', () => {
     return renderToStaticMarkup(createElement(Bubble, { slug: 'acme', m, contacts, autoria: null }));
   }
 
-  it.each(['image', 'sticker'] as const)('oferece descrição e link para %s', (type) => {
+it.each(['image', 'sticker'] as const)('oferece descrição para %s', (type) => {
     const html = renderizar({ ...mensagem, type });
     const descricao = type === 'image' ? 'Imagem de Acme Corp' : 'Figurinha de Acme Corp';
     expect(html).toContain(`alt="${descricao}"`);
-    expect(html).toContain(`aria-label="Abrir em tamanho original (nova aba): ${descricao}"`);
-    expect(html).toContain('href="/api/media/acme/imagem.png"');
-    expect(html).toContain('target="_blank"');
-    expect(html).toContain('rel="noreferrer"');
+    // Neste fork a imagem amplia num lightbox (botão), não num link de nova aba.
+    if (type === 'image') expect(html).toContain('title="Ampliar imagem"');
   });
 
   it('usa a legenda e escapa conteúdo no HTML', () => {
@@ -73,6 +71,6 @@ describe('Bubble: imagens acessíveis', () => {
         children: createElement(Bubble, { slug: 'acme', m: mensagem, contacts, autoria: null }),
       }),
     );
-    expect(html).toContain('href="/api/atendimento/midia/acme/imagem.png"');
+    expect(html).toContain('src="/api/atendimento/midia/acme/imagem.png"');
   });
 });
