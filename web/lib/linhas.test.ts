@@ -12,6 +12,7 @@ import {
   linhaPrincipalSintetizada,
   linhasAtivas,
   lerLinhas,
+  lerLinhasSincrono,
   normalizarChave,
   RegistroLinhas,
   separarChave,
@@ -262,5 +263,17 @@ describe('lerLinhas — fallback sintetizado e leitura do arquivo', () => {
     duplicado.linhas[1].controlPort = 4310;
     await writeFile(join(dir, '.linhas.json'), JSON.stringify(duplicado));
     await expect(lerLinhas(dir)).rejects.toThrow(/controlPort duplicada/);
+  });
+
+  it('lerLinhasSincrono: mesmo contrato (sintetiza sem arquivo, lê e relê com mudança)', async () => {
+    expect(lerLinhasSincrono(dir).linhas.map((l) => l.id)).toEqual(['principal']);
+    await writeFile(join(dir, '.linhas.json'), JSON.stringify(REGISTRO));
+    expect(lerLinhasSincrono(dir).linhas).toHaveLength(2);
+    const mudado = registroValido();
+    mudado.linhas[1].rotulo = 'Oficina Central';
+    await writeFile(join(dir, '.linhas.json'), JSON.stringify(mudado));
+    expect(lerLinhasSincrono(dir).linhas[1].rotulo).toBe('Oficina Central');
+    await writeFile(join(dir, '.linhas.json'), '{ ruim');
+    expect(() => lerLinhasSincrono(dir)).toThrow(/registro de linhas inválido/);
   });
 });

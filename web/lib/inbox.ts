@@ -1,5 +1,5 @@
 import { type Contacts, buildContacts, displayNameOf, numberFromJid, roleOf } from "./contacts";
-import { type GroupSummary, type MessageView, listGroups, readGroupRecords } from "./data";
+import { type GroupSummary, type MessageView, chaveDoGrupo, listGroups, readGroupRecords } from "./data";
 import { fundirMensagens } from "./dm-irmaos";
 import { readTriage } from "./triage";
 import { type SlaBand, aguardandoValido, buildSlaInfo } from "./sla";
@@ -242,7 +242,7 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
 
   const items = await Promise.all(
     agruparConversas(candidates, opts.canonicoDe).map(async ({ slug, membros }) => {
-      const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(m.slug))), contacts);
+      const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(chaveDoGrupo(m as GroupSummary)))), contacts);
       if (!verdict) return null;
       const g = membros.find((m) => m.slug === slug) ?? membros[0];
       if (!g) return null;

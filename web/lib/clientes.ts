@@ -1,7 +1,7 @@
 import { atividadeDiaria } from './clientes-tabela';
 import { type Role, buildContacts, numberFromJid, roleOf } from './contacts';
 import { ehDoCliente, montarDashboard } from './dashboard';
-import { type GroupSummary, listGroups, readGroupRecords } from './data';
+import { type GroupSummary, chaveDoGrupo, listGroups, readGroupRecords } from './data';
 import { lerUsuarios } from './equipe/usuarios';
 import { type GroupVerdict, evaluateGroup } from './inbox';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
@@ -172,7 +172,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
 
   const cards = await Promise.all(
     groups.map(async (g: GroupSummary): Promise<ClienteLinha> => {
-      const messages = await readGroupRecords(g.slug);
+      const messages = await readGroupRecords(chaveDoGrupo(g));
       const sla = esperaDoChat(evaluateGroup(messages, contacts), triage.resolved[g.slug], now);
       const aguardando = sla !== null;
       // Papel de quem mandou: a equipe conversando no grupo não é demanda do cliente.
