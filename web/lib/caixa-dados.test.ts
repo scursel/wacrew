@@ -162,7 +162,7 @@ describe('paraConversa: status explícito e corte resolved combinam (F6)', () =>
   const triageDe = (extra: Partial<TriageState>): TriageState => ({
     resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {},
     copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {},
-    latenciaMaxima: {}, sinaisIgnorados: {}, ...extra,
+    latenciaMaxima: {}, sinaisIgnorados: {}, ...extra, etiquetasPadrao: extra.etiquetasPadrao ?? [],
   });
   const conversa = (slug: string, ultima: string, triage: TriageState) =>
     mod.paraConversa({ ...grupo(slug), lastTimestamp: ultima }, ctxVazio, slug, triage, AGORA);

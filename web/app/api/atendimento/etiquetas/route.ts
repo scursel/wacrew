@@ -12,7 +12,9 @@ export async function GET(req: Request) {
     if (!slug) throw new ErroHttp(400, "slug inválido");
     exigirChat(a, slug);
     const t = await readTriage();
-    const conhecidas = [...new Set(Object.values(t.etiquetas).flat())].sort((x, y) => x.localeCompare(y, "pt-BR"));
+    const conhecidas = [...new Set([...(t.etiquetasPadrao ?? []), ...Object.values(t.etiquetas).flat()])].sort((x, y) =>
+      x.localeCompare(y, "pt-BR"),
+    );
     return NextResponse.json({ etiquetas: t.etiquetas[slug] ?? [], conhecidas });
   } catch (e) {
     return respostaDeErro(e);

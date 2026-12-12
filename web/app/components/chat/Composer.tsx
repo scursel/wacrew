@@ -78,6 +78,7 @@ export function Composer({
   onTypingChange,
   atendente,
   departamento,
+  variaveisResposta,
   droppedFiles,
   onSendFailed,
   acoesBarra,
@@ -98,6 +99,8 @@ export function Composer({
   onTypingChange?: (typing: boolean) => void;
   atendente?: string | null;
   departamento?: string | null;
+  /** Variáveis {{veiculo}}/{{placa}}/{{medida_pneu}}/{{proxima_revisao}} das respostas prontas. */
+  variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   droppedFiles?: { files: File[]; nonce: number } | null;
   onSendFailed?: (item: { text: string; quotedId?: string; mentions?: string[]; error: string }) => void;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
@@ -365,6 +368,10 @@ export function Composer({
       nome,
       atendente: atendente ?? "",
       departamento: departamento ?? "",
+      veiculo: variaveisResposta?.veiculo ?? "",
+      placa: variaveisResposta?.placa ?? "",
+      medida_pneu: variaveisResposta?.medida_pneu ?? "",
+      proxima_revisao: variaveisResposta?.proxima_revisao ?? "",
     });
     const next = text.slice(0, activeTrigger.start) + interpolated + text.slice(activeTrigger.end);
     setText(next);
@@ -687,7 +694,12 @@ export function Composer({
                     /{item.atalho}
                   </code>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-fg">{item.titulo}</span>
+                    <span className="block truncate font-medium text-fg">
+                      {item.titulo}
+                      {item.departamentoNome && (
+                        <span className="ml-1.5 font-normal text-fg-faint">· {item.departamentoNome}</span>
+                      )}
+                    </span>
                     <span className="block truncate text-[12px] text-fg-faint">{item.texto}</span>
                   </span>
                 </button>

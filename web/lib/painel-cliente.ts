@@ -55,7 +55,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
     desde,
     dono: {
       etiquetas: triage.etiquetas[b.slug] ?? [],
-      conhecidas: [...new Set(Object.values(triage.etiquetas).flat())],
+      conhecidas: [...new Set([...(triage.etiquetasPadrao ?? []), ...Object.values(triage.etiquetas).flat()])],
       autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
       copiloto: Boolean(triage.copilot[b.slug] || (b.irmaos ?? []).some((s) => triage.copilot[s])),
       silenciado: Boolean(triage.muted[b.slug]),

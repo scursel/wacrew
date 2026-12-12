@@ -34,7 +34,7 @@ export async function readRespostasProntas(file = ARQUIVO): Promise<RespostaPron
 }
 
 export async function upsertRespostaPronta(
-  input: { id?: string; atalho: string; titulo: string; texto: string },
+  input: { id?: string; atalho: string; titulo: string; texto: string; departamentoId?: string | null; packOrigem?: 'autocenter' },
   file = ARQUIVO,
 ): Promise<RespostaPronta[]> {
   const atalho = normalizarAtalho(input.atalho);
@@ -51,11 +51,51 @@ export async function upsertRespostaPronta(
       throw new Error(`já existe resposta com o atalho /${atalho}`);
     }
     const idx = lista.findIndex((r) => r.id === id);
-    const item: RespostaPronta = { id, atalho, titulo, texto };
+    const existente = idx >= 0 ? lista[idx] : undefined;
+    const departamentoId =
+      input.departamentoId === undefined
+        ? (existente?.departamentoId ?? undefined)
+        : input.departamentoId?.trim()
+          ? input.departamentoId.trim()
+          : null;
+    const item: RespostaPronta = {
+      id,
+      atalho,
+      titulo,
+      texto,
+      ...(departamentoId !== undefined ? { departamentoId } : {}),
+      ...(input.packOrigem ?? existente?.packOrigem ? { packOrigem: (input.packOrigem ?? existente?.packOrigem) as 'autocenter' } : {}),
+    };
     if (idx >= 0) lista[idx] = item;
     else lista.push(item);
     lista.sort((a, b) => a.atalho.localeCompare(b.atalho));
   });
+}
+
+/** Acrescenta itens novos pulando atalho já existente (semeadura nunca sobrescreve). */
+export async function adicionarRespostas(
+  novas: RespostaPronta[],
+  file = ARQUIVO,
+): Promise<RespostaPronta[]> {
+  return alterarJsonAtomico<RespostaPronta[]>(file, [], (lista) => {
+    if (!Array.isArray(lista)) throw new Error('respostas prontas inválidas');
+    const atalhos = new Set(lista.map((r) => r.atalho));
+    for (const item of novas) {
+      if (atalhos.has(item.atalho)) continue;
+      lista.push(item);
+      atalhos.add(item.atalho);
+    }
+    lista.sort((a, b) => a.atalho.localeCompare(b.atalho));
+  });
+}
+
+/** Visibilidade da equipe: sem departamento, todos veem; com, só quem é do departamento. */
+export function visivelParaDepartamentos(item: RespostaPronta, departamentosDoAtendente: readonly string[]): boolean {
+  return !item.departamentoId || departamentosDoAtendente.includes(item.departamentoId);
+}
+
+export function filtrarVisiveis(lista: RespostaPronta[], departamentosDoAtendente: readonly string[]): RespostaPronta[] {
+  return lista.filter((item) => visivelParaDepartamentos(item, departamentosDoAtendente));
 }
 
 export async function deleteRespostaPronta(id: string, file = ARQUIVO): Promise<RespostaPronta[]> {

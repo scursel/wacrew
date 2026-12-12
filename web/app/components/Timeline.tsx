@@ -178,6 +178,7 @@ export function Timeline({
   participantes,
   atendenteNome = null,
   departamentoNome = null,
+  variaveisResposta,
   acoesComposer,
 }: {
   slug: string;
@@ -201,6 +202,8 @@ export function Timeline({
   participantes?: ParticipanteGrupo[];
   atendenteNome?: string | null;
   departamentoNome?: string | null;
+  /** Variáveis do veículo (respostas prontas {{veiculo}} etc.), quando há ficha. */
+  variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   /** Ações rápidas (Assumir atendimento / Resolver) exibidas junto à caixa de mensagem. */
   acoesComposer?: ReactNode;
 }) {
@@ -1146,6 +1149,7 @@ export function Timeline({
         onTypingChange={setIsTypingLocal}
         atendente={atendenteNome}
         departamento={departamentoNome}
+        variaveisResposta={variaveisResposta}
         droppedFiles={droppedFiles}
         acoesBarra={acoesComposer}
         onSendFailed={(item) =>

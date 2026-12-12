@@ -24,12 +24,13 @@ export interface TriageState {
   typos: Record<string, true>; // slug -> typo proposital ligado no envio (opt-in por chat; default ausente = OFF)
   memorySources: Record<string, string[]>; // slug -> lista de dirs absolutos de memória vinculados
   etiquetas: Record<string, string[]>; // slug -> etiquetas do chat (empresa/contrato/pessoal)
+  etiquetasPadrao: string[]; // etiquetas sugeridas a todos os chats (pack de autocenter)
   latenciaMaxima: Record<string, number>; // slug -> teto (s) da latência humana da entrega (ausente = padrão)
   sinaisIgnorados: Record<string, string>; // chave "${slug}|${tipo}" -> ISO timestamp de quando foi ignorado
 }
 
 function emptyState(): TriageState {
-  return { resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {}, copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {}, latenciaMaxima: {}, sinaisIgnorados: {} };
+  return { resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {}, copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {}, etiquetasPadrao: [], latenciaMaxima: {}, sinaisIgnorados: {} };
 }
 
 /** Normaliza um objeto cru em Record<string, T>, descartando entradas do tipo errado. */
@@ -82,6 +83,7 @@ function normalizeTriage(raw: unknown): TriageState {
     typos: pick(parsed.typos, isTrue),
     memorySources: pickArrays(parsed.memorySources),
     etiquetas: pickArrays(parsed.etiquetas),
+    etiquetasPadrao: isStringArray(parsed.etiquetasPadrao) ? [...parsed.etiquetasPadrao] : [],
     latenciaMaxima: pick(parsed.latenciaMaxima, isPositivo),
     sinaisIgnorados: pick(parsed.sinaisIgnorados, isString),
   };
@@ -249,6 +251,18 @@ export async function setEtiquetas(slug: string, etiquetas: string[]): Promise<v
     if (limpas.length > 0) state.etiquetas[slug] = limpas;
     else delete state.etiquetas[slug];
   });
+}
+
+/** Acrescenta etiquetas padrão (sugeridas em qualquer conversa), sem duplicar. */
+export async function setEtiquetasPadrao(lista: string[]): Promise<string[]> {
+  const limpas = [...new Set(lista.map((e) => e.trim()).filter(Boolean))];
+  let resultado: string[] = [];
+  await alterarTriage((state) => {
+    const uniao = [...new Set([...(state.etiquetasPadrao ?? []), ...limpas])];
+    state.etiquetasPadrao = uniao;
+    resultado = uniao;
+  });
+  return resultado;
 }
 
 /** Ignora/designora um sinal do dia (chave `${slug}|${tipo}`). */

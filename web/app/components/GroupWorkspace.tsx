@@ -7,6 +7,7 @@ import type { MessageView } from "@/lib/data";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
 import { mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
+import { variaveisDeResposta } from "@/lib/veiculos";
 import { AtribuicaoConversa, enviarAtribuicao } from "./caixa/AtribuicaoConversa";
 import { PainelCliente } from "./caixa/PainelCliente";
 import { useRotas } from "./RotasPainel";
@@ -601,6 +602,7 @@ export function GroupWorkspace({
           participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome, jid: p.jid }))}
           atendenteNome={atribuicao.inicial.responsavelNome ?? donoLogin ?? null}
           departamentoNome={atribuicao.inicial.departamentoNome}
+          variaveisResposta={variaveisDeResposta(painel.veiculos)}
           acoesComposer={acoesComposer}
           cabecalho={{ avatarPath: painel.avatarPath, tipo: painel.tipo, pessoas: painel.pessoas.length, acoes }}
         />
