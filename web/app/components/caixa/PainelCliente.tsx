@@ -307,7 +307,7 @@ export function PainelCliente({
       )}
 
 <Secao id="servico" titulo="Serviço" aberta={abertas.servico} onAlternar={alternar}>
-        <SecaoOS slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} />
+        <SecaoOS slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} veiculos={dados.veiculos} />
       </Secao>
 
       <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
