@@ -51,41 +51,41 @@ async function readTags(): Promise<Record<string, string[]>> {
   }
 }
 
-/** Grupos com tags anexadas (ordenados por nome). */
-export async function readGroupsWithTags(): Promise<GroupWithTags[]> {
-  const [groups, tags] = await Promise.all([readGroupsConfig(), readTags()]);
+/** Grupos com tags anexadas (ordenados por nome); com `linha`, do groups.config daquela linha. */
+export async function readGroupsWithTags(linha?: string): Promise<GroupWithTags[]> {
+  const [groups, tags] = await Promise.all([readGroupsConfig(linha), readTags()]);
   return groups
     .map((g) => ({ ...g, tags: tags[g.id] ?? [] }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Liga/desliga o monitoramento de um grupo e persiste (escrita atômica). */
-export async function setGroupWatch(id: string, watch: boolean): Promise<GroupWithTags[]> {
-  return setManyWatch([id], watch);
+export async function setGroupWatch(id: string, watch: boolean, linha?: string): Promise<GroupWithTags[]> {
+  return setManyWatch([id], watch, linha);
 }
 
-/** Liga/desliga o monitoramento de vários grupos de uma vez. */
-export async function setManyWatch(ids: string[], watch: boolean): Promise<GroupWithTags[]> {
+/** Liga/desliga o monitoramento de vários grupos de uma vez (arquivo da linha quando informada). */
+export async function setManyWatch(ids: string[], watch: boolean, linha?: string): Promise<GroupWithTags[]> {
   const set = new Set(ids);
-  await alterarJsonAtomico<GroupEntry[]>(GROUPS_CONFIG, [], (groups) => {
+  await alterarJsonAtomico<GroupEntry[]>(linha ? groupsConfigDaLinha(linha) : GROUPS_CONFIG, [], (groups) => {
     if (!Array.isArray(groups)) throw new Error('groups.config inválido');
     for (const g of groups) {
       if (set.has(g.id)) g.watch = watch;
     }
     groups.sort((a, b) => a.name.localeCompare(b.name));
   });
-  return readGroupsWithTags();
+  return readGroupsWithTags(linha);
 }
 
 /** Define as tags de um grupo (arquivo separado, o coletor não toca). */
-export async function setGroupTags(id: string, tagList: string[]): Promise<GroupWithTags[]> {
+export async function setGroupTags(id: string, tagList: string[], linha?: string): Promise<GroupWithTags[]> {
   const clean = [...new Set(tagList.map((t) => t.trim().toLowerCase()).filter(Boolean))];
   await alterarJsonAtomico<Record<string, string[]>>(TAGS_FILE, {}, (tags) => {
     if (!tags || typeof tags !== 'object' || Array.isArray(tags)) throw new Error('tags inválidas');
     if (clean.length) tags[id] = clean;
     else delete tags[id];
   });
-  return readGroupsWithTags();
+  return readGroupsWithTags(linha);
 }
 
 // ---------- Status do coletor ----------

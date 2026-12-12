@@ -90,6 +90,7 @@ export const CLASSIFICACAO: Record<string, 'dono' | 'atendimento' | 'publico'> =
   'api/login/codigo/verificar/route.ts': 'publico',
   'api/login/google/callback/route.ts': 'publico',
   'api/login/google/route.ts': 'publico',
+  'api/linhas/route.ts': 'dono',
   'api/login/route.ts': 'publico',
   'api/logout/route.ts': 'atendimento',
   'api/media/[...path]/route.ts': 'dono',

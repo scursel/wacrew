@@ -2,7 +2,7 @@
 
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { mensagemDe, pedirJson, useCarregar } from "@/app/components/pedirJson";
-import { Avatar, Aviso, BotaoConfirmar, Button, CampoBusca, Card, EmptyState, Icone, Toggle } from "@/app/components/ui";
+import { Avatar, Aviso, BotaoConfirmar, Button, CampoBusca, Card, EmptyState, Icone, Select, Toggle } from "@/app/components/ui";
 import { corDoMatiz, matizDaEtiqueta } from "@/lib/aparencia";
 import { casaBusca } from "@/lib/busca";
 import type { GroupWithTags } from "@/lib/config";
@@ -12,7 +12,27 @@ import { ANCORA_CARD, type AoResumir } from "./secoes";
 
 /** Grupos acompanhados na Caixa: busca, filtro por tag, ligar/desligar um a um ou os visíveis de uma vez, e tags. */
 export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
-  const { dados: grupos, erro, recarregar, definir } = useCarregar<GroupWithTags[]>("/api/groups");
+  /** Linha escolhida (multi-linha): com >1, o seletor troca o groups.config lido/escrito. */
+  const [linhasInstalacao, setLinhasInstalacao] = useState<Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }>>([]);
+  const [linhaSel, setLinhaSel] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    pedirJson<{ linhas: Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }> }>("/api/linhas")
+      .then((d) => {
+        if (!vivo) return;
+        const ativas = d.linhas.filter((l) => l.ativa);
+        setLinhasInstalacao(ativas);
+        setLinhaSel(ativas.find((l) => l.padrao)?.id ?? ativas[0]?.id ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const mostrarLinhas = linhasInstalacao.length > 1;
+  const { dados: grupos, erro, recarregar, definir } = useCarregar<GroupWithTags[]>(
+    mostrarLinhas && linhaSel ? `/api/groups?linha=${encodeURIComponent(linhaSel)}` : "/api/groups",
+  );
   const [busca, setBusca] = useState("");
   const [tagsAtivas, setTagsAtivas] = useState<string[]>([]);
   const [soMonitorados, setSoMonitorados] = useState(false);
@@ -36,7 +56,7 @@ export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
   async function enviar(corpo: object) {
     setErroAcao(null);
     try {
-      definir(await pedirJson<GroupWithTags[]>("/api/groups", { corpo }));
+      definir(await pedirJson<GroupWithTags[]>("/api/groups", { corpo: mostrarLinhas && linhaSel ? { ...corpo, linha: linhaSel } : corpo }));
     } catch (e) {
       setErroAcao(mensagemDe(e));
       void recarregar();
@@ -83,6 +103,18 @@ export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
         ) : undefined
       }
     >
+      {mostrarLinhas && linhaSel && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-[12.5px] text-fg-faint">
+          <span>Linha</span>
+          <Select tamanho="sm" aria-label="Linha" value={linhaSel} onChange={(e) => setLinhaSel(e.target.value)} className="min-h-10">
+            {linhasInstalacao.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.rotulo}
+              </option>
+            ))}
+          </Select>
+        </div>
+      )}
       {erro ? (
         <FalhaAoCarregar erro={erro} aoTentar={() => void recarregar()} />
       ) : !grupos ? (

@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { NextResponse } from 'next/server';
 import { conversasDaRequisicao } from '@/lib/caixa-dados';
@@ -115,7 +116,7 @@ export async function GET(req: Request) {
             const t = await readTriage().catch(() => null);
             const out: FonteStream[] = [];
             for (const linha of linhasAtivas(registro)) {
-              let entries: Awaited<ReturnType<typeof readdir>>;
+              let entries: Dirent[];
               try {
                 entries = await readdir(dirDaLinha(linha.id, registro), { withFileTypes: true });
               } catch {

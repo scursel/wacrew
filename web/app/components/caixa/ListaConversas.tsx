@@ -431,7 +431,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                 /* vale só nesta aba */
               }
             }}
-            className="flex-wrap max-[860px]:[&>button]:h-9"
+            className="flex-wrap max-[860px]:[&>button]:min-h-10"
             opcoes={[
               {
                 valor: "todas" as const,
