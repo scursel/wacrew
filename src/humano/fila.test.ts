@@ -120,6 +120,21 @@ describe('FilaEnvio', () => {
     await f.parar();
   });
 
+  it('equipeFile (multi-linha): lê os ids da equipe do arquivo global do painel', async () => {
+    const { gw } = gatewayFalso();
+    const equipeGlobal = join(dataDir, 'painel-team.json');
+    await writeFile(equipeGlobal, JSON.stringify(['ana', 'bruno']), 'utf8');
+    const f = await FilaEnvio.carregar({
+      dataDir,
+      gateway: gw,
+      conectado: () => true,
+      rng: () => 0.5,
+      equipeFile: equipeGlobal,
+    });
+    const lerEquipe = (f as unknown as { lerEquipe(): Promise<Set<string>> }).lerEquipe;
+    expect([...(await lerEquipe.call(f))].sort()).toEqual(['ana', 'bruno']);
+  });
+
   it('enfileira, lê no lerEm, entrega no entregarEm, emite eventos e persiste', async () => {
     const { gw, log } = gatewayFalso();
     const f = await fila(gw);

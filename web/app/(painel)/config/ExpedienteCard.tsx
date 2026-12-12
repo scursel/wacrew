@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { pedirJson, useCarregar } from "@/app/components/pedirJson";
-import { Card, Field, Icone, Select, Toggle } from "@/app/components/ui";
+import { Card, Field, Icone, Select, Textarea, Toggle } from "@/app/components/ui";
 import type { DiaSemana, ExpedienteWebConfig } from "@/lib/expediente-comum";
 import { Carregando, FalhaAoCarregar, RodapeSalvar, useSalvar } from "./partes";
 import { ANCORA_CARD, type AoResumir } from "./secoes";
@@ -184,7 +184,48 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
               })}
             </div>
           </div>
-          {/* Recados automáticos ficam ocultos na UI, mas os valores do form seguem no payload ao salvar. */}
+<div className="space-y-3 rounded-control border border-line bg-surface-2 p-3">
+            <p className="text-[13px] font-medium text-fg">Avisos automáticos ao cliente</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-fg">
+                <Toggle
+                  checked={Boolean(form.avisoAtivo)}
+                  onChange={(v) => setForm({ ...form, avisoAtivo: v })}
+                  aria-label="Avisar o cliente fora do horário"
+                />
+                Avisar cliente fora do horário
+              </label>
+              <label className="flex cursor-pointer items-center gap-2.5 text-[13px] text-fg">
+                <Toggle
+                  checked={Boolean(form.avisoBoasVindas)}
+                  onChange={(v) => setForm({ ...form, avisoBoasVindas: v })}
+                  aria-label="Mandar boas-vindas dentro do horário"
+                />
+                Boas-vindas dentro do horário
+              </label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Fora do horário" htmlFor="exp-recado-fora">
+                <Textarea
+                  id="exp-recado-fora"
+                  value={form.recado_fora}
+                  onChange={(e) => setForm({ ...form, recado_fora: e.target.value })}
+                  rows={3}
+                />
+              </Field>
+              <Field label="Dentro do horário" htmlFor="exp-recado-dentro">
+                <Textarea
+                  id="exp-recado-dentro"
+                  value={form.recado_dentro}
+                  onChange={(e) => setForm({ ...form, recado_dentro: e.target.value })}
+                  rows={3}
+                />
+              </Field>
+            </div>
+            <p className="text-[12px] text-fg-dim">
+              1 aviso por conversa por período; nunca depois que a equipe responder. Desligado, nada é enviado.
+            </p>
+          </div>
         </div>
       )}
     </Card>

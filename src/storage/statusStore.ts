@@ -22,6 +22,10 @@ export interface CollectorStatus {
   recentDisconnects?: number;
   /** Motivo resumido da última queda, limpo quando a sincronização conclui. */
   lastError?: string | null;
+  /** Identidade da linha multi-linha (`WAC_LINHA_ID`); ausente na instalação de 1 linha. */
+  linha?: string;
+  /** Últimos 4 dígitos do número desta linha; ausente/`""` quando desconhecido. */
+  ultimos4?: string;
 }
 
 const JANELA_QUEDAS_MS = 60 * 60_000;
@@ -43,6 +47,8 @@ export class StatusStore {
   private lastInboundFlushMs = 0;
   private disconnectTimes: number[] = [];
   private lastError: string | null = null;
+  private linha: string | null = null;
+  private ultimos4: string | null = null;
   private flushQueue: Promise<void> = Promise.resolve();
 
   constructor(dataDir: string) {
@@ -115,6 +121,13 @@ export class StatusStore {
     await this.flush();
   }
 
+  /** Identidade da linha (multi-linha): id do registro + últimos 4 do número próprio. */
+  async setLinha(linha: string, ultimos4: string): Promise<void> {
+    this.linha = linha;
+    this.ultimos4 = ultimos4;
+    await this.flush();
+  }
+
   private registrarQuedaInterna(reason: string, nowMs = Date.now()): void {
     this.disconnectTimes.push(nowMs);
     this.podarQuedas(nowMs);
@@ -139,6 +152,8 @@ export class StatusStore {
       lastInboundAt: this.lastInboundAt,
       recentDisconnects: this.disconnectTimes.length,
       lastError: this.lastError,
+      // Ausentes enquanto setLinha nunca rodou (antes da primeira conexão aberta).
+      ...(this.linha !== null ? { linha: this.linha, ultimos4: this.ultimos4 ?? '' } : {}),
     };
     const next = this.flushQueue.then(async () => {
       const dir = dirname(this.path);

@@ -1,0 +1,165 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { writeJsonAtomicNode } from '../storage/atomic.js';
+
+/**
+ * Infra de envios agendáveis/aprováveis do coletor (spec L6, "infra comum"):
+ * a ausência/boas-vindas (Feature 3) e os follow-ups futuros nascem como Job,
+ * ficam aguardando aprovação (modo confirmar) ou agendados (autônomo), e só
+ * saem pela fila humanizada via Agendador — o painel nunca envia direto.
+ * Persistido em `.jobs.json` no DATA_DIR da linha, escrita atômica.
+ */
+
+export type TipoJob = 'ausencia' | 'followup-orcamento' | 'csat';
+
+export type EstadoJob =
+  | 'aguardando_aprovacao'
+  | 'agendada'
+  | 'enviando'
+  | 'enviada'
+  | 'cancelada'
+  | 'falha';
+
+export interface JobEnvio {
+  id: string;
+  tipo: TipoJob;
+  /** Chave de conversa (composta na multi-linha; slug puro na principal). */
+  chave: string;
+  slug: string;
+  jid: string;
+  texto: string;
+  /** ISO: quando pode executar (aprovação põe para agora). */
+  executarEm: string;
+  estado: EstadoJob;
+  motivoCancelamento?: string;
+  criadoEm: string;
+  criadoPor: string;
+  aprovadoEm?: string;
+  tentativas: number;
+  payload?: Record<string, unknown>;
+}
+
+export interface NovoJob {
+  tipo: TipoJob;
+  chave: string;
+  slug: string;
+  jid: string;
+  texto: string;
+  executarEm: string;
+  estado?: EstadoJob;
+  criadoPor?: string;
+  payload?: Record<string, unknown>;
+}
+
+const MAX_TENTATIVAS = 3;
+
+export class JobsStore {
+  private jobs: JobEnvio[] = [];
+  private filaEscrita: Promise<void> = Promise.resolve();
+  private readonly caminho: string;
+
+  constructor(
+    dataDir: string,
+    private readonly agora: () => number = () => Date.now(),
+  ) {
+    this.caminho = join(dataDir, '.jobs.json');
+  }
+
+  async carregar(): Promise<void> {
+    try {
+      const raw = JSON.parse(await readFile(this.caminho, 'utf8')) as unknown;
+      this.jobs = Array.isArray(raw)
+        ? raw.filter((j): j is JobEnvio => !!j && typeof j === 'object' && 'id' in j)
+        : [];
+    } catch {
+      this.jobs = [];
+    }
+  }
+
+  private persistir(): Promise<void> {
+    const snapshot = this.jobs.map((j) => ({ ...j }));
+    const caminho = this.caminho;
+    const next = this.filaEscrita.then(async () => {
+      await writeJsonAtomicNode(caminho, snapshot);
+    });
+    this.filaEscrita = next.catch(() => {});
+    return next;
+  }
+
+  async criar(novo: NovoJob): Promise<JobEnvio> {
+    const job: JobEnvio = {
+      id: randomUUID(),
+      tipo: novo.tipo,
+      chave: novo.chave,
+      slug: novo.slug,
+      jid: novo.jid,
+      texto: novo.texto,
+      executarEm: novo.executarEm,
+      estado: novo.estado ?? 'aguardando_aprovacao',
+      criadoEm: new Date(this.agora()).toISOString(),
+      criadoPor: novo.criadoPor ?? 'coletor',
+      tentativas: 0,
+      ...(novo.payload ? { payload: novo.payload } : {}),
+    };
+    this.jobs.push(job);
+    await this.persistir();
+    return { ...job };
+  }
+
+  buscar(id: string): JobEnvio | undefined {
+    const j = this.jobs.find((x) => x.id === id);
+    return j ? { ...j } : undefined;
+  }
+
+  listar(estado?: EstadoJob): JobEnvio[] {
+    return this.jobs.filter((j) => !estado || j.estado === estado).map((j) => ({ ...j }));
+  }
+
+  async aprovar(id: string): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j || j.estado !== 'aguardando_aprovacao') return null;
+    j.estado = 'agendada';
+    j.executarEm = new Date(this.agora()).toISOString();
+    j.aprovadoEm = new Date(this.agora()).toISOString();
+    await this.persistir();
+    return { ...j };
+  }
+
+  async dispensar(id: string, motivo = 'dispensado'): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j || (j.estado !== 'aguardando_aprovacao' && j.estado !== 'agendada')) return null;
+    j.estado = 'cancelada';
+    j.motivoCancelamento = motivo;
+    await this.persistir();
+    return { ...j };
+  }
+
+  async marcar(id: string, patch: Partial<Omit<JobEnvio, 'id'>>): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j) return null;
+    Object.assign(j, patch);
+    await this.persistir();
+    return { ...j };
+  }
+
+  /** Recusa do anti-flood/fila: reagenda em +1h até o teto de tentativas virar falha visível. */
+  async registrarRecusa(id: string): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j) return null;
+    j.tentativas += 1;
+    if (j.tentativas >= MAX_TENTATIVAS) {
+      j.estado = 'falha';
+    } else {
+      j.estado = 'agendada';
+      j.executarEm = new Date(this.agora() + 60 * 60_000).toISOString();
+    }
+    await this.persistir();
+    return { ...j };
+  }
+}
+
+/** Teve o teto de tentativas atingido no reagendamento? (o chamador decide limpar estado) */
+export function jobEsgotado(job: JobEnvio): boolean {
+  return job.estado === 'falha';
+}
