@@ -2,9 +2,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizarBusca } from './busca';
 import type { ContatoCrm } from './contatos-crm';
-import { slugDeChave } from './linhas';
+import { chaveDe, linhasAtivas, separarChave } from './linhas';
 import { formatarPlaca } from './placa';
-import { DATA_DIR, safeDataPath } from './paths';
+import { DATA_DIR, dirDaLinha, registroDeLinhas, safeDataPathLinha } from './paths';
 import { buscarPorPlaca } from './veiculos';
 
 export interface ResultadoBuscaMensagem {
@@ -55,27 +55,51 @@ export async function buscarMensagens(opts: {
   if (!qNorm) return { total: 0, resultados: [], veiculos: [] };
 
   const root = opts.dataDir ?? DATA_DIR;
-  let slugs: string[] = [];
+  // F9: produção varre cada linha pelo DATA_DIR dela e filtra pela CHAVE
+  // completa (antes: só a raiz, e a seção de veículos aceitava o slug puro,
+  // vazando placa da ficha da outra linha). `dataDir` explícito (testes)
+  // mantém a varredura legada de uma pasta só.
+  interface AlvoBusca { chave: string; puro: string; linha?: string }
+  let alvos: AlvoBusca[] = [];
+  const registroBusca = opts.dataDir ? null : registroDeLinhas();
   if (opts.slug) {
     if (opts.allowedSlugs && !opts.allowedSlugs.has(opts.slug)) {
-      return { total: 0, resultados: [], veiculos: [] };
+      const { linha, slug: puro } = registroBusca ? separarChave(opts.slug, registroBusca) : { linha: undefined, slug: opts.slug };
+      const chaveAlvo = registroBusca ? chaveDe(linha!, puro, registroBusca) : opts.slug;
+      if (!opts.allowedSlugs.has(chaveAlvo)) return { total: 0, resultados: [], veiculos: [] };
     }
-    slugs = [opts.slug];
-  } else {
+    if (registroBusca) {
+      const { linha, slug: puro } = separarChave(opts.slug, registroBusca);
+      alvos = [{ chave: chaveDe(linha, puro, registroBusca), puro, linha }];
+    } else {
+      alvos = [{ chave: opts.slug, puro: opts.slug }];
+    }
+  } else if (opts.dataDir) {
     const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
     for (const e of entries) {
       if (!e.isDirectory() || e.name.startsWith('.')) continue;
       if (opts.allowedSlugs && !opts.allowedSlugs.has(e.name)) continue;
-      slugs.push(e.name);
+      alvos.push({ chave: e.name, puro: e.name });
+    }
+  } else if (registroBusca) {
+    for (const linha of linhasAtivas(registroBusca)) {
+      const entries = await readdir(dirDaLinha(linha.id, registroBusca), { withFileTypes: true }).catch(() => []);
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue;
+        if (linha.padrao && e.name === 'linhas' && registroBusca.linhas.some((l) => !l.padrao)) continue;
+        const chave = chaveDe(linha.id, e.name, registroBusca);
+        if (opts.allowedSlugs && !opts.allowedSlugs.has(chave)) continue;
+        alvos.push({ chave, puro: e.name, linha: linha.id });
+      }
     }
   }
 
   const hits: ResultadoBuscaMensagem[] = [];
 
-  for (const slug of slugs) {
+  for (const { chave: slug, puro, linha } of alvos) {
     let jsonlPath: string;
     try {
-      jsonlPath = opts.dataDir ? join(root, slug, 'messages.jsonl') : safeDataPath(slug, 'messages.jsonl');
+      jsonlPath = opts.dataDir ? join(root, puro, 'messages.jsonl') : safeDataPathLinha(linha, puro, 'messages.jsonl');
     } catch {
       continue;
     }
@@ -84,7 +108,7 @@ export async function buscarMensagens(opts: {
     if (!raw) continue;
 
     // Carrega transcrições do slug (se existirem) indexadas por basename de mediaPath.
-    const transDir = opts.dataDir ? join(root, slug, 'transcripts') : safeDataPath(slug, 'transcripts');
+    const transDir = opts.dataDir ? join(root, puro, 'transcripts') : safeDataPathLinha(linha, puro, 'transcripts');
     const transFiles = await readdir(transDir).catch(() => []);
     const transcripts = new Map<string, string>();
     for (const f of transFiles) {
@@ -151,15 +175,21 @@ export async function buscarMensagens(opts: {
       string,
       ContatoCrm
     >;
+    const registroVeiculos = registroBusca ?? registroDeLinhas();
     const contatos = Object.values(crmRaw && typeof crmRaw === 'object' ? crmRaw : {}).filter((c) => {
       if (!c || typeof c !== 'object' || typeof c.id !== 'string') return false;
-      if (opts.slug && slugDeChave(c.id) !== opts.slug) return false;
-      if (opts.allowedSlugs && !opts.allowedSlugs.has(c.id) && !opts.allowedSlugs.has(slugDeChave(c.id))) return false;
+      if (opts.slug) {
+        const alvo = separarChave(opts.slug, registroVeiculos);
+        const doContato = separarChave(c.id, registroVeiculos);
+        if (alvo.linha !== doContato.linha || alvo.slug !== doContato.slug) return false;
+      }
+      // F9: só a chave completa libera a placa — slug puro cruzava linhas.
+      if (opts.allowedSlugs && !opts.allowedSlugs.has(c.id)) return false;
       return true;
     });
     veiculos = buscarPorPlaca(contatos, consulta).map((r) => ({
       id: r.id,
-      slug: slugDeChave(r.id),
+      slug: r.id,
       nome: r.nome,
       placa: formatarPlaca(r.veiculo.placaNormalizada),
       modelo: r.veiculo.modelo,

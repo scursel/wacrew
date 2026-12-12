@@ -16,7 +16,8 @@ import {
   type Periodo,
   type TransicaoDaFila,
 } from './painel';
-import { DATA_DIR } from './paths';
+import { chaveDe, linhasAtivas } from './linhas';
+import { DATA_DIR, dirDaLinha, registroDeLinhas } from './paths';
 import { readTriage } from './triage';
 
 const CACHE_MS = 60_000;
@@ -46,9 +47,24 @@ function lerTransicoes(raw: string): TransicaoDaFila[] {
   return out;
 }
 
-/** Registro de entregas da fila (só existe onde o coletor roda); ausente, nada é da fila. */
+/** Registro de entregas da fila de CADA linha (só existe onde o coletor roda); ausente, nada é da fila. */
 async function transicoesDaFila(): Promise<TransicaoDaFila[]> {
-  return (await cachedByStat(join(DATA_DIR, '.entregas.jsonl'), lerTransicoes)) ?? [];
+  const registro = registroDeLinhas();
+  const ativas = linhasAtivas(registro);
+  const porLinha = await Promise.all(
+    (ativas.length ? ativas : [{ id: 'principal' } as never]).map(async (linha) => {
+      const dir = ativas.length ? dirDaLinha(linha.id, registro) : DATA_DIR;
+      const raw = await cachedByStat(join(dir, '.entregas.jsonl'), lerTransicoes);
+      // F9: slug puro da linha vira CHAVE aqui (o ticket ganha prefixo da linha
+      // para não fundir tickets homônimos de coletores distintos).
+      return (raw ?? []).map((t) => ({
+        ...t,
+        ticket: `${linha.id}:${t.ticket}`,
+        slug: t.slug ? chaveDe(linha.id, t.slug, registro) : t.slug,
+      }));
+    }),
+  );
+  return porLinha.flat();
 }
 
 /**
@@ -85,7 +101,7 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
                 origem: r.origem,
                 ator: r.ator,
                 usuario: r.usuario,
-                daFila: r.fromMe === true && r.origem === 'coletor' && !r.ator && daFila(g.slug, r.groupJid, ms),
+                daFila: r.fromMe === true && r.origem === 'coletor' && !r.ator && daFila(chaveDoGrupo(g), r.groupJid, ms),
               },
               dono,
             );
@@ -96,10 +112,12 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
         const departamentoId =
           ctxAtribuicao?.atribuicoes[canonicoDe(chaveDoGrupo(g))]?.departamento ??
           ctxAtribuicao?.atribuicoes[chaveDoGrupo(g)]?.departamento ??
-          ctxAtribuicao?.atribuicoes[g.slug]?.departamento ??
+          // Fallback legado por slug puro SÓ na padrão (chave == slug lá); na
+          // Oficina casaria a atribuição da principal (F9).
+          (chaveDoGrupo(g) === g.slug ? ctxAtribuicao?.atribuicoes[g.slug]?.departamento : undefined) ??
           null;
         return {
-          slug: g.slug,
+          slug: chaveDoGrupo(g),
           nome: g.name,
           avatarPath: g.avatarPath,
           msgs,

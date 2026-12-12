@@ -48,7 +48,7 @@ const MINIMO_TOTAL = 150;
 export async function gerarVoz(opts: OpcoesVoz = {}): Promise<ResultadoVoz> {
   const grupos = await listGroups();
   const registros = new Map<string, RegistroVoz[]>();
-  for (const g of grupos) registros.set(g.slug, (await readGroupRecords(chaveDoGrupo(g))) as RegistroVoz[]);
+  for (const g of grupos) registros.set(chaveDoGrupo(g), (await readGroupRecords(chaveDoGrupo(g))) as RegistroVoz[]);
 
   const filtro = { antes: opts.antes, donoPainel: process.env.PANEL_USER };
   const corte = corteAutomatico([...registros.values()].flat(), filtro);
@@ -79,7 +79,7 @@ export async function gerarVoz(opts: OpcoesVoz = {}): Promise<ResultadoVoz> {
     corte,
   });
 
-  const nomes = new Map(grupos.map((g) => [g.slug, g.name]));
+  const nomes = new Map(grupos.map((g) => [chaveDoGrupo(g), g.name]));
   return {
     nome,
     skill,

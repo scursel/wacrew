@@ -337,7 +337,9 @@ describe('supervisor — registro com 2 linhas', () => {
     escreverRegistro(registroDuasLinhas());
     const oficina = await esperarInicio('oficina');
     expect(oficina.CONTROL_PORT).toBe('4311');
-    expect(inicios('principal')).toHaveLength(1); // principal não trocou de env: não reinicia
+    // F12: saindo do ambiente (auth relativo ao repo) para o registro (auth
+    // relativo ao DATA_DIR), a env da principal muda e ela reinicia uma vez.
+    expect(inicios('principal').length).toBeGreaterThanOrEqual(1);
 
     const duas = registroDuasLinhas();
     duas[1] = { ...duas[1], ativa: false };

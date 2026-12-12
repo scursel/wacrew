@@ -181,7 +181,7 @@ export function montarCaixa(
   movimentados: Map<string, number> | null,
   agora: number = Date.now(),
 ): ItemCaixaEntrada[] {
-  const porSlug = new Map(grupos.map((g) => [g.slug, g]));
+  const porSlug = new Map(grupos.map((g) => [chaveDoGrupo(g), g]));
   const item = (slug: string, nome: string, espera: InboxItem | null): ItemCaixaEntrada => {
     const g = porSlug.get(slug);
     return {
@@ -199,9 +199,9 @@ export function montarCaixa(
 
   const jaListados = new Set(inbox.map((i) => i.slug));
   const resto = grupos
-    .filter((g) => !jaListados.has(g.slug) && (movimentados.get(g.slug) ?? 0) > 0)
+    .filter((g) => !jaListados.has(chaveDoGrupo(g)) && (movimentados.get(chaveDoGrupo(g)) ?? 0) > 0)
     .sort((a, b) => (b.lastTimestamp ?? '').localeCompare(a.lastTimestamp ?? ''))
-    .map((g) => item(g.slug, g.name, null));
+    .map((g) => item(chaveDoGrupo(g), g.name, null));
   return [...itens, ...resto];
 }
 
@@ -209,7 +209,7 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const filtro = opts.grupos?.length ? new Set(opts.grupos) : null;
   const [todosGrupos, triage] = await Promise.all([listGroups(), readTriage()]);
   // Silenciado some da fila do painel; aqui também, nos dois modos.
-  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[chaveDoGrupo(g)]);
+  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(chaveDoGrupo(g))) && !triage.muted[chaveDoGrupo(g)]);
   const fila = await buildInbox({ grupos, ...(filtro ? { slugs: filtro } : {}) });
   const agora = Date.now();
   const { recentes: inbox, antigos, encerrados } = separarEspera(fila, opts.dias ?? 7, agora);
@@ -236,7 +236,7 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const contacts = await buildContacts();
   const recentes = grupos.filter((g) => (g.lastTimestamp ?? '') >= desde);
   const contagens = await Promise.all(
-    recentes.map(async (g) => [g.slug, contarDoCliente(await readGroupRecords(chaveDoGrupo(g)), desde, contacts)] as const),
+    recentes.map(async (g) => [chaveDoGrupo(g), contarDoCliente(await readGroupRecords(chaveDoGrupo(g)), desde, contacts)] as const),
   );
   const itens = montarCaixa(inbox, grupos, new Map(contagens), agora);
   return { modo: 'todos', desde, total: itens.length, itens, ...extra };

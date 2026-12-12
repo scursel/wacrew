@@ -1,5 +1,8 @@
 import { dsContacts, dsGroupMessages, dsListGroups } from '../data-source';
-import { fundirMensagens, slugsIrmaosDeDm } from '../dm-irmaos';
+import { fundirMensagens } from '../dm-irmaos';
+import { resolverIrmaosDmDe } from '../dm-conversa';
+import { separarChave } from '../linhas';
+import { registroDeLinhas } from '../paths';
 import { historicoDaConversa, type LinhaHistorico, MODELO_PADRAO } from '../estilo/postura';
 import type { MessageView } from '../data';
 import { type DestinoIA, resolverIA } from '../ia/provedor';
@@ -148,9 +151,12 @@ export function lerDepartamento(json: unknown, deps: Departamento[]): string | n
 async function historicoDo(slug: string): Promise<LinhaHistorico[]> {
   const c = await dsContacts();
   let msgs: MessageView[];
-  if (/^dm-\d+$/.test(slug)) {
-    const existentes = new Set((await dsListGroups()).map((g) => g.slug));
-    const slugs = slugsIrmaosDeDm(slug, c, existentes);
+  // F9: chave-aware — `oficina--dm-X` casa o regex pelo slug puro e os irmãos
+  // vêm só da mesma linha (antes o regex falhava e nada fundia).
+  const puro = separarChave(slug, registroDeLinhas()).slug;
+  if (/^dm-\d+$/.test(puro)) {
+    const existentes = new Set((await dsListGroups()).map((g) => g.chave ?? g.slug));
+    const slugs = resolverIrmaosDmDe(slug, c, existentes).irmaos;
     const listas = await Promise.all(slugs.map((s) => dsGroupMessages(s)));
     msgs = slugs.length === 1 ? (listas[0] ?? []) : fundirMensagens(listas);
   } else {

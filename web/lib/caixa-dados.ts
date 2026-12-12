@@ -334,7 +334,7 @@ export async function filaDaEquipe(
     conversas: comEsperasSemConversa(
       lista.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
-        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(chaveDoGrupo(g)) ?? placasPorId.get(g.slug) ?? placasPorId.get(canonico));
+        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(chaveDoGrupo(g)) ?? (chaveDoGrupo(g) === g.slug ? placasPorId.get(g.slug) : undefined) ?? placasPorId.get(canonico));
       }),
       inbox,
       ctx,
