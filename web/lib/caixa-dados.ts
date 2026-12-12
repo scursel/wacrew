@@ -16,7 +16,7 @@ import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
 import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
 import { lerExpedienteWeb } from './expediente-web';
 import { buildInbox, type InboxItem } from './inbox';
-import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
+import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, normalizarChave, separarChave } from './linhas';
 import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
 import { classificarPendentes } from '@/lib/equipe/classificar-departamento';
@@ -36,7 +36,7 @@ import { veiculosEfetivos } from './veiculos';
 export const conversasDaRequisicao = cache(() => listGroups());
 
 export function paraEspera(i: InboxItem): EsperaFila {
-  return { slug: i.slug, nome: i.groupName, motivo: i.reason, de: i.who, previa: i.preview, desde: i.waitingSince };
+  return { slug: i.slug, linha: i.linha, nome: i.groupName, motivo: i.reason, de: i.who, previa: i.preview, desde: i.waitingSince };
 }
 
 /** O que a atribuição precisa para virar nome na lista. Lido uma vez por fila. */
@@ -109,10 +109,14 @@ export function paraConversa(
             ? 'aberta'
             : 'resolvida'
           : rawStatus ?? 'aberta';
-const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
+  const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
+  const linhaRec = linhaPorId(g.linha ?? idDaLinhaPadrao(registroDeLinhas()), registroDeLinhas());
   const os = ctx.os?.[chaveCompleta] ?? ctx.os?.[chave] ?? null;
   return {
-    slug: g.slug,
+    slug: chaveCompleta,
+    linha: g.linha ?? linhaRec?.id,
+    linhaRotulo: linhaRec?.rotulo ?? null,
+    linhaCor: linhaRec?.cor ?? null,
     nome: g.name,
     avatarPath: g.avatarPath,
     previa: g.lastPreview,
@@ -183,6 +187,7 @@ function conversaDeApoio(slug: string, nome: string, ctx: ContextoAtribuicao): C
   const os = ctx.os?.[slug] ?? null;
   return {
     slug,
+    linha: slug.includes('--') ? slug.slice(0, slug.indexOf('--')) : idDaLinhaPadrao(registroDeLinhas()),
     nome,
     avatarPath: null,
     previa: null,
@@ -255,6 +260,10 @@ export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string 
   return identidadeDaCaixa(quem, process.env.PANEL_USER?.trim() || null);
 }
 
+function linhasDaInstalacao(): Array<{ id: string; rotulo: string; cor: string; ultimos4: string }> {
+  return linhasAtivas(registroDeLinhas()).map((l) => ({ id: l.id, rotulo: l.rotulo, cor: l.cor, ultimos4: l.ultimos4 }));
+}
+
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
   const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
     buildInbox(),
@@ -290,6 +299,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
     meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
     geradoEm: agora,
+    linhas: linhasDaInstalacao(),
     slaMetas: metasSla(ctx.departamentos),
     expediente,
   };
@@ -336,6 +346,7 @@ export async function filaDaEquipe(
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     meusDepartamentos: departamentosDe(ctx.departamentos, eu),
     geradoEm: Date.now(),
+    linhas: linhasDaInstalacao(),
     slaMetas: metasSla(ctx.departamentos),
     expediente,
   };

@@ -40,6 +40,7 @@ export function GroupWorkspace({
   snoozedUntilInicial = null,
   copilotoLiberado = false,
   autonomoInicial,
+  linhaInfo,
 }: {
   slug: string;
   groupName: string;
@@ -63,6 +64,8 @@ export function GroupWorkspace({
   copilotoLiberado?: boolean;
   /** Se a conversa está com IA em modo autônomo (também passado para atendentes). */
   autonomoInicial?: boolean;
+  /** Linha da conversa quando há >1 (multi-linha): selo + composer travado. */
+  linhaInfo?: { id: string; rotulo: string; cor?: string | null; ultimos4?: string } | null;
 }) {
   const rotas = useRotas();
   const router = useRouter();
@@ -604,6 +607,7 @@ export function GroupWorkspace({
           departamentoNome={atribuicao.inicial.departamentoNome}
           variaveisResposta={variaveisDeResposta(painel.veiculos)}
           acoesComposer={acoesComposer}
+          linhaInfo={linhaInfo}
           cabecalho={{ avatarPath: painel.avatarPath, tipo: painel.tipo, pessoas: painel.pessoas.length, acoes }}
         />
       </section>
@@ -617,6 +621,7 @@ export function GroupWorkspace({
         onSalvo={() => router.refresh()}
         pedidoResumo={pedidoResumo}
         copilotoLiberado={copilotoLiberado}
+        eu={atribuicao.eu}
       />
     </div>
   );

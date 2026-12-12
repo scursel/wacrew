@@ -85,6 +85,7 @@ export function Composer({
   droppedFiles,
   onSendFailed,
   acoesBarra,
+  linhaInfo,
 }: {
   slug: string;
   groupJid: string | null;
@@ -108,6 +109,8 @@ export function Composer({
   onSendFailed?: (item: { text: string; quotedId?: string; mentions?: string[]; error: string }) => void;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
   acoesBarra?: ReactNode;
+  /** Linha desta conversa quando a instalação tem >1 (multi-linha): rótulo fixo, sem seletor — a resposta sai sempre por ela. */
+  linhaInfo?: { rotulo: string; cor?: string | null; ultimos4?: string } | null;
 }) {
   const rotas = useRotas();
   const [modoNota, setModoNota] = useState(false);
@@ -691,6 +694,12 @@ if (!pedido || sending) return;
         }
       }}
     >
+      {linhaInfo && !modoNota && (
+        <p className="mx-auto max-w-[720px] pb-1.5 text-[12px] text-fg-faint">
+          Respondendo por <span className="font-medium text-fg-dim">{linhaInfo.rotulo}</span>
+          {linhaInfo.ultimos4 ? <span className="font-mono tabular-nums"> ••{linhaInfo.ultimos4}</span> : null}
+        </p>
+      )}
       <div
         className={`relative mx-auto max-w-[720px] rounded-[12px] border transition-[border-color,box-shadow,background-color] ${
           modoNota

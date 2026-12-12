@@ -2,7 +2,9 @@ import { readGroupsConfig } from './config';
 import { type Contacts, buildContacts, numberFromJid, roleOf } from './contacts';
 import { type Dashboard, montarDashboard } from './dashboard';
 import { type MessageRecord, readGroupRecords } from './data';
+import { chaveDe, linhasAtivas } from './linhas';
 import type { EntradaMetrica } from './metricas';
+import { registroDeLinhas } from './paths';
 import { slugify } from './slug';
 
 const CACHE_MS = 60_000;
@@ -29,13 +31,19 @@ export async function montarDashboardAtual(): Promise<Dashboard> {
   const agora = Date.now();
   if (cache && agora - cache.emMs < CACHE_MS) return cache.valor;
 
-  const [config, contatos] = await Promise.all([readGroupsConfig().catch(() => []), buildContacts()]);
+  const registro = registroDeLinhas();
+  const contatos = await buildContacts();
   const entradas: EntradaMetrica[] = [];
-  for (const g of config) {
-    if (!g.watch) continue;
-    const slug = g.slug ?? slugify(g.name);
-    const registros = await readGroupRecords(slug);
-    entradas.push({ slug, nome: g.name, mensagens: comPapel(registros, contatos) });
+  // Uma passada por linha: o groups.config de cada uma, registros pela chave.
+  for (const linha of linhasAtivas(registro)) {
+    const config = await readGroupsConfig(linha.id).catch(() => []);
+    for (const g of config) {
+      if (!g.watch) continue;
+      const puro = g.slug ?? slugify(g.name);
+      const slug = chaveDe(linha.id, puro, registro);
+      const registros = await readGroupRecords(slug);
+      entradas.push({ slug, nome: g.name, linha: linha.id, linhaRotulo: linha.rotulo, mensagens: comPapel(registros, contatos) });
+    }
   }
 
   const valor = montarDashboard(entradas, agora);

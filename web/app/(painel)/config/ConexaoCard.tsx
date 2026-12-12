@@ -54,6 +54,31 @@ function explicacao(conn: Conn, status: CollectorStatus | null): ReactNode {
 /** Conexão do coletor com o WhatsApp: polling adaptativo, reconexão manual, troca de aparelho e QR. */
 export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
   const [status, setStatus] = useState<CollectorStatus | null>(null);
+  /** Linhas ativas da instalação (multi-linha): com >1, abas por linha; com 1, nada muda. */
+  const [linhasInstalacao, setLinhasInstalacao] = useState<Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }>>([]);
+  const [linhaSel, setLinhaSel] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vivo = true;
+    pedirJson<{ linhas: Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }> }>("/api/linhas")
+      .then((d) => {
+        if (!vivo) return;
+        const ativas = d.linhas.filter((l) => l.ativa);
+        setLinhasInstalacao(ativas);
+        setLinhaSel(ativas.find((l) => l.padrao)?.id ?? ativas[0]?.id ?? null);
+      })
+      .catch(() => {
+        /* sem a lista, segue na linha padrão como hoje */
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    falhasRef.current = 0;
+    setStatus(null);
+  }, [linhaSel]);
   const [reconectando, setReconectando] = useState(false);
   const [aviso, setAviso] = useState<{ tom: "ok" | "erro"; texto: string } | null>(null);
   const statusRef = useRef(status);
@@ -82,7 +107,7 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
 
   const lerStatus = useCallback(async () => {
     try {
-      const res = await fetch("/api/status", { cache: "no-store" });
+      const res = await fetch(linhaSel ? `/api/status?linha=${encodeURIComponent(linhaSel)}` : "/api/status", { cache: "no-store" });
       if (!res.ok) {
         falhou();
         return;
@@ -94,7 +119,7 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
     } catch {
       falhou();
     }
-  }, [falhou]);
+  }, [falhou, linhaSel]);
 
   useEffect(() => {
     let alive = true;
@@ -169,7 +194,7 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
     setReconectando(true);
     setAviso(null);
     try {
-      await pedirJson<{ ok: boolean }>("/api/whatsapp/conexao", { corpo: { acao } });
+      await pedirJson<{ ok: boolean }>("/api/whatsapp/conexao", { corpo: { acao, ...(linhaSel ? { linha: linhaSel } : {}) } });
       setAviso({
         tom: "ok",
         texto:
@@ -235,6 +260,15 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
       }
     >
       <div className="space-y-4">
+        {linhasInstalacao.length > 1 && linhaSel && (
+          <Segmentado
+            rotulo="Linha"
+            valor={linhaSel}
+            aoMudar={(v) => setLinhaSel(v)}
+            className="flex-wrap max-[860px]:[&>button]:min-h-10"
+            opcoes={linhasInstalacao.map((l) => ({ valor: l.id, rotulo: l.rotulo }))}
+          />
+        )}
         {aviso && (
           <Aviso tom={aviso.tom === "ok" ? "info" : "erro"} aoFechar={() => setAviso(null)}>
             {aviso.texto}
@@ -244,7 +278,7 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
         {carregando ? (
           <p className="text-[13.5px] leading-relaxed text-fg-dim">Carregando estado da conexão…</p>
         ) : conn === "qr" && (status?.qr || status?.pairingCode) ? (
-          <Pareamento qr={status!.qr ?? ""} pairingCode={status!.pairingCode ?? null} />
+          <Pareamento qr={status!.qr ?? ""} pairingCode={status!.pairingCode ?? null} linha={linhasInstalacao.length > 1 ? linhaSel : null} />
         ) : conn === "qr" ? (
           <p className="text-[13.5px] leading-relaxed text-fg-dim">Preparando QR code…</p>
         ) : (
@@ -282,7 +316,7 @@ function formatarCodigoPareamento(code: string): string {
   return limpo.length === 8 ? `${limpo.slice(0, 4)}-${limpo.slice(4)}` : code;
 }
 
-function Pareamento({ qr, pairingCode }: { qr: string; pairingCode: string | null }) {
+function Pareamento({ qr, pairingCode, linha }: { qr: string; pairingCode: string | null; linha?: string | null }) {
   const [modo, setModo] = useState<ModoPareamento>("qr");
   const [src, setSrc] = useState<string | null>(null);
   const [numero, setNumero] = useState("");
@@ -317,7 +351,7 @@ function Pareamento({ qr, pairingCode }: { qr: string; pairingCode: string | nul
       const res = await fetch("/api/pair-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ number: digits }),
+        body: JSON.stringify({ number: digits, ...(linha ? { linha } : {}) }),
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; code?: string; error?: string };
       if (!res.ok || !data.ok || !data.code) {

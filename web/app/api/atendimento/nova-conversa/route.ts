@@ -2,14 +2,14 @@ import { NextResponse } from "next/server";
 import { slugValido } from "@/lib/api-v1";
 import { readGroupRecords } from "@/lib/data";
 import { resolverIrmaosDmDe } from "@/lib/dm-conversa";
-import { chaveDe } from "@/lib/linhas";
+import { chaveDe, outraLinhaComDm } from "@/lib/linhas";
 import { atendenteDoPedido, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { registrar } from "@/lib/equipe/atribuicoes";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
 import { contatosDeIdentidade, slugsExistentes } from "@/lib/equipe/identidade";
 import { canonicoGlobal } from "@/lib/equipe/quem";
-import { controlUrlDaLinha, linhaResolvida, registroDeLinhas } from "@/lib/paths";
+import { DATA_DIR, controlUrlDaLinha, linhaResolvida, registroDeLinhas } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -77,7 +77,13 @@ export async function POST(req: Request) {
     // A atribuição mora no slug canônico (como nas outras rotas da equipe): o slug cru
     // derivado do jid pode ser o lado LID de uma DM partida já conhecida pelo telefone.
     await registrar((await canonicoGlobal())(chave), { tipo: "assumir", por: a.usuario.login }).catch(() => {});
-    return NextResponse.json({ ok: true, slug, linha: linhaId });
+    const outra = outraLinhaComDm(digits, linhaId, registro, DATA_DIR);
+    return NextResponse.json({
+      ok: true,
+      slug,
+      linha: linhaId,
+      ...(outra ? { avisoOutraLinha: chaveDe(outra.linha, outra.slug, registro) } : {}),
+    });
   } catch (e) {
     return respostaDeErro(e);
   }

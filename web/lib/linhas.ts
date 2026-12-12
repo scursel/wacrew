@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { slugify } from './slug';
@@ -276,6 +276,42 @@ export function normalizarChave(entrada: string, registro?: RegistroLinhas): str
     }
   }
   return slugify(texto);
+}
+
+/**
+ * Outra linha em que este número já tem DM (fatias 9: aviso na nova conversa).
+ * Procura a pasta `dm-<telefone>` com mensagens e, pelo sidecar da linha, o
+ * `dm-<lid>` equivalente. Devolve a primeira outra linha ativa que casa.
+ */
+export function outraLinhaComDm(
+  numero: string,
+  linhaAtual: string,
+  registro: RegistroLinhas,
+  base: string,
+): { linha: string; slug: string } | null {
+  const digits = numero.replace(/\D/g, '');
+  if (!digits) return null;
+  const raiz = resolve(base);
+  for (const linha of registro.linhas) {
+    if (!linha.ativa || linha.id === linhaAtual) continue;
+    const dir = resolve(raiz, linha.dataDir);
+    if (existsSync(join(dir, `dm-${digits}`, 'messages.jsonl'))) {
+      return { linha: linha.id, slug: `dm-${digits}` };
+    }
+    try {
+      const sidecar = JSON.parse(readFileSync(join(dir, '.contacts.json'), 'utf8')) as {
+        contacts?: Record<string, { phone?: string }>;
+      };
+      for (const [id, entry] of Object.entries(sidecar.contacts ?? {})) {
+        if (entry?.phone === digits && existsSync(join(dir, `dm-${id}`, 'messages.jsonl'))) {
+          return { linha: linha.id, slug: `dm-${id}` };
+        }
+      }
+    } catch {
+      /* sem sidecar na linha: só a pasta pelo telefone conta */
+    }
+  }
+  return null;
 }
 
 // ---------- validação do registro ----------

@@ -93,7 +93,8 @@ export async function DELETE(req: Request) {
       throw new ErroHttp(400, "veículo vindo do texto antigo: remova pelo dono na ficha do cliente");
     }
     const restantes = (contato.veiculos ?? []).filter((v) => v.id !== veiculoId);
-    const salvo = await salvarVeiculosDoContato({ ids, id: contato.id, veiculos: restantes });
+    // removerId: o filtro roda sobre a lista atual na escrita atômica, não sobre esta leitura.
+    const salvo = await salvarVeiculosDoContato({ ids, id: contato.id, veiculos: restantes, removerId: veiculoId });
     return NextResponse.json({ ok: true, contato: salvo, veiculos: veiculosEfetivos(salvo) });
   } catch (e) {
     return respostaDeErro(e);

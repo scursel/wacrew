@@ -828,3 +828,40 @@ describe('extensaoDoAudio', () => {
     expect(extensaoDoAudio('')).toBe('webm');
   });
 });
+
+describe('montarFila multi-linha', () => {
+  const conversas = [
+    conversa('dm-5511', { nome: 'Cliente Vendas', linha: 'principal', naoLidas: 2, ultimaEm: '2026-10-08T10:00:00Z' }),
+    conversa('oficina--dm-5511', { nome: 'Cliente Oficina', linha: 'oficina', linhaRotulo: 'Oficina', linhaCor: 'warn', naoLidas: 5, ultimaEm: '2026-10-08T11:00:00Z' }),
+    conversa('oficina--grupo-b', { nome: 'Grupo Oficina', linha: 'oficina', ultimaEm: '2026-10-08T09:00:00Z' }),
+  ];
+  const esperando = [
+    espera('dm-5511', '2026-10-08T10:00:00Z', { linha: 'principal' }),
+    espera('oficina--dm-5511', '2026-10-08T11:00:00Z', { linha: 'oficina', nome: 'Cliente Oficina' }),
+  ];
+  const entrada = { esperando, conversas, entregas: [], aguardandoOk: [], meusDepartamentos: [] };
+
+  it('sem filtro de linha, lista as duas com o campo linha e rotulo/cor na LinhaFila', () => {
+    const fila = montarFila(entrada, { vista: 'todas' });
+    const slugs = fila.secoes.flatMap((s) => s.linhas.map((l) => l.slug));
+    expect(slugs).toContain('oficina--dm-5511');
+    const linhaOficina = fila.secoes.flatMap((s) => s.linhas).find((l) => l.slug === 'oficina--dm-5511')!;
+    expect(linhaOficina).toMatchObject({ linha: 'oficina', linhaRotulo: 'Oficina', linhaCor: 'warn', tipo: 'dm' });
+  });
+
+  it('filtro por linha separa as conversas e a espera', () => {
+    const fila = montarFila(entrada, { vista: 'todas', linha: 'oficina' });
+    const slugs = fila.secoes.flatMap((s) => s.linhas.map((l) => l.slug)).sort();
+    expect(slugs).toEqual(['oficina--dm-5511', 'oficina--grupo-b']);
+    const esp = montarFila(entrada, { vista: 'esperando', linha: 'oficina' });
+    expect(esp.secoes.flatMap((s) => s.linhas.map((l) => l.slug))).toEqual(['oficina--dm-5511']);
+  });
+
+  it('contagensPorLinha conta esperando e não-lidas por linha, sem o filtro', () => {
+    const fila = montarFila(entrada, { vista: 'todas', linha: 'oficina' });
+    expect(fila.contagensPorLinha).toEqual({
+      principal: { esperando: 1, naoLidas: 2 },
+      oficina: { esperando: 1, naoLidas: 5 },
+    });
+  });
+});

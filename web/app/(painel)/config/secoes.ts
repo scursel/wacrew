@@ -2,6 +2,7 @@ import type { NomeIcone } from "@/app/components/ui";
 
 export type IdSecao =
   | "conexao"
+  | "linhas"
   | "grupos"
   | "sincronizacao"
   | "notificacoes"
@@ -33,6 +34,7 @@ export const SECOES: Array<{
   avancado?: boolean;
 }> = [
   { id: "conexao", rotulo: "Conexão", grupo: "WhatsApp", icone: "phone" },
+  { id: "linhas", rotulo: "Linhas de WhatsApp", grupo: "WhatsApp", icone: "call" },
   { id: "grupos", rotulo: "Conversas acompanhadas", grupo: "WhatsApp", icone: "users", href: "/config/grupos" },
   { id: "notificacoes", rotulo: "Alertas do painel", grupo: "Notificações", icone: "bell" },
   { id: "respostas", rotulo: "Respostas prontas", grupo: "Atendimento", icone: "chat" },

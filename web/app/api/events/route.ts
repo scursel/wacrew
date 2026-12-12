@@ -1,10 +1,12 @@
+import type { Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { NextResponse } from 'next/server';
 import { conversasDaRequisicao } from '@/lib/caixa-dados';
 import { buildContacts, numberFromJid, roleOf } from '@/lib/contacts';
-import { DATA_DIR, safeDataPath } from '@/lib/paths';
+import { idDaLinhaPadrao, linhasAtivas, normalizarChave, separarChave } from '@/lib/linhas';
+import { DATA_DIR, dirDaLinha, registroDeLinhas, safeDataPathLinha } from '@/lib/paths';
 import { parseFiltro, parseSlugs } from '@/lib/sse-filtro';
-import { abrirStreamEventos, type StreamHandle } from '@/lib/sse-stream';
+import { abrirStreamEventos, type FonteStream, type StreamHandle } from '@/lib/sse-stream';
 import { parseCursor } from '@/lib/sse-tail';
 import { readTriage } from '@/lib/triage';
 
@@ -21,17 +23,38 @@ export const dynamic = 'force-dynamic';
  * notificações do painel. Também emite `event: entrega` (transição de uma entrega
  * humanizada dessas conversas: interrompida, entregue…). Atrás do mesmo Basic
  * Auth do painel (proxy.ts cobre /api).
+ *
+ * Multi-linha (fatia 7): `slug` pode ser a chave completa (`oficina--dm-…`);
+ * descoberta, cursor e `.entregas.jsonl` são por linha, e cada evento carrega
+ * `linha` além da chave em `slug`. Sem registro de linhas, tudo é a padrão.
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const modoAlertar = url.searchParams.get('alertar') === '1';
   const modoTodos = url.searchParams.get('todos') === '1';
-  let slugs = parseSlugs(url.searchParams);
+  const registro = registroDeLinhas();
+  const padraoId = idDaLinhaPadrao(registro);
 
-  for (const s of slugs) {
+  const fontesPorLinha = new Map<string, FonteStream>();
+  const fonteDe = (chaveOuSlug: string): FonteStream | null => {
+    const { linha, slug } = separarChave(normalizarChave(chaveOuSlug, registro), registro);
     try {
-      safeDataPath(s, 'messages.jsonl');
+      safeDataPathLinha(linha, slug, 'messages.jsonl');
     } catch {
+      return null;
+    }
+    let fonte = fontesPorLinha.get(linha);
+    if (!fonte) {
+      fonte = { linha, dataDir: dirDaLinha(linha, registro), slugs: [], padrao: linha === padraoId };
+      fontesPorLinha.set(linha, fonte);
+    }
+    if (!fonte.slugs.includes(slug)) fonte.slugs.push(slug);
+    return fonte;
+  };
+
+  const pedidos = parseSlugs(url.searchParams);
+  for (const s of pedidos) {
+    if (!fonteDe(s)) {
       return NextResponse.json({ error: `slug inválido: ${s}` }, { status: 400 });
     }
   }
@@ -40,10 +63,7 @@ export async function GET(req: Request) {
     const t = await readTriage();
     if (modoAlertar) {
       for (const s of Object.keys(t.alertar).filter((k) => t.alertar[k])) {
-        try {
-          safeDataPath(s, 'messages.jsonl');
-          slugs.push(s);
-        } catch {
+        if (!fonteDe(s)) {
           return NextResponse.json({ error: `slug inválido: ${s}` }, { status: 400 });
         }
       }
@@ -51,19 +71,15 @@ export async function GET(req: Request) {
     if (modoTodos) {
       const grupos = await conversasDaRequisicao();
       for (const g of grupos) {
-        if (t.muted[g.slug]) continue;
-        try {
-          safeDataPath(g.slug, 'messages.jsonl');
-          slugs.push(g.slug);
-        } catch {
-          // Ignora silenciosamente qualquer slug inválido quando vier de todos=1
-        }
+        if (t.muted[g.chave ?? g.slug]) continue;
+        fonteDe(g.chave ?? g.slug);
       }
     }
-    slugs = [...new Set(slugs)];
   }
 
-  if (!slugs.length && !modoAlertar && !modoTodos) {
+  const fontes = [...fontesPorLinha.values()];
+
+  if (!fontes.length && !modoAlertar && !modoTodos) {
     return NextResponse.json({ error: 'slug (ou alertar=1 / todos=1) obrigatório' }, { status: 400 });
   }
 
@@ -95,21 +111,31 @@ export async function GET(req: Request) {
           /* já fechado pelo runtime */
         }
       };
-      const descobrirSlugs = modoTodos
-        ? async () => {
-            const [entries, t] = await Promise.all([
-              readdir(DATA_DIR, { withFileTypes: true }).catch(() => []),
-              readTriage(),
-            ]);
-            const out: string[] = [];
-            for (const e of entries) {
-              if (!e.isDirectory() || e.name.startsWith('.') || t.muted[e.name]) continue;
+      const descobrirFontes = modoTodos
+        ? async (): Promise<FonteStream[]> => {
+            const t = await readTriage().catch(() => null);
+            const out: FonteStream[] = [];
+            for (const linha of linhasAtivas(registro)) {
+              let entries: Dirent[];
               try {
-                safeDataPath(e.name, 'messages.jsonl');
-                out.push(e.name);
+                entries = await readdir(dirDaLinha(linha.id, registro), { withFileTypes: true });
               } catch {
-                /* ignora */
+                continue;
               }
+              const slugs: string[] = [];
+              for (const e of entries) {
+                if (!e.isDirectory() || e.name.startsWith('.')) continue;
+                if (linha.padrao && e.name === 'linhas') continue;
+                const chave = linha.padrao ? e.name : `${linha.id}--${e.name}`;
+                if (t?.muted[chave]) continue;
+                try {
+                  safeDataPathLinha(linha.id, e.name, 'messages.jsonl');
+                  slugs.push(e.name);
+                } catch {
+                  /* ignora */
+                }
+              }
+              if (slugs.length) out.push({ linha: linha.id, dataDir: dirDaLinha(linha.id, registro), slugs, padrao: linha.padrao });
             }
             return out;
           }
@@ -117,13 +143,16 @@ export async function GET(req: Request) {
       handle = abrirStreamEventos(
         {
           dataDir: DATA_DIR,
-          slugs,
+          slugs: [],
+          // Sem nenhuma fonte (alertar=1 sem alertas): modo legado, que ainda
+          // vigia o .entregas.jsonl/.equipe da raiz como hoje.
+          ...(fontes.length ? { fontes } : {}),
           cursor,
           filtro,
           papelDe,
           entregas: true,
           incluirEventos: modoTodos,
-          descobrirSlugs,
+          descobrirFontes,
         },
         (frame) => {
           if (fechado) return;

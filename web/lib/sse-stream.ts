@@ -14,9 +14,24 @@ import { formatCursor, tailJsonl } from './sse-tail';
  * Quem chama decide o transporte (a rota /api/events enfileira os quadros).
  */
 
+export interface FonteStream {
+  linha: string;
+  dataDir: string;
+  /** Slugs puros dentro do DATA_DIR da linha. */
+  slugs: string[];
+  padrao?: boolean;
+}
+
 export interface StreamOpts {
   dataDir: string;
   slugs: string[];
+  /**
+   * Fontes por linha (multi-linha, fatia 7): substitui dataDir+slugs. A
+   * chave da conversa é `<linha>--<slug>` fora da padrão; cursor e
+   * inventário são por chave e cada evento ganha `linha`. Sem isto, o
+   * comportamento é o legado de 1 fonte.
+   */
+  fontes?: FonteStream[];
   /** Offsets de retomada por slug (parseCursor do Last-Event-ID). */
   cursor: Map<string, number>;
   filtro: FiltroEventos;
@@ -32,6 +47,8 @@ export interface StreamOpts {
   entregas?: boolean;
   /** Descobre novos slugs dinamicamente durante o poll sem exigir reconexão. */
   descobrirSlugs?: () => Promise<string[]>;
+  /** Descobre fontes/slugs por linha durante o poll (modo multi-linha). */
+  descobrirFontes?: () => Promise<FonteStream[]>;
   /** Emite eventos de reaction, receipt, edit, delete e atribuicao a partir do EOF. */
   incluirEventos?: boolean;
 }
@@ -43,7 +60,12 @@ export interface StreamHandle {
 }
 
 interface Conversa {
+  /** Chave completa da conversa (slug puro na linha padrão). */
   slug: string;
+  /** Slug puro dentro da linha (para cursor legado e caminhos). */
+  puro?: string;
+  /** Linha da fonte (preset só no modo multi-linha; legado omite `linha` dos eventos). */
+  linha?: string;
   file: string;
   /** Nome do arquivo vigiado dentro do diretório (fs.watch no diretório). */
   arquivo: string;
@@ -67,7 +89,11 @@ export function abrirStreamEventos(
   emit: (frame: string) => void,
 ): StreamHandle {
   const maxReplay = opts.maxReplay ?? MAX_REPLAY;
-  const knownSlugs = new Set<string>(opts.slugs);
+  const padraoId = opts.fontes?.find((f) => f.padrao)?.linha ?? "principal";
+  const fontesMode = opts.fontes !== undefined;
+  const fontesAtivas: FonteStream[] = [...(opts.fontes ?? [{ linha: "principal", dataDir: opts.dataDir, slugs: opts.slugs, padrao: true }])];
+  const chaveDeFonte = (fonte: FonteStream, puro: string): string => (fonte.padrao ? puro : `${fonte.linha}--${puro}`);
+  const knownSlugs = new Set<string>(fontesAtivas.flatMap((f) => f.slugs.map((s) => chaveDeFonte(f, s))));
   const conversas: Conversa[] = [];
   const watchersPorDir = new Map<string, FSWatcher>();
   const conversasPorDir = new Map<string, Map<string, Conversa>>();
@@ -107,16 +133,20 @@ export function abrirStreamEventos(
     }
   };
 
-  const adicionarSlug = (slug: string, comCursor: boolean) => {
+  const adicionarSlug = (puro: string, fonte: FonteStream, comCursor: boolean) => {
+    const slug = chaveDeFonte(fonte, puro);
+    const linha = fontesMode ? fonte.linha : undefined;
     conversas.push({
       slug,
-      file: join(opts.dataDir, slug, 'messages.jsonl'),
+      puro,
+      linha,
+      file: join(fonte.dataDir, puro, 'messages.jsonl'),
       arquivo: 'messages.jsonl',
       tipo: 'mensagem',
       base: 0,
       carry: Buffer.alloc(0),
       draining: false,
-      replayPendente: comCursor && opts.cursor.has(slug),
+      replayPendente: comCursor && (opts.cursor.has(slug) || opts.cursor.has(puro)),
     });
     if (opts.incluirEventos) {
       const sidecars: Array<[Conversa['tipo'], string]> = [
@@ -128,7 +158,9 @@ export function abrirStreamEventos(
       for (const [tipo, arquivo] of sidecars) {
         conversas.push({
           slug,
-          file: join(opts.dataDir, slug, arquivo),
+          puro,
+          linha,
+          file: join(fonte.dataDir, puro, arquivo),
           arquivo,
           tipo,
           base: 0,
@@ -140,12 +172,11 @@ export function abrirStreamEventos(
     }
   };
 
-  for (const slug of opts.slugs) adicionarSlug(slug, true);
-
-  if (opts.entregas) {
+  const adicionarEntrega = (fonte: FonteStream) => {
     conversas.push({
       slug: '',
-      file: join(opts.dataDir, ENTREGAS_FILE),
+      linha: fontesMode ? fonte.linha : undefined,
+      file: join(fonte.dataDir, ENTREGAS_FILE),
       arquivo: ENTREGAS_FILE,
       tipo: 'entrega',
       base: 0,
@@ -153,7 +184,14 @@ export function abrirStreamEventos(
       draining: false,
       replayPendente: false,
     });
-  }
+  };
+
+  const adicionarFonte = (fonte: FonteStream, comCursor: boolean) => {
+    for (const puro of fonte.slugs) adicionarSlug(puro, fonte, comCursor);
+    if (opts.entregas) adicionarEntrega(fonte);
+  };
+
+  for (const fonte of fontesAtivas) adicionarFonte(fonte, true);
   if (opts.incluirEventos) {
     conversas.push({
       slug: '',
@@ -223,19 +261,29 @@ export function abrirStreamEventos(
           continue; // linha corrompida: inútil pro consumidor, segue a vida
         }
         if (c.tipo === 'entrega') {
-          const slug = typeof obj.slug === 'string' ? obj.slug : '';
-          if (knownSlugs.has(slug)) emit(`event: entrega\ndata: ${JSON.stringify(obj)}\n\n`);
+          const slugPuro = typeof obj.slug === 'string' ? obj.slug : '';
+          const chave = c.linha ? (c.linha === padraoId ? slugPuro : `${c.linha}--${slugPuro}`) : slugPuro;
+          if (knownSlugs.has(chave) || knownSlugs.has(slugPuro)) {
+            const payload = c.linha ? { ...obj, slug: chave, linha: c.linha } : obj;
+            emit(`event: entrega\ndata: ${JSON.stringify(payload)}\n\n`);
+          }
           continue;
         }
         if (c.tipo !== 'mensagem') {
-          emit(`event: ${c.tipo}\ndata: ${JSON.stringify({ ...obj, ...(c.slug ? { slug: c.slug } : {}) })}\n\n`);
+          const payload: Record<string, unknown> = { ...obj, ...(c.slug ? { slug: c.slug } : {}) };
+          if (c.tipo === 'atribuicao') {
+            if (fontesMode && typeof obj.slug === 'string') payload.linha = obj.slug.includes('--') ? obj.slug.slice(0, obj.slug.indexOf('--')) : padraoId;
+          } else if (c.linha) {
+            payload.linha = c.linha;
+          }
+          emit(`event: ${c.tipo}\ndata: ${JSON.stringify(payload)}\n\n`);
           continue;
         }
         offsets.set(c.slug, end);
         if (!passaFiltro(obj as { fromMe?: boolean; origem?: string; sender?: string; ator?: string }, opts.filtro, opts.papelDe)) {
           continue;
         }
-        emit(`id: ${formatCursor(offsets)}\ndata: ${JSON.stringify({ ...obj, slug: c.slug })}\n\n`);
+        emit(`id: ${formatCursor(offsets)}\ndata: ${JSON.stringify({ ...obj, slug: c.slug, ...(c.linha ? { linha: c.linha } : {}) })}\n\n`);
       }
       if (!linhas.length && c.tipo === 'mensagem') offsets.set(c.slug, c.base);
     } catch {
@@ -253,13 +301,42 @@ export function abrirStreamEventos(
         try {
           const encontrados = await opts.descobrirSlugs();
           if (closed) return;
-          for (const s of encontrados) {
-            if (knownSlugs.has(s)) continue;
-            knownSlugs.add(s);
+          const fonte0 = fontesAtivas[0] ?? { linha: "principal", dataDir: opts.dataDir, slugs: [], padrao: true };
+          for (const puro of encontrados) {
+            const chave = chaveDeFonte(fonte0, puro);
+            if (knownSlugs.has(chave)) continue;
+            knownSlugs.add(chave);
             const antes = conversas.length;
-            adicionarSlug(s, false);
+            adicionarSlug(puro, fonte0, false);
             for (const novo of conversas.slice(antes)) {
               registrarWatch(novo);
+            }
+          }
+        } catch {
+          /* falha pontual na descoberta */
+        }
+      }
+      if (opts.descobrirFontes) {
+        try {
+          const encontradas = await opts.descobrirFontes();
+          if (closed) return;
+          for (const fonte of encontradas) {
+            const nova = !fontesAtivas.some((f) => f.linha === fonte.linha);
+            if (nova) {
+              fontesAtivas.push(fonte);
+              const antesEntrega = conversas.length;
+              if (opts.entregas) adicionarEntrega(fonte);
+              for (const novo of conversas.slice(antesEntrega)) registrarWatch(novo);
+            }
+            for (const puro of fonte.slugs) {
+              const chave = chaveDeFonte(fonte, puro);
+              if (knownSlugs.has(chave)) continue;
+              knownSlugs.add(chave);
+              const antes = conversas.length;
+              adicionarSlug(puro, fonte, false);
+              for (const novo of conversas.slice(antes)) {
+                registrarWatch(novo);
+              }
             }
           }
         } catch {
@@ -279,7 +356,7 @@ export function abrirStreamEventos(
     for (const c of conversas) {
       const size = await tamanho(c);
       if (closed) return;
-      const cur = c.tipo === 'mensagem' ? opts.cursor.get(c.slug) : undefined;
+      const cur = c.tipo === 'mensagem' ? (opts.cursor.get(c.slug) ?? (c.puro ? opts.cursor.get(c.puro) : undefined)) : undefined;
       // Cursor válido retoma de lá; ausente ou além do arquivo começa do fim.
       if (cur !== undefined && cur <= size) {
         c.base = cur;
@@ -291,7 +368,7 @@ export function abrirStreamEventos(
       registrarWatch(c);
     }
     if (closed) return;
-    emit(`: conectado slugs=${opts.slugs.join(',')}\n\n`);
+    emit(`: conectado slugs=${[...knownSlugs].join(',')}\n\n`);
     await drainTodas();
     if (closed) return;
     poll = setInterval(() => void drainTodas(), opts.pollMs ?? POLL_MS);

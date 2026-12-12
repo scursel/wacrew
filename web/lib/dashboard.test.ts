@@ -26,6 +26,22 @@ describe('montarDashboard — contagem em 30 dias', () => {
     expect(d.totais).toEqual({ clientes: 1 });
   });
 
+  it('multi-linha: porLinha soma clientes e mensagens de cliente por linha', () => {
+    const d = montarDashboard(
+      [
+        { ...chat('a', 3), linha: 'principal', linhaRotulo: 'Principal' },
+        { ...chat('oficina--b', 5), linha: 'oficina', linhaRotulo: 'Oficina' },
+        { ...chat('oficina--c', 2), linha: 'oficina', linhaRotulo: 'Oficina' },
+      ],
+      agora,
+    );
+    expect(d.porLinha).toEqual([
+      { linha: 'oficina', rotulo: 'Oficina', clientes: 2, msgsCliente30d: 7 },
+      { linha: 'principal', rotulo: 'Principal', clientes: 1, msgsCliente30d: 3 },
+    ]);
+    expect(d.linhas.find((l) => l.slug === 'oficina--b')).toMatchObject({ linha: 'oficina', linhaRotulo: 'Oficina' });
+  });
+
   it('ordena por mais mensagens do cliente, desempate por slug', () => {
     const d = montarDashboard([chat('y', 6), chat('x', 9), chat('z', 20), chat('a', 6)], agora);
     expect(d.linhas.map((l) => l.slug)).toEqual(['z', 'x', 'a', 'y']);

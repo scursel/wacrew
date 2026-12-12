@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CorpoPagina, Grade12, Icone, cn } from "@/app/components/ui";
 import { secaoAtiva } from "@/lib/secao-ativa";
 import { ConexaoCard } from "./ConexaoCard";
+import { LinhasCard } from "./LinhasCard";
 import { ExpedienteCard } from "./ExpedienteCard";
 import { GruposAtalhoCard } from "./GruposAtalhoCard";
 import { ModelosCard } from "./ModelosCard";
@@ -133,6 +134,7 @@ export function ConfigView() {
         <div ref={cardsRef}>
           <Grade12>
             <ConexaoCard aoResumir={resumir} />
+            <LinhasCard />
             <GruposAtalhoCard aoResumir={resumir} />
             <NotificacoesCard aoResumir={resumir} />
             <RespostasProntasCard aoResumir={resumir} />

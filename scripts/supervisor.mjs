@@ -32,7 +32,7 @@
  * continua de pé em vez de derrubar o container).
  */
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -232,20 +232,38 @@ export function planoAtual(env = process.env) {
       coletores: [coletorPadraoDoAmbiente(env, dataDirPainel)],
     };
   }
-  const coletores = linhas
-    .filter((l) => l.ativa)
-    .map((l) => ({
-      id: l.id,
-      padrao: l.padrao,
-      env: {
-        AUTH_DIR: resolve(dataDirPainel, l.authDir),
-        DATA_DIR: resolve(dataDirPainel, l.dataDir),
-        GROUPS_CONFIG: resolve(dataDirPainel, l.groupsConfig),
-        CONTROL_PORT: String(l.controlPort),
-        WAC_LINHA_ID: l.id,
-      },
-    }));
-  return { dataDirPainel, caminhoRegistro: caminho, conteudo, origem: 'registro', erros, coletores };
+  const coletores = [];
+  const errosFinais = [...erros];
+  for (const l of linhas.filter((x) => x.ativa)) {
+    const env = {
+      AUTH_DIR: resolve(dataDirPainel, l.authDir),
+      DATA_DIR: resolve(dataDirPainel, l.dataDir),
+      GROUPS_CONFIG: resolve(dataDirPainel, l.groupsConfig),
+      CONTROL_PORT: String(l.controlPort),
+      WAC_LINHA_ID: l.id,
+    };
+    // Contenção lexical não vê symlink: um elo dentro do volume apontando para
+    // fora furaria a fronteira. Caminho existente precisa continuar dentro
+    // (dataDir dentro do DATA_DIR do painel; auth/groups até um nível acima).
+    const foraPorRealpath = (abs, base) => {
+      try {
+        return !dentroDe(realpathSync(abs), realpathSync(base));
+      } catch {
+        return false; // ainda não existe: nada a conter agora
+      }
+    };
+    const baseAuth = dirname(dataDirPainel);
+    if (
+      foraPorRealpath(env.DATA_DIR, dataDirPainel) ||
+      foraPorRealpath(env.AUTH_DIR, baseAuth) ||
+      foraPorRealpath(env.GROUPS_CONFIG, baseAuth)
+    ) {
+      errosFinais.push(`linha ${l.id}: caminho real (symlink) fora do volume esperado — pulada`);
+      continue;
+    }
+    coletores.push({ id: l.id, padrao: l.padrao, env });
+  }
+  return { dataDirPainel, caminhoRegistro: caminho, conteudo, origem: 'registro', erros: errosFinais, coletores };
 }
 
 // ---------- lock de instância única ----------

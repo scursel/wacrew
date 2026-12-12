@@ -6,7 +6,9 @@ import { fundirMensagens } from "@/lib/dm-irmaos";
 import { irmaosLiberados } from "@/lib/equipe/acesso";
 import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
 import { listaDaPagina, paginaDoAtendente } from "@/lib/equipe/pagina";
+import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
+import { registroDeLinhas } from "@/lib/paths";
 import { readTriage } from "@/lib/triage";
 import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
@@ -28,7 +30,12 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
   ]);
   const fallback = conversationName(slug, messages.at(-1)?.group ?? slug, messages);
   const canonico = p.canonicoDe(slug);
-  const item = lista?.find((x) => x.slug === canonico);
+  const item = lista?.find((x) => (x.chave ?? x.slug) === canonico || x.slug === canonico);
+  const registro = registroDeLinhas();
+  const linhaRec = linhaPorId(linhaDeChave(canonico, registro), registro);
+  const linhaInfo = linhasAtivas(registro).length > 1 && linhaRec
+    ? { id: linhaRec.id, rotulo: linhaRec.rotulo, cor: linhaRec.cor, ultimos4: linhaRec.ultimos4 }
+    : null;
   const groupName = item?.name ?? fallback;
   const registros = fundirMensagens(listas);
   const painel = await dadosDoPainel(
@@ -51,6 +58,7 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
       resolvida={await estaResolvida(irmaos, undefined, registros)}
       copilotoLiberado={Boolean(p.a.usuario.copilotoLiberado)}
       autonomoInicial={irmaos.some((s) => Boolean(triage.autonomo[s]))}
+      linhaInfo={linhaInfo}
     />
   );
 }

@@ -150,3 +150,15 @@ export function textoNotificacaoDelegacao(d: DelegacaoPassagem): string {
 export function resumoRoundRobin(departamentoNome: string): string {
   return `Atribuída automaticamente pelo round-robin de ${departamentoNome}`;
 }
+
+/**
+ * O card da passagem é de quem RECEBEU a conversa: quem delegou (ou um terceiro
+ * olhando) não precisa dele. Sem `eu` informado ou sem `para` no evento, mantém
+ * o comportamento de mostrar (compatibilidade com eventos antigos).
+ */
+export function passagemVisivelPara(
+  evento: { para?: string | null },
+  eu: string | null | undefined,
+): boolean {
+  return !eu || !evento.para || evento.para === eu;
+}

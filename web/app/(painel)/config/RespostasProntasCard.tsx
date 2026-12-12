@@ -75,12 +75,13 @@ export function RespostasProntasCard({ aoResumir }: { aoResumir: AoResumir }) {
         itens: RespostaPronta[];
         adicionadas: number;
         semDepartamento: number;
+        aviso?: string;
       }>("/api/respostas-prontas", { corpo: { acao: "semear-pack" } });
       definir(res.itens);
       setAvisoPack(
-        res.adicionadas > 0
+        (res.adicionadas > 0
           ? `${res.adicionadas} ${res.adicionadas === 1 ? "resposta" : "respostas"} do modelo Autocenter ${res.adicionadas === 1 ? "adicionada" : "adicionadas"}${res.semDepartamento > 0 ? ` — ${res.semDepartamento} sem departamento definido (visível a todos; cadastre Recepção/Vendas/Oficina/Financeiro em Equipe e rode de novo)` : ""}. Etiquetas de serviço liberadas nas conversas.`
-          : "O modelo Autocenter já estava todo na lista — nada foi duplicado.",
+          : "O modelo Autocenter já estava todo na lista — nada foi duplicado.") + (res.aviso ? ` ${res.aviso}` : ""),
       );
     } catch (err) {
       setErroAcao(mensagemDe(err));

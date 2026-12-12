@@ -204,6 +204,7 @@ async function main(): Promise<void> {
     jobs,
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
+    equipeFile: env.WAC_TEAM_FILE,
   });
   const csat = new CsatColetor({
     dataDir: env.DATA_DIR,
@@ -256,7 +257,7 @@ async function main(): Promise<void> {
             .registrarInbound(slug)
             .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.'));
           void ausencia
-            .aoMensagemRecebida({ slug, jid: msg.groupJid })
+            .aoMensagemRecebida({ slug, jid: msg.groupJid, sender: msg.sender })
             .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
         } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
           void ausencia
