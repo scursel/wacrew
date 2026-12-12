@@ -29,18 +29,26 @@ export function SecaoOS({
   dono,
   onDraft,
   onSalvo,
+  veiculos = [],
 }: {
   slug: string;
   dono: boolean;
   onDraft?: (texto: string) => void;
   onSalvo?: () => void;
+  veiculos?: Array<{ id: string; modelo: string; marca?: string }>;
 }) {
   const rotaOS = dono ? "/api/os" : "/api/atendimento/os";
+  const rotaAgendamento = dono ? "/api/agendamentos" : "/api/atendimento/agendamentos";
   const [ctx, setCtx] = useState<ContextoOS | null>(null);
   const [etapaSel, setEtapaSel] = useState<EtapaOficina | "">("");
   const [previsao, setPrevisao] = useState("");
   const [avisoAberto, setAvisoAberto] = useState(false);
   const [avisoTexto, setAvisoTexto] = useState("");
+  const [destinoJid, setDestinoJid] = useState<string | null>(null);
+  const [agendando, setAgendando] = useState(false);
+  const [servicoTxt, setServicoTxt] = useState("");
+  const [inicioTxt, setInicioTxt] = useState("");
+  const [veiculoSel, setVeiculoSel] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
 
@@ -48,8 +56,9 @@ export function SecaoOS({
     try {
       const r = await fetch(`${rotaOS}?chave=${encodeURIComponent(slug)}&slug=${encodeURIComponent(slug)}`);
       if (!r.ok) return;
-      const j = (await r.json()) as ContextoOS;
+const j = (await r.json()) as ContextoOS;
       setCtx(j);
+      if (j.destinoJid) setDestinoJid(j.destinoJid);
       if (j.estado?.etapa) setEtapaSel(j.estado.etapa);
       if (j.estado?.previsaoEm) {
         const d = new Date(Date.parse(j.estado.previsaoEm) - 3 * 60 * 60 * 1000);
@@ -99,12 +108,12 @@ export function SecaoOS({
     setSalvando(true);
     setErro("");
     try {
-      const r = dono
+const r = dono
         ? await fetch("/api/send", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              jid: ctx?.destinoJid ?? "",
+              jid: destinoJid ?? ctx?.destinoJid ?? "",
               slug,
               text: texto,
               humano: true,
@@ -122,6 +131,44 @@ export function SecaoOS({
       onSalvo?.();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "não enviou o aviso");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+async function agendar() {
+    const servico = servicoTxt.trim();
+    if (!servico || !inicioTxt) {
+      setErro("Informe o serviço e a data/hora do agendamento.");
+      return;
+    }
+    setSalvando(true);
+    setErro("");
+    try {
+      const r = await fetch(rotaAgendamento, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          chave: slug,
+          slug,
+          servico,
+          inicio: new Date(`${inicioTxt}:00-03:00`).toISOString(),
+          ...(veiculoSel ? { veiculoId: veiculoSel } : {}),
+        }),
+      });
+      const j = (await r.json().catch(() => ({}))) as {
+        confirmacaoTexto?: string;
+        destinoJid?: string | null;
+        error?: string;
+      };
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      if (j.confirmacaoTexto) setAvisoTexto(j.confirmacaoTexto);
+      if (j.destinoJid) setDestinoJid(j.destinoJid);
+      setAvisoAberto(true);
+      setAgendando(false);
+      onSalvo?.();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "não agendou");
     } finally {
       setSalvando(false);
     }
@@ -192,7 +239,7 @@ export function SecaoOS({
         <p className="text-[12.5px] text-fg-dim">Toque numa etapa para abrir o serviço deste carro.</p>
       )}
 
-      {etapaAtual && (
+{etapaAtual && (
         <div>
           <Button variant="subtle" size="sm" loading={salvando} onClick={() => setAvisoAberto((v) => !v)}>
             Avisar cliente
@@ -200,7 +247,57 @@ export function SecaoOS({
         </div>
       )}
 
-      {avisoAberto && etapaAtual && (
+      <div>
+        <Button variant="ghost" size="sm" loading={salvando} onClick={() => setAgendando((v) => !v)}>
+          Agendar serviço
+        </Button>
+      </div>
+      {agendando && (
+        <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-2 p-2.5">
+          <label className="flex flex-col gap-1 text-[12px] text-fg-dim">
+            Serviço
+            <input
+              type="text"
+              value={servicoTxt}
+              onChange={(e) => setServicoTxt(e.target.value)}
+              placeholder="Ex.: revisão, alinhamento"
+              className="min-h-[40px] rounded-control border border-line bg-surface px-2.5 text-[13px] text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-[12px] text-fg-dim">
+            Data e hora
+            <input
+              type="datetime-local"
+              value={inicioTxt}
+              onChange={(e) => setInicioTxt(e.target.value)}
+              className="min-h-[40px] rounded-control border border-line bg-surface px-2 text-[13px] text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent"
+            />
+          </label>
+          {veiculos.length > 0 && (
+            <label className="flex flex-col gap-1 text-[12px] text-fg-dim">
+              Veículo
+              <Select value={veiculoSel} onChange={(e) => setVeiculoSel(e.target.value)}>
+                <option value="">Escolher depois</option>
+                {veiculos.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {[v.marca, v.modelo].filter(Boolean).join(" ")}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+          <div className="flex gap-1.5">
+            <Button variant="subtle" size="sm" loading={salvando} onClick={() => void agendar()}>
+              Agendar e confirmar ao cliente
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setAgendando(false)}>
+              Voltar
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {avisoAberto && (etapaAtual || destinoJid) && (
         <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-2 p-2.5">
           <label className="text-[12px] text-fg-dim" htmlFor={`aviso-os-${slug}`}>
             Aviso ao cliente — edite se precisar

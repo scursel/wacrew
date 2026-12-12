@@ -28,6 +28,7 @@ import { Collector } from './app/collector.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { CsatColetor } from './app/csat.js';
 import { JobsStore } from './app/jobs.js';
+import { arquivoCrm, chavesCrm, ehOptOut, estaComOptOut, registrarOptOut } from './app/optout.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { SlaVigia } from './app/sla-vigia.js';
@@ -217,8 +218,18 @@ async function main(): Promise<void> {
     fila,
     rechecar: async (job) => {
       if (job.tipo === 'ausencia') return ausencia.rechecar(job);
+      if (job.tipo === 'posvenda') {
+        // Opt-out registrado depois da criação (SAIR no chat ou botão no Hoje) cancela.
+        const arquivo = arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE);
+        const payload = job.payload ?? {};
+        const candidatos = [
+          ...(typeof payload.contatoId === 'string' ? [payload.contatoId] : []),
+          ...chavesCrm(job.slug, env.WAC_LINHA_ID),
+        ];
+        return (await estaComOptOut(arquivo, candidatos)) ? 'optout' : null;
+      }
       if (job.tipo === 'csat') return csat.rechecar(job);
-      if (job.tipo === 'followup-orcamento') {
+      if (job.tipo === 'followup-orcamento' || job.tipo === 'agendamento') {
         // Cliente escreveu depois da criação do follow-up → não cobra à toa.
         const emMemoria = ultimoInboundPorSlug.get(job.slug) ?? 0;
         const persistido = Date.parse((await ausencia.ultimoInboundEm(job.slug)) ?? '') || 0;
@@ -253,6 +264,13 @@ async function main(): Promise<void> {
         const slug = msg.conversationSlug;
         if (!msg.fromMe) {
           ultimoInboundPorSlug.set(slug, msg.timestamp.getTime());
+          if (ehOptOut(msg.text ?? '')) {
+            void registrarOptOut(
+              arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE),
+              chavesCrm(slug, env.WAC_LINHA_ID),
+              msg.timestamp.toISOString(),
+            ).catch((err) => logger.warn({ err }, 'pós-venda: falha ao registrar opt-out.'));
+          }
           void ausencia
             .registrarInbound(slug)
             .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.'));

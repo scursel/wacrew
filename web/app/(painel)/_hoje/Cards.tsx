@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AnelEspera, Avatar, Badge, Card, cn, Contador, Etiqueta, IconButton, Icone } from "@/app/components/ui";
+import { useRouter } from "next/navigation";
+import { AnelEspera, Avatar, Badge, Button, Card, cn, Contador, Etiqueta, IconButton, Icone, Textarea } from "@/app/components/ui";
 import { tipoPeloSlug } from "@/lib/aparencia";
 import type { DadosHoje } from "@/lib/hoje-atual";
 import type { TomSinal } from "@/lib/hoje";
@@ -172,6 +173,167 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
             </span>
           </Linha>
         ))
+      )}
+    </Card>
+  );
+}
+
+/** Pós-venda vencendo esta semana: revisar 1-a-1 e aprovar (nunca em massa). */
+export function CardPosVenda({ posVenda }: { posVenda: DadosHoje["posVenda"] }) {
+  const [revisandoId, setRevisandoId] = useState<string | null>(null);
+  const [textos, setTextos] = useState<Record<string, string>>({});
+  const [erro, setErro] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const router = useRouter();
+
+  async function chamar(corpo: Record<string, unknown>) {
+    setSalvando(true);
+    setErro("");
+    try {
+      const r = await fetch("/api/posvenda", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(corpo),
+      });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      router.refresh();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "não salvou");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <Card
+      largura="p"
+      altura="padrao"
+      icone={<Icone nome="flag" />}
+      titulo="Pós-venda da semana"
+      meta={<span className="font-mono tabular-nums">{posVenda.length}</span>}
+      rodape={<span>revisão e óleo vencendo — aprovar um a um</span>}
+    >
+      {posVenda.length === 0 ? (
+        <Vazio titulo="Nada vencendo">Nenhuma revisão ou óleo vencendo esta semana.</Vazio>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {posVenda.map((item) => {
+            const chaveItem = `${item.contatoId}:${item.veiculoId}`;
+            const aberto = revisandoId === chaveItem;
+            return (
+              <li key={chaveItem} className="flex flex-col gap-1.5 rounded-control border border-line px-3 py-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[13px] font-medium text-fg">
+                    {item.nome} <span className="text-fg-faint">· {item.veiculoRotulo}</span>
+                  </span>
+                  <span className="shrink-0 text-[12px] capitalize text-fg-dim">{item.servico}</span>
+                </div>
+                <p className="text-[12px] text-fg-faint">{item.detalhe}</p>
+                {item.jobPendenteId ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant={item.jobPendenteEstado === "agendada" ? "ok" : "warn"}>
+                      {item.jobPendenteEstado === "agendada" ? "Aprovado — sai pelo coletor" : "Aguardando aprovação"}
+                    </Badge>
+                    {item.jobPendenteEstado === "aguardando_aprovacao" && (
+                      <Button size="sm" variant="subtle" loading={salvando} onClick={() => void chamar({ acao: "aprovar", jobId: item.jobPendenteId })}>
+                        Aprovar envio
+                      </Button>
+                    )}
+                  </div>
+                ) : aberto ? (
+                  <>
+                    <Textarea
+                      aria-label="Mensagem do lembrete"
+                      rows={3}
+                      value={textos[chaveItem] ?? item.textoSugerido}
+                      onChange={(e) => setTextos((t) => ({ ...t, [chaveItem]: e.target.value }))}
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        loading={salvando}
+                        onClick={() =>
+                          void chamar({
+                            acao: "preparar",
+                            contatoId: item.contatoId,
+                            veiculoId: item.veiculoId,
+                            texto: textos[chaveItem] ?? item.textoSugerido,
+                          }).then(() => setRevisandoId(null))
+                        }
+                      >
+                        Preparar para aprovar
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setRevisandoId(null)}>
+                        Voltar
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button size="sm" variant="subtle" onClick={() => setRevisandoId(chaveItem)}>
+                      Revisar lembrete
+                    </Button>
+                    <Button size="sm" variant="ghost" loading={salvando} onClick={() => void chamar({ acao: "optout", contatoId: item.contatoId })}>
+                      Não lembrar mais
+                    </Button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {erro && <p className="text-[12px] text-danger">{erro}</p>}
+    </Card>
+  );
+}
+
+/** Agendamentos dos próximos 7 dias (registro local; Google quando conectado). */
+export function CardAgendamentos({ agendamentos }: { agendamentos: DadosHoje["agendamentos"] }) {
+  return (
+    <Card
+      largura="p"
+      altura="padrao"
+      icone={<Icone nome="clock" />}
+      titulo="Agendamentos da semana"
+      meta={<span className="font-mono tabular-nums">{agendamentos.length}</span>}
+      rodape={
+        <>
+          <span>serviços marcados das conversas</span>
+          <LinkRodape href="/agenda">Ver agenda</LinkRodape>
+        </>
+      }
+    >
+      {agendamentos.length === 0 ? (
+        <Vazio titulo="Nada marcado">Nenhum serviço agendado para os próximos 7 dias.</Vazio>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {agendamentos.map((a) => (
+            <Linha key={a.id} href={rotas.chat(a.chave)}>
+              <Texto
+                titulo={
+                  <>
+                    <span className="truncate">{a.nome}</span>{" "}
+                    <span className="text-fg-faint">
+                      · {a.servico} ·{" "}
+                      {new Date(a.inicio).toLocaleString("pt-BR", {
+                        timeZone: "America/Sao_Paulo",
+                        weekday: "short",
+                        day: "2-digit",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                      {a.estado === "local" ? " · só no painel" : ""}
+                    </span>
+                  </>
+                }
+              />
+            </Linha>
+          ))}
+        </ul>
       )}
     </Card>
   );

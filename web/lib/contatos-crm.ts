@@ -21,6 +21,8 @@ export interface ContatoCrm {
   /** Veículos do cliente (ficha estruturada); ausente = só o texto legado, se houver. */
   veiculos?: Veiculo[];
   bloqueado?: boolean;
+  /** Pós-venda: ISO de quando o cliente pediu para não receber lembretes (SAIR/parar). */
+  posVendaOptOutEm?: string;
   atualizadoEm: string;
 }
 
@@ -154,10 +156,17 @@ function aplicarContatoCrm(
       : existente?.veiculos
         ? { veiculos: existente.veiculos }
         : {}),
-    ...(input.bloqueado !== undefined
+...(input.bloqueado !== undefined
       ? { bloqueado: input.bloqueado }
       : existente?.bloqueado !== undefined
         ? { bloqueado: existente.bloqueado }
+        : {}),
+    ...(input.posVendaOptOutEm !== undefined
+      ? input.posVendaOptOutEm
+        ? { posVendaOptOutEm: input.posVendaOptOutEm }
+        : {}
+      : existente?.posVendaOptOutEm
+        ? { posVendaOptOutEm: existente.posVendaOptOutEm }
         : {}),
     atualizadoEm: input.atualizadoEm ?? new Date().toISOString(),
   };
