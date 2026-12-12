@@ -56,6 +56,23 @@ export async function listarJobs(estado?: EstadoJob): Promise<JobPainel[]> {
   }
 }
 
+export async function criarJob(novo: {
+  tipo: JobPainel["tipo"];
+  chave: string;
+  slug: string;
+  jid: string;
+  texto: string;
+  executarEm: string;
+  estado?: "agendada" | "aguardando_aprovacao";
+  payload?: Record<string, unknown>;
+}): Promise<JobPainel> {
+  const data = await chamarJobs<{ job: JobPainel }>("/jobs", {
+    method: "POST",
+    body: JSON.stringify(novo),
+  });
+  return data.job;
+}
+
 export async function aprovarJob(id: string): Promise<JobPainel> {
   const data = await chamarJobs<{ job: JobPainel }>(`/jobs/${encodeURIComponent(id)}/aprovar`, {
     method: "POST",

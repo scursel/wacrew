@@ -70,6 +70,38 @@ function localDiaMinutos(ms: number, timezone: string): { dia: DiaSemana; min: n
  * Calcula quantos ms dentro do horário comercial decorreram entre `inicioIso` e `fimMs`.
  * Quando `cfg.ativo` é false (ou ausente), retorna a duração corrida normal.
  */
+/**
+ * Soma `minutos` ÚTEIS (dentro das faixas do expediente) a `instante` — usado
+ * nos follow-ups de orçamento 24h/48h úteis (Feature 4). Sem expediente ativo,
+ * vira soma corrida. Passo de 1 minuto: exato na borda da faixa, barato o
+ * bastante para os volumes desta tela (≤ 2 dias úteis por chamada).
+ */
+export function somarMinutosUteis(
+  instante: Date,
+  minutos: number,
+  cfg?: ExpedienteWebConfig | null,
+): Date {
+  let t = instante.getTime();
+  if (!Number.isFinite(t) || minutos <= 0) return new Date(t);
+  if (!cfg?.ativo) return new Date(t + minutos * 60_000);
+  let rest = Math.floor(minutos);
+  let iter = 0;
+  while (rest > 0 && iter < minutos * 4 + 40_320) {
+    iter++;
+    try {
+      const { dia, min } = localDiaMinutos(t, cfg.timezone);
+      const faixa = cfg.dias[dia];
+      if (faixa && faixa.length === 2 && min >= hhmmEmMin(faixa[0]) && min < hhmmEmMin(faixa[1])) {
+        rest--;
+      }
+    } catch {
+      rest--;
+    }
+    t += 60_000;
+  }
+  return new Date(t);
+}
+
 export function calcularEsperaComercialMs(
   inicioIso: string,
   fimMs: number,
