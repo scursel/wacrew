@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
 import { resolverConversa } from "@/lib/equipe/resolver";
-import { DONO } from "@/lib/equipe/atribuicoes";
-import { quemNoPainel } from "@/lib/equipe/quem";
+import { DONO, registrar } from "@/lib/equipe/atribuicoes";
+import { canonicoGlobal, quemNoPainel } from "@/lib/equipe/quem";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,12 +79,26 @@ export async function POST(req: Request) {
       }
       await resolverConversa(slug, value, por);
       break;
-    case "status":
+    case "status": {
       if (value !== null && value !== "aberta" && value !== "pendente" && value !== "adiada" && value !== "resolvida") {
         return NextResponse.json({ error: "status inválido" }, { status: 400 });
       }
+      // Reabrir pelo status é o mesmo gesto do botão Reabrir: além de apagar o corte
+      // (setStatus), registra o evento na atribuição — que limpa o `resolvidoEm` e impede
+      // a IA de tratar a conversa reaberta à mão como atendimento novo. Só quando ela
+      // estava resolvida: pendente numa conversa comum não é reabertura.
+      const reabrindo = value === null || value === "aberta" || value === "pendente";
+      const antes = reabrindo ? await readTriage() : null;
       await setStatus(slug, value as StatusConversa | null);
+      if (antes && (antes.resolved[slug] || antes.status[slug] === "resolvida")) {
+        try {
+          await registrar((await canonicoGlobal())(slug), { tipo: "reabrir", por });
+        } catch (e) {
+          console.error("[atribuição] não foi possível registrar a reabertura", e);
+        }
+      }
       break;
+    }
     case "snooze":
       if (value !== null && typeof value !== "string") {
         return NextResponse.json({ error: "value deve ser string ISO ou null" }, { status: 400 });

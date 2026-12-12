@@ -17,12 +17,14 @@ vi.mock('./triage', () => ({
   setTypos: vi.fn(async () => {}),
 }));
 vi.mock('./equipe/resolver', () => ({ resolverConversa: vi.fn(async () => {}) }));
-vi.mock('./equipe/quem', () => ({ quemNoPainel: vi.fn() }));
+vi.mock('./equipe/quem', () => ({ quemNoPainel: vi.fn(), canonicoGlobal: vi.fn() }));
+vi.mock('./equipe/atribuicoes', () => ({ DONO: '@dono', registrar: vi.fn(async () => ({})) }));
 
 import { POST } from '../app/api/triage/route';
+import { registrar } from './equipe/atribuicoes';
 import { resolverConversa } from './equipe/resolver';
-import { quemNoPainel } from './equipe/quem';
-import { setStatus } from './triage';
+import { canonicoGlobal, quemNoPainel } from './equipe/quem';
+import { readTriage, setStatus } from './triage';
 
 const pedido = (body: unknown) => new Request('http://localhost/api/triage', { method: 'POST', body: JSON.stringify(body) });
 const ISO = '2026-11-25T12:00:00.000Z';
@@ -30,6 +32,9 @@ const ISO = '2026-11-25T12:00:00.000Z';
 describe('rota /api/triage: quem resolve/reabre assina o histórico (item 6)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(readTriage).mockResolvedValue({ etiquetas: {}, resolved: {}, status: {} } as never);
+    vi.mocked(canonicoGlobal).mockResolvedValue((s: string) => s);
+    vi.mocked(quemNoPainel).mockResolvedValue({ papel: 'dono', login: 'scursel' } as never);
   });
 
   it('admin da equipe logado resolve como o próprio login, não como @dono', async () => {
@@ -68,5 +73,36 @@ describe('rota /api/triage: quem resolve/reabre assina o histórico (item 6)', (
     expect(res.status).toBe(200);
     expect(setStatus).toHaveBeenCalledWith('grupo-x', 'pendente');
     expect(resolverConversa).not.toHaveBeenCalled();
+    // Nunca resolvida: pendente não é reabertura, nada de evento na atribuição.
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('status pendente/aberta/null numa conversa resolvida registra reabrir (limpa resolvidoEm)', async () => {
+    for (const value of ['pendente', 'aberta', null] as const) {
+      vi.clearAllMocks();
+      vi.mocked(readTriage).mockResolvedValue({ etiquetas: {}, resolved: { 'grupo-x': ISO }, status: { 'grupo-x': 'resolvida' } } as never);
+      vi.mocked(canonicoGlobal).mockResolvedValue((s: string) => s);
+      vi.mocked(quemNoPainel).mockResolvedValue({ papel: 'dono', login: 'scursel' } as never);
+      const res = await POST(pedido({ action: 'status', slug: 'grupo-x', value }));
+      expect(res.status).toBe(200);
+      expect(setStatus).toHaveBeenCalledWith('grupo-x', value);
+      expect(registrar).toHaveBeenCalledWith('grupo-x', { tipo: 'reabrir', por: '@dono' });
+    }
+  });
+
+  it('status reabrindo com só o status resolvida gravado (sem corte) também registra', async () => {
+    vi.mocked(readTriage).mockResolvedValue({ etiquetas: {}, resolved: {}, status: { 'grupo-x': 'resolvida' } } as never);
+    vi.mocked(quemNoPainel).mockResolvedValue({ papel: 'atendente', login: 'ana-admin' } as never);
+    const res = await POST(pedido({ action: 'status', slug: 'grupo-x', value: 'aberta' }));
+    expect(res.status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith('grupo-x', { tipo: 'reabrir', por: 'ana-admin' });
+  });
+
+  it('marcar resolvida pelo status não registra reabrir', async () => {
+    vi.mocked(readTriage).mockResolvedValue({ etiquetas: {}, resolved: { 'grupo-x': ISO }, status: { 'grupo-x': 'resolvida' } } as never);
+    const res = await POST(pedido({ action: 'status', slug: 'grupo-x', value: 'resolvida' }));
+    expect(res.status).toBe(200);
+    expect(setStatus).toHaveBeenCalledWith('grupo-x', 'resolvida');
+    expect(registrar).not.toHaveBeenCalled();
   });
 });
