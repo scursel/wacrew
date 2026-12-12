@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Fragment } from "react";
 import { type EstadoIa, type LinhaFila, quandoCurto } from "@/lib/caixa";
+import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 import { AnelEspera, Avatar, Badge, Contador, Etiqueta, cn, Icone } from "../ui";
 
 /** Estado da IA na linha: o rótulo em texto e os números em mono ("entregando 1/2"). */
@@ -87,12 +88,25 @@ export function InboxItem({
         ) : (
           linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="shrink-0" />
         )}
-        {linha.placaPrincipal && (
+{linha.placaPrincipal && (
           <span
             title={`Veículo do cliente: ${linha.placaPrincipal}`}
             className="inline-flex h-5 shrink-0 items-center rounded-[5px] border border-line-2 px-1.5 font-mono text-[11px] font-medium text-fg-dim"
           >
             {linha.placaPrincipal}
+          </span>
+        )}
+{linha.osEtapa && (
+          <span
+            title={linha.osAtrasada ? "Previsão do serviço vencida" : "Etapa atual do serviço"}
+            className={cn(
+              "inline-flex h-5 shrink-0 items-center rounded-[5px] border px-1.5 text-[11px] font-medium",
+              linha.osAtrasada
+                ? "border-danger/40 bg-danger-bg text-danger"
+                : "border-line-2 text-fg-dim",
+            )}
+          >
+            {ROTULO_ETAPA_OFICINA[linha.osEtapa as EtapaOficina] ?? linha.osEtapa}
           </span>
         )}
         {linha.slaNivel && linha.slaNivel !== "ok" && (

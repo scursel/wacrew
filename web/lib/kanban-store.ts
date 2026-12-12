@@ -22,8 +22,12 @@ function normalizarCartoes(cartoes: Record<string, string>): Record<string, stri
 export async function readKanban(): Promise<KanbanState> {
   try {
     const parsed = JSON.parse(await readFile(FILE(), 'utf8')) as Partial<KanbanState>;
-    if (Array.isArray(parsed.colunas) && parsed.colunas.length > 0) {
-      return { colunas: parsed.colunas, cartoes: normalizarCartoes(parsed.cartoes ?? {}) };
+if (Array.isArray(parsed.colunas) && parsed.colunas.length > 0) {
+      return {
+        colunas: parsed.colunas,
+        cartoes: normalizarCartoes(parsed.cartoes ?? {}),
+        ...(parsed.modelo === 'oficina' ? { modelo: 'oficina' as const } : {}),
+      };
     }
   } catch {
     // arquivo ausente/corrompido → estado inicial
