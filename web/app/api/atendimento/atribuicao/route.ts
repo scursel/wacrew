@@ -105,8 +105,14 @@ export async function POST(req: Request) {
     const resultado = await registrarComResultado(canonico, evento);
     let atribuicao = resultado.atribuicao;
     if (acao === 'assumir' && resultado.conflito) {
+      // O aviso ao cliente usa o nome de exibição do responsável, não o login.
+      const responsavel = atribuicao.responsavel ?? '';
+      const nomeResponsavel =
+        responsavel === DONO
+          ? await lerNomeDono().catch(() => responsavel)
+          : ((await acharUsuario(responsavel).catch(() => null))?.nome ?? responsavel);
       return NextResponse.json(
-        { ok: false, aplicou: false, error: `Esta conversa já está com ${atribuicao.responsavel}.`, atribuicao },
+        { ok: false, aplicou: false, error: `Esta conversa já está com ${nomeResponsavel}.`, atribuicao },
         { status: 409 },
       );
     }

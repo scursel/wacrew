@@ -70,11 +70,15 @@ describe('rota de atribuição', () => {
       aplicou: false,
       conflito: true,
     });
+    vi.mocked(acharUsuario).mockResolvedValue({
+      login: 'bia', nome: 'Bia Souza', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null,
+    } as never);
     const res = await POST(pedido({ slug: lid, acao: 'assumir' }));
     expect(res.status).toBe(409);
     const corpo = await res.clone().json() as { ok: boolean; aplicou: boolean; error: string };
     expect(corpo).toMatchObject({ ok: false, aplicou: false });
-    expect(corpo.error).toMatch(/bia/);
+    // Nome de exibição, não o login: é o que o aviso ao cliente mostra.
+    expect(corpo.error).toBe('Esta conversa já está com Bia Souza.');
     expect(setAutonomo).not.toHaveBeenCalled();
     expect(dispararWebhook).not.toHaveBeenCalled();
   });
