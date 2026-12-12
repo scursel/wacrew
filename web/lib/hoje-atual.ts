@@ -2,6 +2,8 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readStatus } from './config';
 import { conversasDaRequisicao } from './caixa-dados';
+import { lerCsat } from './csat';
+import { lerConfigDono } from './equipe/departamentos';
 import {
   dataPorExtenso,
   type EstadoWhatsApp,
@@ -15,6 +17,9 @@ import {
 import { chaveDoGrupo } from './data';
 import { buildInbox } from './inbox';
 import { idDaLinhaPadrao, linhasAtivas } from './linhas';
+import { listarJobs } from './jobs';
+import { lerOrcamentos } from './orcamentos';
+import { statusEfetivo } from './orcamento-status';
 import { resumoDeHoje } from './painel';
 import { conversasDoAtendimento } from './painel-atual';
 import { DATA_DIR, dirDaLinha, registroDeLinhas } from './paths';
@@ -97,17 +102,38 @@ async function transicoesRecentes(): Promise<Array<{ ts: string; ticket: string;
   return linhas;
 }
 
+/** Orçamentos em `sem_retorno` efetivo (h48 saiu sem resposta) para o sinal do Hoje. */
+async function orcamentosSemRetorno(
+  chats: Record<string, ChatHoje>,
+): Promise<Array<{ slug: string; nome: string; desdeIso: string }>> {
+  const [store, jobs] = await Promise.all([lerOrcamentos(), listarJobs()]);
+  const h48Enviadas = new Set(
+    jobs
+      .filter((j) => j.payload?.etapa === "h48" && j.estado === "enviada")
+      .map((j) => String(j.payload?.registroId ?? "")),
+  );
+  const out: Array<{ slug: string; nome: string; desdeIso: string }> = [];
+  for (const reg of Object.values(store.registros)) {
+    if (statusEfetivo(reg, h48Enviadas.has(reg.id)) !== "sem_retorno") continue;
+    const slug = reg.chave;
+    out.push({ slug, nome: chats[slug]?.nome ?? slug, desdeIso: reg.criadoEm });
+  }
+  return out;
+}
+
 /** Tudo o que a tela Hoje mostra e mora no disco do painel (agenda e fila vêm do navegador). */
 export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-  const [inbox, status, triagem, conversas, transicoes] = await Promise.all([
+  const [inbox, status, triagem, conversas, transicoes, csatLista, configDono] = await Promise.all([
     buildInbox({ grupos }),
     readStatus(),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),
+    lerCsat().catch(() => []),
+    lerConfigDono().catch(() => null),
   ]);
 
   const chats: Record<string, ChatHoje> = {};
@@ -118,9 +144,14 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const porSlug = new Map(grupos.map((g) => [chaveDoGrupo(g), g]));
   const chat = (slug: string, nome?: string): ChatHoje => chats[slug] ?? { nome: nome ?? slug, avatarPath: null };
 
+  const corteCsat = configDono?.csatNotaBaixaMax ?? 2;
   const sinais = sinaisDoDia(inbox, agoraMs, {
     sinaisIgnorados: triagem.sinaisIgnorados,
     muted: triagem.muted,
+    csatBaixas: csatLista
+      .filter((c) => c.nota <= corteCsat)
+      .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
+    orcamentosSemRetorno: await orcamentosSemRetorno(chats),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
 

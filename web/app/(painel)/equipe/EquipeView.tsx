@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mensagemDe, pedirJson, useCarregar } from "@/app/components/pedirJson";
-import { Aviso, Button, CabecalhoPagina, Card, CorpoPagina, Field, Grade12, Icone, Input } from "@/app/components/ui";
+import { Aviso, Button, CabecalhoPagina, Card, CorpoPagina, Field, Grade12, Icone, Input, Select } from "@/app/components/ui";
 import { ContaCard } from "./ContaCard";
 import { ContasCard } from "./ContasCard";
 import { DepartamentosCard } from "./DepartamentosCard";
@@ -143,9 +143,11 @@ export function EquipeView() {
             </div>
             {dados?.souDono === true && (
               <PerfilDonoCard
-                key={`${dados.nomeDono}-${dados.donoAssinar}`}
+                key={`${dados.nomeDono}-${dados.donoAssinar}-${dados.csatAtivo}-${dados.csatNotaBaixaMax}`}
                 nomeDono={dados.nomeDono}
                 donoAssinar={dados.donoAssinar}
+                csatAtivo={dados.csatAtivo ?? false}
+                csatNotaBaixaMax={dados.csatNotaBaixaMax ?? 2}
                 departamentos={dados.departamentos}
                 rodar={rodar}
               />
@@ -162,11 +164,15 @@ export function EquipeView() {
 function PerfilDonoCard({
   nomeDono,
   donoAssinar,
+  csatAtivo,
+  csatNotaBaixaMax,
   departamentos,
   rodar,
 }: {
   nomeDono: string;
   donoAssinar: boolean;
+  csatAtivo: boolean;
+  csatNotaBaixaMax: number;
   departamentos: DadosEquipe["departamentos"];
   rodar: RodarComando;
 }) {
@@ -194,6 +200,15 @@ function PerfilDonoCard({
     }
   }
 
+  async function alternarCsat(patch: { csatAtivo?: boolean; csatNotaBaixaMax?: number }) {
+    setSalvando(true);
+    try {
+      await rodar({ acao: "nome-dono", nome: nome.trim(), ...patch });
+    } finally {
+      setSalvando(false);
+    }
+  }
+
   return (
     <Card id="dono" titulo="Sua conta" largura="inteiro">
       <p className="text-[13px] text-fg-dim">
@@ -216,6 +231,38 @@ function PerfilDonoCard({
             onChange={(e) => void alternarAssinatura(e.target.checked)}
           />
         </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-control border border-line bg-surface-2 p-3 text-[12.5px]">
+          <span>
+            Pedir avaliação ao cliente quando o atendimento for encerrado
+            <span className="mt-0.5 block text-fg-faint">
+              Uma vez por cliente a cada 30 dias, só em conversa direta. No modo com confirmação, a pergunta só sai quando alguém aprovar.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={csatAtivo}
+            disabled={salvando}
+            onChange={(e) => void alternarCsat({ csatAtivo: e.target.checked })}
+          />
+        </label>
+        {csatAtivo && (
+          <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+            <label htmlFor="csat-corte">Alertar o gestor quando a nota for até</label>
+            <Select
+              id="csat-corte"
+              tamanho="sm"
+              value={String(csatNotaBaixaMax)}
+              disabled={salvando}
+              onChange={(e) => void alternarCsat({ csatNotaBaixaMax: Number(e.target.value) })}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  nota {n} de 5
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
         <form onSubmit={(e) => void salvar(e)} className="flex flex-wrap items-end gap-3">
           <Field label="Seu nome / assinatura" htmlFor="dono-nome-assinatura" hint="Usado para identificar você e na assinatura quando ativada." className="min-w-[200px] flex-1">
             <Input id="dono-nome-assinatura" value={nome} onChange={(e) => setNome(e.target.value)} />

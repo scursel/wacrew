@@ -16,6 +16,59 @@ export interface KanbanState {
   colunas: KanbanColuna[];
   /** slug -> id da coluna. Ausente = primeira coluna. */
   cartoes: Record<string, string>;
+  /** Modelo do quadro: livre (colunas do operador) ou oficina (etapas da OS). */
+  modelo?: 'livre' | 'oficina';
+}
+
+/** Etapas da OS-lite (Feature 5): ids estáveis das colunas do modelo oficina. */
+export const ETAPAS_OFICINA = [
+  'recebido',
+  'avaliando',
+  'aguardando-aprovacao',
+  'aguardando-peca',
+  'em-servico',
+  'pronto',
+] as const;
+
+export type EtapaOficina = (typeof ETAPAS_OFICINA)[number];
+
+/** Rótulos das etapas da OS-lite (client-safe: a Caixa usa no chip da linha). */
+export const ROTULO_ETAPA_OFICINA: Record<EtapaOficina, string> = {
+  recebido: 'Recebido',
+  avaliando: 'Avaliando',
+  'aguardando-aprovacao': 'Aguardando aprovação',
+  'aguardando-peca': 'Aguardando peça',
+  'em-servico': 'Em serviço',
+  pronto: 'Pronto',
+};
+
+/**
+ * Estado do modelo oficina: 6 colunas com ids iguais às etapas da OS.
+ * Cartões existentes sem coluna oficina voltam para a primeira (recebido).
+ */
+export function estadoOficina(atual: KanbanState): KanbanState {
+  return {
+    modelo: 'oficina',
+    colunas: ETAPAS_OFICINA.map((id) => ({ id, nome: ROTULO_ETAPA_OFICINA[id] })),
+    cartoes: Object.fromEntries(
+      Object.entries(atual.cartoes).filter(([, col]) =>
+        (ETAPAS_OFICINA as readonly string[]).includes(col),
+      ),
+    ),
+  };
+}
+
+/** Coluna do quadro oficina para uma etapa da OS (só faz sentido no modelo oficina). */
+export function colunaDaEtapa(etapa: EtapaOficina): string {
+  return etapa;
+}
+
+/** Etapa da OS de uma coluna do modelo oficina; null fora do modelo/coluna. */
+export function etapaDaColuna(state: KanbanState, colunaId: string): EtapaOficina | null {
+  if (state.modelo !== 'oficina') return null;
+  return (ETAPAS_OFICINA as readonly string[]).includes(colunaId)
+    ? (colunaId as EtapaOficina)
+    : null;
 }
 
 export function estadoInicial(): KanbanState {

@@ -143,7 +143,7 @@ export default async function PainelPage({
           </Card>
         )}
 
-        <DashboardView dados={dados} sinais={sinais} fotos={fotos} />
+        <DashboardView dados={dados} sinais={sinais} fotos={fotos} sla={p.slaPorDepartamento} />
       </Grade12>
     </CorpoPagina>
   );

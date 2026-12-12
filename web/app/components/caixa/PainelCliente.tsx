@@ -5,7 +5,9 @@ import { type MidiaResumo, type PainelCliente as Dados, quandoCurto } from "@/li
 import { instanteLongo } from "@/lib/formatar-data";
 import { ContextoCard } from "../ContextoCard";
 import { CardPassagem } from "./CardPassagem";
+import { CardPedirAvaliacao } from "./CardPedirAvaliacao";
 import { BotaoOrcamento } from "../BotaoOrcamento";
+import { SecaoOS } from "./SecaoOS";
 import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
 import { useRotas } from "../RotasPainel";
@@ -14,13 +16,14 @@ import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, placaValida } f
 import { veiculoPrincipal, veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
-type IdSecao = "veiculo" | "resumo" | "contato" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
+type IdSecao = "veiculo" | "resumo" | "contato" | "servico" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
 
 const CHAVE_SECOES = "wac-painel-secoes";
 const ABERTAS_PADRAO: Record<IdSecao, boolean> = {
   veiculo: true,
   resumo: true,
   contato: true,
+  servico: true,
   orcamento: true,
   pessoas: true,
   notas: true,
@@ -262,6 +265,8 @@ export function PainelCliente({
       <ContextoCard dados={dados} onEtiquetas={onSalvo} />
 
       <CardPassagem slug={dados.slug} />
+
+      <CardPedirAvaliacao slug={dados.slug} aoMudar={onSalvo} />
       <Secao
         id="veiculo"
         titulo="Veículo"
@@ -304,11 +309,17 @@ export function PainelCliente({
         </Secao>
       )}
 
-      {dono && (
-        <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
-          <BotaoOrcamento slug={dados.slug} aoMudar={onSalvo} />
-        </Secao>
-      )}
+<Secao id="servico" titulo="Serviço" aberta={abertas.servico} onAlternar={alternar}>
+        <SecaoOS slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} />
+      </Secao>
+
+      <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
+        <BotaoOrcamento
+          slug={dados.slug}
+          aoMudar={onSalvo}
+          rotaBase={dono ? "/api/orcamentos" : "/api/atendimento/orcamentos"}
+        />
+      </Secao>
 
       <Secao
         id="pessoas"

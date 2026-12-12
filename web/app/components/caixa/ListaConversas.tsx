@@ -275,9 +275,11 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           etiquetas: etiquetasSel,
           ordenacao,
           linha: (atuais.linhas?.length ?? 0) > 1 ? linhaSel : undefined,
+          slaMetas: atuais.slaMetas,
+          expediente: atuais.expediente ?? null,
         },
       ),
-    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, atuais.linhas, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao, linhaSel],
+    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, atuais.linhas, atuais.slaMetas, atuais.expediente, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao, linhaSel],
   );
 
   useEffect(() => {

@@ -118,3 +118,38 @@ export const SLA_MAX_IDADE_MS = 30 * MS_24H;
 export function aguardandoValido(waitingMs: number): boolean {
   return waitingMs <= SLA_MAX_IDADE_MS;
 }
+
+// ── SLA de primeira resposta por departamento (meta em minutos de expediente) ─
+
+export type NivelSla = 'ok' | 'alerta80' | 'estourada';
+
+export interface AvaliacaoSla {
+  /** Espera dentro do expediente (corrida quando o expediente está desligado). */
+  esperaComercialMs: number;
+  /** % da meta consumida; null sem meta definida. */
+  pct: number | null;
+  nivel: NivelSla;
+}
+
+/**
+ * Quanto da meta de primeira resposta já foi consumido: a espera comercial
+ * (só corre dentro da faixa do expediente) contra a meta do departamento.
+ * ≥80% pede atenção, ≥100% estourou. Sem meta, pct é null e o nível é 'ok'.
+ */
+export function avaliarSlaPrimeiraResposta(
+  waitingSince: string,
+  agoraMs: number,
+  cfg: ExpedienteWebConfig | null | undefined,
+  metaMin?: number | null,
+): AvaliacaoSla {
+  const esperaComercialMs = buildSlaInfoComercial(waitingSince, agoraMs, cfg).waitingMs;
+  if (metaMin === null || metaMin === undefined || !(metaMin > 0)) {
+    return { esperaComercialMs, pct: null, nivel: 'ok' };
+  }
+  const pct = (esperaComercialMs / (metaMin * 60_000)) * 100;
+  return {
+    esperaComercialMs,
+    pct,
+    nivel: pct >= 100 ? 'estourada' : pct >= 80 ? 'alerta80' : 'ok',
+  };
+}

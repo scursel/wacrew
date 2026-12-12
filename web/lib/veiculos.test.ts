@@ -57,6 +57,14 @@ describe('buscarPorPlaca', () => {
     expect(buscarPorPlaca(contatos, 'ZZZ')).toEqual([]);
   });
 
+  it('casa as duas grafias: consulta Mercosul acha a placa antiga e vice-versa', () => {
+    const lista = [{ id: 'dm-9', nome: 'Antigo', veiculos: [V({ placaNormalizada: 'ABC1234', modelo: 'Gol' })] }];
+    expect(buscarPorPlaca(lista, 'ABC1C34').map((r) => r.id)).toEqual(['dm-9']);
+    expect(buscarPorPlaca(lista, 'ABC1C').map((r) => r.id)).toEqual(['dm-9']);
+    const listaMercosul = [{ id: 'dm-8', nome: 'Novo', veiculos: [V({ placaNormalizada: 'ABC1C34', modelo: 'Gol' })] }];
+    expect(buscarPorPlaca(listaMercosul, 'ABC1234').map((r) => r.id)).toEqual(['dm-8']);
+  });
+
   it('consulta curta demais não busca', () => {
     expect(buscarPorPlaca(contatos, 'AB')).toEqual([]);
     expect(buscarPorPlaca(contatos, '')).toEqual([]);

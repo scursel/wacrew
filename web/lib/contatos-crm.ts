@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
-import { normalizarPlaca, placaValida } from './placa';
+import { chavePlaca, normalizarPlaca, placaValida } from './placa';
 import type { ServicoVeiculo, Veiculo } from './veiculos';
 
 export type { Veiculo } from './veiculos';
@@ -84,14 +84,28 @@ export function sanitizarVeiculos(raw: unknown): Veiculo[] {
       atualizadoEm: textoOpcional(v.atualizadoEm) ?? agora,
     } satisfies Veiculo;
   });
-  let principalDefinido = false;
+  // Dedupe pela chave de equivalência: antiga e Mercosul da mesma placa são
+  // o mesmo carro — fica o primeiro, herdando o principal se o removido era.
+  const porChave = new Map<string, Veiculo>();
+  const dedupada: Veiculo[] = [];
   for (const v of lista) {
+    const chave = v.placaNormalizada ? chavePlaca(v.placaNormalizada) : '';
+    const mantido = chave ? porChave.get(chave) : undefined;
+    if (mantido) {
+      if (v.principal === true && mantido.principal !== true) mantido.principal = true;
+      continue;
+    }
+    if (chave) porChave.set(chave, v);
+    dedupada.push(v);
+  }
+  let principalDefinido = false;
+  for (const v of dedupada) {
     v.principal = v.principal === true && !principalDefinido;
     if (v.principal) principalDefinido = true;
   }
-  if (!principalDefinido && lista.length > 0) (lista[0] as Veiculo).principal = true;
+  if (!principalDefinido && dedupada.length > 0) (dedupada[0] as Veiculo).principal = true;
   // Limpa opcionais vazios para o arquivo não carregar `undefined` disfarçado.
-  return lista.map((v) => Object.fromEntries(Object.entries(v).filter(([, val]) => val !== undefined)) as Veiculo);
+  return dedupada.map((v) => Object.fromEntries(Object.entries(v).filter(([, val]) => val !== undefined)) as Veiculo);
 }
 
 const arquivoCrm = (dataDir = DATA_DIR) => join(dataDir, '.contatos-crm.json');

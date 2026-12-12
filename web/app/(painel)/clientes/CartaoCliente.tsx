@@ -7,6 +7,7 @@ import { EditorEtiquetas } from "@/app/components/Etiqueta";
 import { useRotas } from "@/app/components/RotasPainel";
 import { AnelEspera, Avatar, Contador, Etiqueta, cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
+import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 import { IcEtiqueta, IcNota, IcSilencio, IcSincronizar } from "./icones";
 
 /**
@@ -48,8 +49,20 @@ export function CartaoCliente({
         {c.aguardando && <AnelEspera ms={c.waitingMs} />}
       </div>
 
-      {c.veiculo && (
+{c.veiculo && (
         <p className="font-mono text-[12px] font-medium text-fg-dim">{c.veiculo}</p>
+      )}
+
+      {c.osEtapa && (
+        <p
+          className={cn("text-[12px] font-medium", c.osAtrasada ? "text-danger" : "text-fg-dim")}
+          title={c.osAtrasada ? "Previsão do serviço vencida" : "Etapa atual do serviço"}
+        >
+          {ROTULO_ETAPA_OFICINA[c.osEtapa as EtapaOficina] ?? c.osEtapa}
+          {c.osAtrasada && c.osPrevisaoEm
+            ? ` · previsão ${new Date(c.osPrevisaoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`
+            : ""}
+        </p>
       )}
 
       {etiquetas.length > 0 && (
