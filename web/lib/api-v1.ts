@@ -130,6 +130,12 @@ function dentroDoLimite(tokenId: string): { ok: boolean; restante: number; reset
 // devolve a resposta da primeira em vez de enviar de novo.
 const TTL_IDEMPOTENCIA_MS = 24 * 60 * 60_000;
 const respostasIdempotentes = new Map<string, { emMs: number; corpo: unknown; status: number }>();
+// Requisições com a chave ainda em andamento. Uma segunda chamada concorrente
+// (duplo clique, retry por timeout) espera esta promise e replica a resposta.
+const emAndamento = new Map<string, Promise<void>>();
+// Limite da espera por uma execução em voo. Se ela não terminar, a requisição
+// executa por conta própria (como antes desta fila), em vez de ficar presa.
+const ESPERA_IDEMPOTENCIA_MS = 30_000;
 
 function limparIdempotencia(agora: number): void {
   for (const [k, v] of respostasIdempotentes) {
@@ -243,26 +249,62 @@ export function rota(
       }
 
       const chave = req.headers.get("idempotency-key");
-      if (chave && escopoExigido === "write") {
-        const agora = Date.now();
-        limparIdempotencia(agora);
-        const anterior = respostasIdempotentes.get(`${token.id}:${chave}`);
-        if (anterior) {
-          const res = NextResponse.json(anterior.corpo, { status: anterior.status });
-          res.headers.set("idempotent-replay", "true");
-          return aplicarCors(req, res);
+      const chaveIdem = chave && escopoExigido === "write" ? `${token.id}:${chave}` : null;
+      let concluir: () => void = () => {};
+      // Só a requisição dona da chave em voo a remove ao terminar. Quem
+      // desistiu de esperar (timeout) executa sem ser dono.
+      let dona = false;
+      if (chaveIdem) {
+        limparIdempotencia(Date.now());
+        // Espera a execução em voo com a mesma chave. Se ela terminar sem
+        // resposta cacheada (erro ou status >= 400), esta requisição executa.
+        // Sem await entre o get e o set abaixo, só uma fica como dona.
+        while (true) {
+          const anterior = respostasIdempotentes.get(chaveIdem);
+          if (anterior) {
+            const res = NextResponse.json(anterior.corpo, { status: anterior.status });
+            res.headers.set("idempotent-replay", "true");
+            return aplicarCors(req, res);
+          }
+          const voo = emAndamento.get(chaveIdem);
+          if (!voo) break;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const expirou = await Promise.race([
+            voo.then(() => false),
+            new Promise<boolean>((r) => {
+              timer = setTimeout(() => r(true), ESPERA_IDEMPOTENCIA_MS);
+            }),
+          ]).finally(() => clearTimeout(timer));
+          if (expirou) break;
+        }
+        if (!emAndamento.has(chaveIdem)) {
+          dona = true;
+          emAndamento.set(
+            chaveIdem,
+            new Promise<void>((r) => {
+              concluir = r;
+            }),
+          );
         }
       }
 
-      const res = await handler({ req, token, chaveIdempotencia: chave });
+      let res: NextResponse;
+      try {
+        res = await handler({ req, token, chaveIdempotencia: chave });
 
-      if (chave && escopoExigido === "write" && res.status < 400) {
-        const corpo = await res.clone().json().catch(() => null);
-        respostasIdempotentes.set(`${token.id}:${chave}`, {
-          emMs: Date.now(),
-          corpo,
-          status: res.status,
-        });
+        if (chaveIdem && res.status < 400) {
+          const corpo = await res.clone().json().catch(() => null);
+          respostasIdempotentes.set(chaveIdem, {
+            emMs: Date.now(),
+            corpo,
+            status: res.status,
+          });
+        }
+      } finally {
+        if (dona) {
+          emAndamento.delete(chaveIdem as string);
+          concluir();
+        }
       }
       res.headers.set("x-ratelimit-remaining", String(limite.restante));
       return aplicarCors(req, res);

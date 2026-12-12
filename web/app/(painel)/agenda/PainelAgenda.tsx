@@ -124,9 +124,14 @@ export function PainelAgenda({
           <span className="min-w-0 truncate">
             Google conectado{email ? <> como <span className="text-fg-dim">{email}</span></> : null}
           </span>
-          <Button variant="ghost" size="sm" className="-ml-1" onClick={aoDesconectar}>
+          <BotaoConfirmar
+            className="-ml-1"
+            pergunta="Desconectar o Google? Vai pedir a autorização de novo para voltar."
+            confirmar="Desconectar"
+            aoConfirmar={aoDesconectar}
+          >
             Desconectar
-          </Button>
+          </BotaoConfirmar>
         </footer>
       </aside>
     </>

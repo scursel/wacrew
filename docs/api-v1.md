@@ -97,6 +97,17 @@ A resposta traz o `mode` do chat: `confirm` significa que a convenção interna 
 aprovação humana antes de mandar. A API **não bloqueia** — quem decide é o
 integrador, mas o dado está lá.
 
+Por padrão o envio é humanizado (visto, digitando, pausas) e entra como entrega
+agendada. Nesse caso a resposta também traz:
+
+- `ticket`: id da entrega. Use com `status_envio` ou `cancelar_envio` (MCP) para
+  acompanhar ou cancelar.
+- `startsInSeconds`: segundos até a digitação começar (vem de `previsao_s`).
+- `typingSeconds`: duração estimada da digitação depois que começa (vem de `duracao_s`).
+
+Os três campos só aparecem quando o coletor os devolve, por exemplo não aparecem
+com `"human": false`.
+
 ## Tempo real
 
 ```js
@@ -146,22 +157,3 @@ for (const m of msgs) {
   if (m.mediaPath) console.log(`  mídia: ${base}/media/${m.mediaPath}`);
 }
 ```
-
-## Agente de triagem
-
-Rotas usadas pelo workflow de triagem.
-
-| Rota | Escopo | Uso |
-|---|---|---|
-| `GET /api/v1/agente/fila?slug=` | read | chats com agente ligado, repositório vinculado e mensagem nova de terceiro desde o checkpoint. `slug` força um chat. |
-| `POST /api/v1/agente/checkpoint` `{slug, ate}` | write | avança o checkpoint (nunca recua). |
-| `POST /api/v1/agente/despacho` `{passada, itens}` | write | grava a fila de decisões da passada; o coletor envia ao operador e executa `ok N`. **Idempotente por `passada`**: um POST repetido (retry do workflow) não sobrescreve o arquivo já gravado — devolve `duplicado: true` e mantém `enviadoEm`/`executadoEm` que o operador já tiver marcado. |
-
-Item de despacho: `{ slug, cliente, tipo: issue|pergunta|bug|info, titulo, url?, texto?, issue?: {repo, numero}, acao?: nenhuma|label|enviar, label? }`.
-
-## Entregas por cliente
-
-| Rota | Escopo | Uso |
-|---|---|---|
-| `GET /api/v1/features?slug=&desde=` | read | entregas registradas (manuais via MCP ou automáticas por PR mergeado). |
-| `POST /api/v1/features` `{slug, nome, ref?, origem?, por?, em?}` | write | registra uma entrega; mesma `ref` já gravada **no mesmo chat** devolve `duplicada: true` sem gravar (a mesma `ref` em outro chat é outra entrega). `em` é o instante ISO da entrega — o padrão é agora, e o workflow manda o `merged_at` do PR. |

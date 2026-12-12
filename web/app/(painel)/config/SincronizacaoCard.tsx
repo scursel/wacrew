@@ -119,7 +119,7 @@ export function SincronizacaoCard({ aoResumir }: { aoResumir: AoResumir }) {
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
             <p className="max-w-[56ch] min-w-0 flex-1 basis-[320px] text-[13.5px] leading-relaxed text-fg-dim">
-              De tempos em tempos o coletor confere os nomes dos grupos e busca buracos no histórico, direto do WhatsApp. Use
+              De tempos em tempos o WACrew confere os nomes dos grupos e busca buracos no histórico, direto do WhatsApp. Use
               Sincronizar agora para rodar fora de hora.
             </p>
             <Field label="Intervalo" htmlFor="sync-intervalo" error={invalido ?? undefined} className="w-44">

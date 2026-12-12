@@ -1,9 +1,8 @@
 import { Fragment, type ReactNode } from "react";
 import { cn, AnelCheio, Icone } from "@/app/components/ui";
 import type { DadosHoje } from "@/lib/hoje-atual";
-import { textoEntregasAnteriores } from "@/lib/hoje";
 import { partesDoTempo } from "@/lib/painel";
-import { ValorColetor, ValorComIa } from "./Vivos";
+import { ValorWhatsApp, ValorComIa } from "./Vivos";
 
 /** Texto de apoio ao lado do número, na fonte de interface. */
 export function Apoio({ children }: { children: ReactNode }) {
@@ -51,24 +50,24 @@ function Celula({ indice, rotulo, children }: { indice: number; rotulo: ReactNod
   );
 }
 
-/** Situação agora, em cinco células: coletor, quem espera, a IA, a primeira resposta e as entregas. */
+/** Situação agora, em quatro células: WhatsApp, quem espera, a IA e a primeira resposta. */
 export function Faixa({ d }: { d: DadosHoje }) {
-  const { esperando, primeiraResposta, entregas } = d;
+  const { esperando, primeiraResposta } = d;
   return (
     <section
       aria-label="Situação agora"
-      className="grid min-w-0 grid-cols-5 rounded-card border border-line bg-surface [box-shadow:var(--shadow-card)] max-[1020px]:grid-cols-2"
+      className="grid min-w-0 grid-cols-4 rounded-card border border-line bg-surface [box-shadow:var(--shadow-card)] max-[1020px]:grid-cols-2"
     >
       <Celula
         indice={0}
         rotulo={
           <>
             <Icone nome="activity" className="text-fg-faint" />
-            Coletor
+            WhatsApp
           </>
         }
       >
-        <ValorColetor inicial={d.coletor.estado} grupos={d.coletor.grupos} />
+        <ValorWhatsApp inicial={d.whatsapp.estado} grupos={d.whatsapp.grupos} />
       </Celula>
       <Celula
         indice={1}

@@ -195,7 +195,7 @@ function PerfilDonoCard({
   }
 
   return (
-    <Card id="dono" titulo="Sua conta (Dono)" largura="inteiro">
+    <Card id="dono" titulo="Sua conta" largura="inteiro">
       <p className="text-[13px] text-fg-dim">
         Departamentos: <strong className="font-medium text-fg">{meusDeps.map((d) => d.nome).join(", ") || "Nenhum"}</strong>
       </p>

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { GroupSummary } from './data';
 import type { ContextoAtribuicao } from './caixa-dados';
+import type { TriageState } from './triage';
 import { montarFila } from './caixa';
 
 // A espera vem do inbox e a classificação da IA; os dois são controlados pelo teste.
@@ -152,6 +153,38 @@ describe('paraConversa: atribuição em nomes', () => {
       responsavelNome: null,
     });
     expect(mod.paraConversa(grupo('dm-lid'), ctx, 'grupo-a')).toMatchObject({ slug: 'dm-lid', responsavelNome: 'Ana Souza' });
+  });
+});
+
+describe('paraConversa: status explícito e corte resolved combinam (F6)', () => {
+  const ctxVazio: ContextoAtribuicao = { atribuicoes: {}, departamentos: [], nomeDono: 'Operador', nomeDe: new Map() };
+  const AGORA = Date.parse('2026-11-25T13:00:00.000Z');
+  const triageDe = (extra: Partial<TriageState>): TriageState => ({
+    resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {},
+    copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {},
+    latenciaMaxima: {}, sinaisIgnorados: {}, ...extra, etiquetasPadrao: extra.etiquetasPadrao ?? [],
+  });
+  const conversa = (slug: string, ultima: string, triage: TriageState) =>
+    mod.paraConversa({ ...grupo(slug), lastTimestamp: ultima }, ctxVazio, slug, triage, AGORA);
+
+  it('pendente explícito vence o corte antigo (estado gravado pelo caminho do status)', () => {
+    const t = triageDe({ status: { 'grupo-p': 'pendente' }, resolved: { 'grupo-p': '2026-11-25T10:00:00.000Z' } });
+    expect(conversa('grupo-p', '2026-11-25T09:00:00.000Z', t).status).toBe('pendente');
+  });
+
+  it('aberta explícita vence o corte antigo', () => {
+    const t = triageDe({ status: { 'grupo-a2': 'aberta' }, resolved: { 'grupo-a2': '2026-11-25T10:00:00.000Z' } });
+    expect(conversa('grupo-a2', '2026-11-25T09:00:00.000Z', t).status).toBe('aberta');
+  });
+
+  it('resolvida com o corte depois da última mensagem continua resolvida', () => {
+    const t = triageDe({ status: { 'grupo-r': 'resolvida' }, resolved: { 'grupo-r': '2026-11-25T12:00:00.000Z' } });
+    expect(conversa('grupo-r', '2026-11-25T11:00:00.000Z', t).status).toBe('resolvida');
+  });
+
+  it('mensagem nova depois do corte reabre, mesmo com status resolvida gravado', () => {
+    const t = triageDe({ status: { 'grupo-r2': 'resolvida' }, resolved: { 'grupo-r2': '2026-11-25T10:00:00.000Z' } });
+    expect(conversa('grupo-r2', '2026-11-25T11:00:00.000Z', t).status).toBe('aberta');
   });
 });
 

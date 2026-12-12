@@ -10,7 +10,7 @@ import { Chip } from "./Chip";
 import { Carregando, FalhaAoCarregar } from "./partes";
 import { ANCORA_CARD, type AoResumir } from "./secoes";
 
-/** Grupos que o coletor captura: busca, filtro por tag, ligar/desligar um a um ou os visíveis de uma vez, e tags. */
+/** Grupos acompanhados na Caixa: busca, filtro por tag, ligar/desligar um a um ou os visíveis de uma vez, e tags. */
 export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
   const { dados: grupos, erro, recarregar, definir } = useCarregar<GroupWithTags[]>("/api/groups");
   const [busca, setBusca] = useState("");
@@ -65,19 +65,19 @@ export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
       id="grupos"
       largura="inteiro"
       className={ANCORA_CARD}
-      titulo="Grupos monitorados"
+      titulo="Conversas acompanhadas"
       icone={<Icone nome="users" />}
       meta={
         grupos && grupos.length > 0 ? (
           <span>
-            <span className="font-mono tabular-nums">{monitorados}</span> de <span className="font-mono tabular-nums">{total}</span> monitorados
+            <span className="font-mono tabular-nums">{monitorados}</span> de <span className="font-mono tabular-nums">{total}</span> acompanhados
           </span>
         ) : undefined
       }
       rodape={
         grupos && grupos.length > 0 ? (
           <span>
-            Monitorar liga a captura do grupo, que aparece na Caixa na hora. Ao ligar, as mensagens recentes (até 30 dias)
+            Acompanhar um grupo mostra as conversas dele na Caixa na hora. Ao ligar, as mensagens recentes (até 30 dias)
             são pedidas ao celular, quando ele responde. Grupo novo começa desligado.
           </span>
         ) : undefined
@@ -102,8 +102,8 @@ export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <CampoBusca valor={busca} aoMudar={setBusca} placeholder="Buscar por nome ou tag" rotulo="Buscar grupos por nome ou tag" className="w-full max-w-[320px]" />
             <label className="flex cursor-pointer items-center gap-2.5 text-[12.5px] text-fg-dim">
-              <Toggle size="sm" checked={soMonitorados} onChange={setSoMonitorados} aria-label="Mostrar só os monitorados" />
-              Só monitorados
+              <Toggle size="sm" checked={soMonitorados} onChange={setSoMonitorados} aria-label="Mostrar só os acompanhados" />
+              Só acompanhados
             </label>
             {filtrando && (
               <span className="text-[12.5px] text-fg-faint">
@@ -113,11 +113,11 @@ export function GruposCard({ aoResumir }: { aoResumir: AoResumir }) {
             {n > 0 && (
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="subtle" onClick={() => void enviar({ ids: filtrados.map((g) => g.id), watch: true })}>
-                  {todos ? "Monitorar todos" : `Monitorar ${n}`}
+                  {todos ? "Acompanhar todos" : `Acompanhar ${n}`}
                 </Button>
                 <BotaoConfirmar
                   variante="ghost"
-                  pergunta={`Parar de monitorar ${n} ${n === 1 ? "grupo" : "grupos"}?`}
+                  pergunta={`Parar de acompanhar ${n} ${n === 1 ? "grupo" : "grupos"}?`}
                   confirmar="Parar"
                   aoConfirmar={() => enviar({ ids: filtrados.map((g) => g.id), watch: false })}
                 >
@@ -198,7 +198,7 @@ function GrupoLinha({
           }}
         />
       </div>
-      <Toggle checked={grupo.watch} onChange={aoMonitorar} aria-label={`Monitorar ${grupo.name}`} />
+      <Toggle checked={grupo.watch} onChange={aoMonitorar} aria-label={`Acompanhar ${grupo.name}`} />
     </li>
   );
 }

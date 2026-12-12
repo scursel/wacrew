@@ -17,6 +17,7 @@ import { fundirMensagens, mesclarCaudaMensagens } from "@/lib/dm-irmaos";
 import { type EventoAuditoriaView, filtrarEventos, textoEventoAuditoria } from "@/lib/eventos-atribuicao";
 import type { PresencaAgente } from "@/lib/equipe/presenca-interna";
 import { instanteLongo } from "@/lib/formatar-data";
+import { comportamentoDeRolagem } from "@/lib/movimento";
 import type { NotaInterna } from "@/lib/notas-internas";
 import { frasePresencaEquipe } from "@/lib/presenca-equipe";
 import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
@@ -178,6 +179,7 @@ export function Timeline({
   participantes,
   atendenteNome = null,
   departamentoNome = null,
+  variaveisResposta,
   acoesComposer,
 }: {
   slug: string;
@@ -201,6 +203,8 @@ export function Timeline({
   participantes?: ParticipanteGrupo[];
   atendenteNome?: string | null;
   departamentoNome?: string | null;
+  /** Variáveis do veículo (respostas prontas {{veiculo}} etc.), quando há ficha. */
+  variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   /** Ações rápidas (Assumir atendimento / Resolver) exibidas junto à caixa de mensagem. */
   acoesComposer?: ReactNode;
 }) {
@@ -365,7 +369,7 @@ export function Timeline({
 
   const jumpToBottom = useCallback(() => {
     presoNoFim.current = true;
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: comportamentoDeRolagem() });
   }, []);
 
   // Ids do carregamento inicial: só anima a entrada do que chegar depois.
@@ -744,7 +748,7 @@ export function Timeline({
         const target = container.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`);
         if (!target) return false;
         presoNoFim.current = false;
-        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.scrollIntoView({ behavior: comportamentoDeRolagem(), block: "center" });
         setHighlightedId(id);
         setTimeout(() => setHighlightedId((cur) => (cur === id ? null : cur)), 2000);
         return true;
@@ -1146,6 +1150,7 @@ export function Timeline({
         onTypingChange={setIsTypingLocal}
         atendente={atendenteNome}
         departamento={departamentoNome}
+        variaveisResposta={variaveisResposta}
         droppedFiles={droppedFiles}
         acoesBarra={acoesComposer}
         onSendFailed={(item) =>

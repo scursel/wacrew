@@ -1,7 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alterarJsonAtomico } from './json-store';
 import { DATA_DIR } from './paths';
+import { normalizarPlaca, placaValida } from './placa';
+import type { ServicoVeiculo, Veiculo } from './veiculos';
+
+export type { Veiculo } from './veiculos';
 
 export interface ContatoCrm {
   id: string;
@@ -13,8 +18,80 @@ export interface ContatoCrm {
   notas?: string;
   etiquetas?: string[];
   camposCustom?: Record<string, string>;
+  /** Veículos do cliente (ficha estruturada); ausente = só o texto legado, se houver. */
+  veiculos?: Veiculo[];
   bloqueado?: boolean;
   atualizadoEm: string;
+}
+
+function textoOpcional(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t || undefined;
+}
+
+function numeroOpcional(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+function servicoVeiculo(raw: unknown): ServicoVeiculo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const data = textoOpcional(r.data);
+  const km = numeroOpcional(r.km);
+  if (!data && km === undefined) return undefined;
+  return { ...(data ? { data } : {}), ...(km !== undefined ? { km } : {}) };
+}
+
+/**
+ * Valida e limpa a lista de veículos vinda da borda (formulário/rota): modelo
+ * é obrigatório, placa preenchida precisa ser válida (erro em português para a
+ * tela), e exatamente um veículo fica como principal. Lança Error com a
+ * mensagem para o chamador devolver 400.
+ */
+export function sanitizarVeiculos(raw: unknown): Veiculo[] {
+  if (!Array.isArray(raw)) throw new Error('veículos deve ser uma lista');
+  const agora = new Date().toISOString();
+  const lista: Veiculo[] = raw.map((item, i) => {
+    if (!item || typeof item !== 'object') throw new Error(`veículo ${i + 1}: dados inválidos`);
+    const v = item as Record<string, unknown>;
+    const modelo = textoOpcional(v.modelo) ?? '';
+    if (!modelo) throw new Error('modelo do veículo é obrigatório');
+    const placaRaw = typeof v.placaNormalizada === 'string' ? v.placaNormalizada : typeof v.placa === 'string' ? v.placa : '';
+    const placaNormalizada = normalizarPlaca(placaRaw);
+    if (placaRaw.trim() && !placaValida(placaNormalizada)) throw new Error('placa inválida');
+    const proximoRaw = v.proximo && typeof v.proximo === 'object' ? (v.proximo as Record<string, unknown>) : null;
+    const proximoServico = proximoRaw ? textoOpcional(proximoRaw.servico) : undefined;
+    const proximoKm = proximoRaw ? numeroOpcional(proximoRaw.km) : undefined;
+    const proximoData = proximoRaw ? textoOpcional(proximoRaw.data) : undefined;
+    return {
+      id: textoOpcional(v.id) ?? randomUUID(),
+      placaNormalizada,
+      marca: textoOpcional(v.marca),
+      modelo,
+      ano: numeroOpcional(v.ano),
+      motor: textoOpcional(v.motor),
+      kmAtual: numeroOpcional(v.kmAtual),
+      kmEm: textoOpcional(v.kmEm),
+      medidaPneu: textoOpcional(v.medidaPneu),
+      ultimoOleo: servicoVeiculo(v.ultimoOleo),
+      ultimaRevisao: servicoVeiculo(v.ultimaRevisao),
+      ...(proximoServico
+        ? { proximo: { servico: proximoServico, ...(proximoData ? { data: proximoData } : {}), ...(proximoKm !== undefined ? { km: proximoKm } : {}) } }
+        : {}),
+      principal: v.principal === true,
+      legadoTexto: textoOpcional(v.legadoTexto),
+      atualizadoEm: textoOpcional(v.atualizadoEm) ?? agora,
+    } satisfies Veiculo;
+  });
+  let principalDefinido = false;
+  for (const v of lista) {
+    v.principal = v.principal === true && !principalDefinido;
+    if (v.principal) principalDefinido = true;
+  }
+  if (!principalDefinido && lista.length > 0) (lista[0] as Veiculo).principal = true;
+  // Limpa opcionais vazios para o arquivo não carregar `undefined` disfarçado.
+  return lista.map((v) => Object.fromEntries(Object.entries(v).filter(([, val]) => val !== undefined)) as Veiculo);
 }
 
 const arquivoCrm = (dataDir = DATA_DIR) => join(dataDir, '.contatos-crm.json');
@@ -58,6 +135,11 @@ function aplicarContatoCrm(
       : existente?.camposCustom
         ? { camposCustom: existente.camposCustom }
         : {}),
+    ...(input.veiculos !== undefined
+      ? { veiculos: sanitizarVeiculos(input.veiculos) }
+      : existente?.veiculos
+        ? { veiculos: existente.veiculos }
+        : {}),
     ...(input.bloqueado !== undefined
       ? { bloqueado: input.bloqueado }
       : existente?.bloqueado !== undefined
@@ -78,6 +160,45 @@ export async function salvarContatoCrm(
   await alterarJsonAtomico<Record<string, ContatoCrm>>(arquivoCrm(dataDir), {}, (todos) => {
     if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
     limpo = aplicarContatoCrm(todos, input);
+  });
+  return limpo;
+}
+
+/**
+ * Grava só os veículos de um contato (rota da equipe): encontra o contato por
+ * qualquer um dos ids candidatos (chave composta, slug, irmãos de DM) e troca
+ * apenas `veiculos`, preservando todo o resto — inclusive `camposCustom`
+ * (o texto legado nunca é apagado por esta via). Sem contato existente, cria
+ * um mínimo com o id principal informado.
+ */
+export async function salvarVeiculosDoContato(
+  input: { ids: string[]; id: string; nome?: string; telefone?: string; veiculos: unknown },
+  dataDir = DATA_DIR,
+): Promise<ContatoCrm> {
+  const veiculos = sanitizarVeiculos(input.veiculos);
+  const idPrincipal = input.id.trim();
+  if (!idPrincipal) throw new Error('id obrigatório');
+  const candidatos = [...new Set(input.ids.map((x) => x.trim()).filter(Boolean))];
+  let limpo!: ContatoCrm;
+  await alterarJsonAtomico<Record<string, ContatoCrm>>(arquivoCrm(dataDir), {}, (todos) => {
+    if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
+    const idExistente = candidatos.find((c) => todos[c]) ?? idPrincipal;
+    const existente = todos[idExistente];
+    limpo = {
+      id: idExistente,
+      nome: existente?.nome || input.nome?.trim() || idExistente,
+      telefone: existente?.telefone || input.telefone?.trim() || '',
+      ...(existente?.email ? { email: existente.email } : {}),
+      ...(existente?.empresa ? { empresa: existente.empresa } : {}),
+      ...(existente?.cargo ? { cargo: existente.cargo } : {}),
+      ...(existente?.notas ? { notas: existente.notas } : {}),
+      ...(existente?.etiquetas ? { etiquetas: existente.etiquetas } : {}),
+      ...(existente?.camposCustom ? { camposCustom: existente.camposCustom } : {}),
+      ...(veiculos.length > 0 ? { veiculos } : {}),
+      ...(existente?.bloqueado !== undefined ? { bloqueado: existente.bloqueado } : {}),
+      atualizadoEm: new Date().toISOString(),
+    };
+    todos[idExistente] = limpo;
   });
   return limpo;
 }

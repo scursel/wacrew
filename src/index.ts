@@ -19,15 +19,18 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Agendador } from './app/agendador.js';
 import { AntiFlood } from './app/anti-flood.js';
+import { Ausencia } from './app/ausencia.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
+import { JobsStore } from './app/jobs.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { obterChavesVapid } from './app/web-push.js';
-import { env } from './config/env.js';
+import { env, ultimos4DoJid } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
 import type { GroupInfo } from './core/message.js';
@@ -66,10 +69,19 @@ async function main(): Promise<void> {
   gateway.onStatus((s) => {
     if (s.connection === 'open') conectado = true;
     else if (s.connection) conectado = false;
-    void status.setConnection(s.connection, s.qr, s.pairingCode, {
-      pendingSyncDone: s.pendingSyncDone,
-      disconnectReason: s.disconnectReason,
-    });
+    status
+      .setConnection(s.connection, s.qr, s.pairingCode, {
+        pendingSyncDone: s.pendingSyncDone,
+        disconnectReason: s.disconnectReason,
+      })
+      .catch((err) => logger.error({ err }, 'Falha ao gravar o status do coletor.'));
+    // Identidade da linha (multi-linha): selo + últimos 4 do número próprio. Só na
+    // linha principal o status fica sem os campos (byte-idêntico ao legado).
+    if (s.connection === 'open') {
+      status
+        .setLinha(env.WAC_LINHA_ID, ultimos4DoJid(gateway.selfJid()))
+        .catch((err) => logger.error({ err }, 'Falha ao gravar a linha no status do coletor.'));
+    }
   });
 
   const antiFlood = new AntiFlood({
@@ -84,6 +96,7 @@ async function main(): Promise<void> {
     gateway,
     conectado: () => conectado,
     antesDeEntregar: (ticket) => antiFlood.revalidarTicket(ticket),
+    equipeFile: env.WAC_TEAM_FILE,
   });
   fila.on('entrega', (t) => {
     if (t.estado === 'interrompido') {
@@ -95,7 +108,7 @@ async function main(): Promise<void> {
   });
 
   // Garante chaves VAPID persistentes para Web Push (env ou .vapid-keys.json).
-  void obterChavesVapid(env.DATA_DIR).catch((err) => {
+  void obterChavesVapid(env.DATA_DIR, env.WAC_VAPID_FILE).catch((err) => {
     logger.warn({ err }, 'Falha ao inicializar chaves VAPID para Web Push.');
   });
 
@@ -137,35 +150,58 @@ async function main(): Promise<void> {
   // Startup: retoma ciclos incompletos e agenda monitorados sem messages.jsonl.
   void backfillGrupos.agendarMonitorados(groupConfig.watchedEntries().map((e) => e.id));
 
-  // Radar de sem-resposta: pendências + digest pro operador, no padrão do reconciler.
+  // Radar de sem-resposta: pendências para os selos do painel (sem enviar nada ao WhatsApp).
   const radar = new Radar({
     dataDir: env.DATA_DIR,
-    connected: () => conectado,
-    selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
+    linhaId: env.WAC_LINHA_ID,
+    triageFile: env.WAC_TRIAGE_FILE,
   });
   void radar.start();
 
   // Quando a lista de grupos chega, mescla no arquivo e orienta o usuário.
+  // EventEmitter ignora a promise do listener: qualquer falha (ex.: disco cheio)
+  // vira rejeição não tratada e derruba o processo no Node 22. Logamos aqui.
   gateway.onGroups(async (groups) => {
-    await groupConfig.sync(groups);
-    setGroupSlugOverrides(groupConfig.slugMap());
-    const watched = groupConfig.watchedCount();
-    await status.setWatchedCount(watched);
-    if (watched === 0) {
-      logger.warn(
-        `Nenhum grupo monitorado. Use o painel (Configurações › Gestão de grupos) ou edite ` +
-          `"${env.GROUPS_CONFIG}" marcando "watch": true (recarrego sozinho, sem reiniciar).`,
-      );
-    } else {
-      logger.info({ watched }, '🎯 Grupos monitorados ativos.');
+    try {
+      await groupConfig.sync(groups);
+      setGroupSlugOverrides(groupConfig.slugMap());
+      const watched = groupConfig.watchedCount();
+      await status.setWatchedCount(watched);
+      if (watched === 0) {
+        logger.warn(
+          `Nenhum grupo monitorado. Use o painel (Configurações › Gestão de grupos) ou edite ` +
+            `"${env.GROUPS_CONFIG}" marcando "watch": true (recarrego sozinho, sem reiniciar).`,
+        );
+      } else {
+        logger.info({ watched }, '🎯 Grupos monitorados ativos.');
+      }
+      // Atualiza a foto (avatar.jpg) só dos grupos monitorados, sequencial para
+      // não estourar rate-limit. Grupos sem foto são ignorados silenciosamente.
+      void refreshAvatars(gateway, collector, groupConfig, groups);
+    } catch (err) {
+      logger.error({ err }, 'Falha ao processar a lista de grupos.');
     }
-    // Atualiza a foto (avatar.jpg) só dos grupos monitorados, sequencial para
-    // não estourar rate-limit. Grupos sem foto são ignorados silenciosamente.
-    void refreshAvatars(gateway, collector, groupConfig, groups);
   });
+
+  // Jobs agendáveis/aprováveis (ausência/boas-vindas): store + agendador no
+  // padrão do Radar; a ausência decide na mensagem ao vivo e recheca na execução.
+  const jobs = new JobsStore(env.DATA_DIR);
+  await jobs.carregar();
+  const ausencia = new Ausencia({
+    dataDir: env.DATA_DIR,
+    jobs,
+    linhaId: env.WAC_LINHA_ID,
+    triageFile: env.WAC_TRIAGE_FILE,
+  });
+  const agendador = new Agendador({
+    jobs,
+    fila,
+    rechecar: (job) => (job.tipo === 'ausencia' ? ausencia.rechecar(job) : null),
+    aoFalhar: (job) => ausencia.aoFalhar(job),
+  });
+  agendador.start();
 
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
@@ -176,6 +212,21 @@ async function main(): Promise<void> {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
       fila.aoMensagem(msg);
+      // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
+      if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
+        const slug = msg.conversationSlug;
+        if (!msg.fromMe) {
+          void ausencia
+            .aoMensagemRecebida({ slug, jid: msg.groupJid })
+            .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
+        } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
+          void ausencia
+            .aoMensagemDaEquipe(slug)
+            .catch((err) =>
+              logger.warn({ err }, 'ausência: falha ao registrar resposta da equipe.'),
+            );
+        }
+      }
     }
     void collector.handle(msg);
   });
@@ -221,13 +272,25 @@ async function main(): Promise<void> {
   const server = startControlServer(
     gateway,
     env.CONTROL_PORT,
-    [env.DATA_DIR, tmpdir()],
+    // Mídia já coletada de outra pasta (reenvio multi-linha) entra pelas pastas extras.
+    [env.DATA_DIR, tmpdir(), ...env.CONTROL_ALLOWED_DIRS],
     reconciler,
     radar,
     fila,
     antiFlood,
+    { store: jobs, aoDispensar: (job) => ausencia.aoJobDispensar(job) },
   );
-  registerShutdown(gateway, fila, backfillGrupos, reconciler, radar, presence, server, antiFlood);
+  registerShutdown(
+    gateway,
+    fila,
+    backfillGrupos,
+    reconciler,
+    radar,
+    presence,
+    server,
+    antiFlood,
+    agendador,
+  );
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -303,6 +366,7 @@ function registerShutdown(
   presence: PresenceStore,
   server: import('node:http').Server,
   antiFlood: AntiFlood,
+  agendador?: Agendador,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -312,6 +376,7 @@ function registerShutdown(
     backfill.stop();
     reconciler.stop();
     radar.stop();
+    agendador?.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();
     await gateway.stop();

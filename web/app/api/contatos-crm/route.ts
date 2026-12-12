@@ -50,27 +50,32 @@ export async function POST(req: Request) {
   const id = typeof body.id === 'string' ? body.id.trim() : '';
   if (!id) return NextResponse.json({ error: 'id obrigatório' }, { status: 400 });
 
-  const contato = await salvarContatoCrm({
-    id,
-    nome: typeof body.nome === 'string' ? body.nome : id,
-    telefone: typeof body.telefone === 'string' ? body.telefone : '',
-    ...(typeof body.email === 'string' ? { email: body.email } : {}),
-    ...(typeof body.empresa === 'string' ? { empresa: body.empresa } : {}),
-    ...(typeof body.cargo === 'string' ? { cargo: body.cargo } : {}),
-    ...(typeof body.notas === 'string' ? { notas: body.notas } : {}),
-    ...(Array.isArray(body.etiquetas) ? { etiquetas: body.etiquetas.filter((x): x is string => typeof x === 'string') } : {}),
-    ...(body.camposCustom && typeof body.camposCustom === 'object' && !Array.isArray(body.camposCustom)
-      ? {
-          camposCustom: Object.fromEntries(
-            Object.entries(body.camposCustom as Record<string, unknown>)
-              .filter(([, v]) => typeof v === 'string')
-              .map(([k, v]) => [k, v as string]),
-          ),
-        }
-      : {}),
-    ...(typeof body.bloqueado === 'boolean' ? { bloqueado: body.bloqueado } : {}),
-  });
-  return NextResponse.json({ ok: true, contato });
+  try {
+    const contato = await salvarContatoCrm({
+      id,
+      nome: typeof body.nome === 'string' ? body.nome : id,
+      telefone: typeof body.telefone === 'string' ? body.telefone : '',
+      ...(typeof body.email === 'string' ? { email: body.email } : {}),
+      ...(typeof body.empresa === 'string' ? { empresa: body.empresa } : {}),
+      ...(typeof body.cargo === 'string' ? { cargo: body.cargo } : {}),
+      ...(typeof body.notas === 'string' ? { notas: body.notas } : {}),
+      ...(Array.isArray(body.etiquetas) ? { etiquetas: body.etiquetas.filter((x): x is string => typeof x === 'string') } : {}),
+      ...(body.camposCustom && typeof body.camposCustom === 'object' && !Array.isArray(body.camposCustom)
+        ? {
+            camposCustom: Object.fromEntries(
+              Object.entries(body.camposCustom as Record<string, unknown>)
+                .filter(([, v]) => typeof v === 'string')
+                .map(([k, v]) => [k, v as string]),
+            ),
+          }
+        : {}),
+      ...(Array.isArray(body.veiculos) ? { veiculos: body.veiculos as never } : {}),
+      ...(typeof body.bloqueado === 'boolean' ? { bloqueado: body.bloqueado } : {}),
+    });
+    return NextResponse.json({ ok: true, contato });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'erro ao salvar o contato' }, { status: 400 });
+  }
 }
 
 export async function DELETE(req: Request) {

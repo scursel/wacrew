@@ -3,8 +3,8 @@
  * servem ao servidor, ao cliente e aos testes. Datas sempre no fuso de Brasília,
  * para o HTML do servidor bater com o do navegador.
  */
-import type { Contrato } from './dashboard';
-import type { Sinal } from './dashboard';
+import { formatarPlaca, normalizarPlaca } from './placa';
+import type { Veiculo } from './veiculos';
 
 const FUSO = 'America/Sao_Paulo';
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -74,6 +74,8 @@ export interface ConversaFila extends AtribuicaoFila {
   silenciada: boolean;
   arquivada: boolean;
   etiquetas: string[];
+  /** Placas normalizadas dos veículos do cliente (busca da lista aceita placa). */
+  placas?: string[];
   status?: StatusConversa;
   snoozedUntil?: string | null;
   markedUnread?: boolean;
@@ -127,6 +129,8 @@ export interface LinhaFila extends AtribuicaoFila {
   avatarPath: string | null;
   /** A primeira etiqueta do chat (a linha mostra uma só). */
   etiqueta: string | null;
+  /** Placa formatada do veículo principal, para o chip da linha; null sem veículo com placa. */
+  placaPrincipal?: string | null;
   mencao: boolean;
   /** ISO do começo da espera; o anel é calculado com o relógio de quem mostra. */
   esperaDesde: string | null;
@@ -276,6 +280,7 @@ export function montarFila(
       tipo: slug.startsWith('dm-') ? 'dm' : 'grupo',
       avatarPath: c?.avatarPath ?? null,
       etiqueta: c?.etiquetas[0] ?? null,
+      placaPrincipal: c?.placas?.[0] ? formatarPlaca(c.placas[0]) : null,
       mencao: false,
       esperaDesde: null,
       ia: null,
@@ -348,6 +353,7 @@ export function montarFila(
   const q = normalizar(opts.filtro ?? '');
   const tipoFiltro = opts.tipo ?? 'todos';
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
+  const qPlaca = normalizarPlaca(opts.filtro ?? '');
   const casa = (l: LinhaFila) => {
     if (tipoFiltro !== 'todos' && l.tipo !== tipoFiltro) return false;
     const convTags = porSlug.get(l.slug)?.etiquetas ?? [];
@@ -355,6 +361,7 @@ export function montarFila(
       const set = new Set(convTags.map(normalizar));
       if (!tagsFiltro.every((t) => set.has(t))) return false;
     }
+    if (qPlaca.length >= 3 && (porSlug.get(l.slug)?.placas ?? []).some((p) => p.includes(qPlaca))) return true;
     return !q || normalizar(l.nome).includes(q) || convTags.some((et) => normalizar(et).includes(q));
   };
 
@@ -782,84 +789,12 @@ export function midiaDaConversa(
 
 export type Tom = 'ok' | 'neutro' | 'warn' | 'danger';
 
-const ESTADO_CONTRATO: Record<Contrato['estado'], { rotulo: string; tom: Tom }> = {
-  ativo: { rotulo: 'ativo', tom: 'ok' },
-  pausado: { rotulo: 'pausado', tom: 'warn' },
-  encerrado: { rotulo: 'encerrado', tom: 'danger' },
-  sem: { rotulo: 'sem contrato', tom: 'neutro' },
-};
-
-function reais(valor: number): string {
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-    minimumFractionDigits: Number.isInteger(valor) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })
-    .format(valor)
-    .replace(/ /g, ' ');
-}
-
-/** Dias entre duas datas puras (YYYY-MM-DD), sem fuso no meio. */
-function diasEntre(de: string, ate: string): number {
-  return Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / DIA_MS);
-}
-
-function diaMes(ymd: string): string {
-  return `${Number(ymd.slice(8, 10))} ${MESES[Number(ymd.slice(5, 7)) - 1] ?? ''}`;
-}
-
 function mesAno(ymd: string): string {
   return `${MESES[Number(ymd.slice(5, 7)) - 1] ?? ''} ${ymd.slice(0, 4)}`;
 }
 
-/** Quanto falta para a data: "em 23 dias", "amanhã", "vence hoje", "venceu há 3 dias". */
-function falta(fim: string, hoje: string): string {
-  const d = diasEntre(hoje, fim);
-  if (d === 0) return 'vence hoje';
-  if (d === 1) return 'amanhã';
-  if (d > 1) return `em ${d} dias`;
-  return d === -1 ? 'venceu ontem' : `venceu há ${-d} dias`;
-}
-
-export function resumoContrato(
-  c: Contrato | null,
-  hoje: string,
-): { estado: { rotulo: string; tom: Tom }; valor: string | null; inicio: string | null; renova: string | null } {
-  if (!c) return { estado: ESTADO_CONTRATO.sem, valor: null, inicio: null, renova: null };
-  return {
-    estado: ESTADO_CONTRATO[c.estado],
-    valor: c.valorMensal !== null ? `Mensal · ${reais(c.valorMensal)}` : null,
-    inicio: c.inicio ? mesAno(c.inicio) : null,
-    renova: c.fim ? `${diaMes(c.fim)}, ${falta(c.fim, hoje)}` : null,
-  };
-}
-
-/** O sinal do painel em poucas palavras, para o chip do cliente. */
-export function rotuloSinal(s: Sinal, c: Contrato | null, hoje: string): { texto: string; tom: Tom } {
-  switch (s) {
-    case 'encerrado-ativo':
-      return { texto: 'contrato encerrado', tom: 'danger' };
-    case 'sem-contrato-ativo':
-      return { texto: 'ativo sem contrato', tom: 'warn' };
-    case 'pausado-ativo':
-      return { texto: 'pausado, mas ativo', tom: 'warn' };
-    case 'sem-entrega-30d':
-      return { texto: 'sem entrega há 30 dias', tom: 'warn' };
-    case 'acima-do-contrato':
-      return { texto: 'acima do contrato', tom: 'warn' };
-    case 'renovacao-30d': {
-      if (!c?.fim) return { texto: 'renova em até 30 dias', tom: 'neutro' };
-      const d = diasEntre(hoje, c.fim);
-      const quando = d <= 0 ? 'renova hoje' : d === 1 ? 'renova amanhã' : `renova em ${d} dias`;
-      return { texto: quando, tom: 'neutro' };
-    }
-  }
-}
-
-/** "cliente desde mar 2025" pelo contrato; sem início, "conversa desde" a primeira mensagem. */
-export function desdeQuando(c: Contrato | null, primeiraMensagem: string | null): string | null {
-  if (c?.inicio) return `cliente desde ${mesAno(c.inicio)}`;
+/** "conversa desde mar 2025" pela primeira mensagem, quando há registro. */
+export function desdeQuando(primeiraMensagem: string | null): string | null {
   if (!primeiraMensagem) return null;
   const dia = chaveDia(primeiraMensagem);
   return dia ? `conversa desde ${mesAno(dia)}` : null;
@@ -907,35 +842,21 @@ export function rotuloDia(iso: string, agoraMs: number): string {
 
 // ── Dados do painel do cliente (montados no servidor) ────────────────────
 
-export interface SinalCliente {
-  id: Sinal;
-  texto: string;
-  tom: Tom;
-  /** A frase inteira do painel, para o title do chip. */
-  explicacao: string;
-}
-
 export interface PainelCliente {
   slug: string;
   nome: string;
   tipo: 'grupo' | 'dm';
   avatarPath: string | null;
-  /** "cliente desde mar 2025" ou "conversa desde ago 2026". */
+  /** "conversa desde ago 2026", quando há registro. */
   desde: string | null;
   pessoas: Pessoa[];
   midia: { total: number; recentes: MidiaResumo[] };
-  /** O que só o dono vê: organização, contrato e sinais. Nulo na área da equipe. */
+  /** Veículos do cliente na ficha (visível aos dois papéis). */
+  veiculos: Veiculo[];
+  /** O que só o dono vê: organização da conversa. Nulo na área da equipe. */
   dono: null | {
     etiquetas: string[];
     conhecidas: string[];
-    sinais: SinalCliente[];
-    contrato: Contrato | null;
-    resumo: ReturnType<typeof resumoContrato>;
-    entregas: { d30: number; total: number };
-    /** Mensagens do cliente em 30 dias (o que o limite do plano conta). */
-    mensagensCliente30d: number;
-    /** Limite de mensagens do cliente em 30 dias no contrato; null = sem limite. */
-    limiteMensagens: number | null;
     autonomo: boolean;
     copiloto: boolean;
     silenciado: boolean;

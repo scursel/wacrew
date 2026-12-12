@@ -7,7 +7,7 @@ const GRUPO = '120363000000000000@g.us';
 const T0 = 1_700_000_000_000;
 const rng = () => 0.5;
 
-function estadoCom(jid: string, entregando = false) {
+function estadoCom(jid: string, entregando = false, alvos?: string[]) {
   const e = novoEstado();
   const t = novoTicket({
     id: 't1',
@@ -20,6 +20,7 @@ function estadoCom(jid: string, entregando = false) {
     lerEm: T0 + 5000,
     entregarEm: T0 + 30_000,
     regime: 'ativa',
+    ...(alvos ? { alvos } : {}),
   });
   enfileirar(e, t, T0);
   if (entregando) marcarEntregando(e, t.id, T0 + 30_000);
@@ -149,5 +150,94 @@ describe('vigia — presença', () => {
   it('presença em chat sem ticket é ignorada', () => {
     const e = novoEstado();
     expect(aoPresenca(e, { chatJid: JID, participant: JID, state: 'composing' }, T0)).toBeNull();
+  });
+});
+
+describe('vigia — grupo com alvo', () => {
+  const ALVO = '5511000000002';
+  const OUTRO = '5511000000003@s.whatsapp.net';
+
+  it('outra pessoa falando no grupo não adia nem conta; o alvo adia', () => {
+    const { e, t } = estadoCom(GRUPO, false, [ALVO]);
+    expect(
+      aoReceberMensagem(
+        e,
+        { groupJid: GRUPO, fromMe: false, sender: OUTRO },
+        new Set(),
+        T0 + 1,
+        rng,
+      ),
+    ).toBeNull();
+    expect(t.mensagensNovas).toBe(0);
+    expect(t.entregarEm).toBe(T0 + 30_000);
+    const r = aoReceberMensagem(
+      e,
+      { groupJid: GRUPO, fromMe: false, sender: `${ALVO}:3@s.whatsapp.net` },
+      new Set(),
+      T0 + 2,
+      rng,
+    );
+    expect(r?.acao).toBe('adiou');
+    expect(t.mensagensNovas).toBe(1);
+  });
+
+  it('durante a entrega, só o alvo interrompe', () => {
+    const { e, t } = estadoCom(GRUPO, true, [ALVO]);
+    expect(
+      aoReceberMensagem(
+        e,
+        { groupJid: GRUPO, fromMe: false, sender: OUTRO },
+        new Set(),
+        T0 + 31_000,
+        rng,
+      ),
+    ).toBeNull();
+    expect(t.estado).toBe('entregando');
+    const r = aoReceberMensagem(
+      e,
+      { groupJid: GRUPO, fromMe: false, sender: `${ALVO}@s.whatsapp.net` },
+      new Set(),
+      T0 + 32_000,
+      rng,
+    );
+    expect(r?.acao).toBe('interrompeu');
+  });
+
+  it('alvos vazio: ninguém do grupo segura; o operador na mão ainda interrompe', () => {
+    const { e, t } = estadoCom(GRUPO, true, []);
+    expect(
+      aoReceberMensagem(
+        e,
+        { groupJid: GRUPO, fromMe: false, sender: OUTRO },
+        new Set(),
+        T0 + 31_000,
+        rng,
+      ),
+    ).toBeNull();
+    const r = aoReceberMensagem(
+      e,
+      { groupJid: GRUPO, fromMe: true, sender: 'me', origem: 'celular' },
+      new Set(),
+      T0 + 32_000,
+      rng,
+    );
+    expect(r?.acao).toBe('interrompeu');
+    expect(t.motivo).toBe('operador_respondeu');
+  });
+
+  it('só a digitação do alvo segura a entrega', () => {
+    const { e } = estadoCom(GRUPO, false, [ALVO]);
+    expect(
+      aoPresenca(e, { chatJid: GRUPO, participant: OUTRO, state: 'composing' }, T0 + 30_000),
+    ).toBeNull();
+    expect(proximo(e, T0 + 30_000)).not.toBeNull();
+    expect(
+      aoPresenca(
+        e,
+        { chatJid: GRUPO, participant: `${ALVO}@s.whatsapp.net`, state: 'composing' },
+        T0 + 30_000,
+      ),
+    ).toBe('digitando');
+    expect(proximo(e, T0 + 30_000)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { CabecalhoPagina, CorpoPagina, Grade12, Icone } from "@/app/components/ui";
 import { Kbd } from "@/app/components/ui/Kbd";
 import { montarHojeAtual } from "@/lib/hoje-atual";
@@ -10,6 +11,8 @@ import { ProvedorHoje } from "./_hoje/ProvedorHoje";
 import { FraseDoDia } from "./_hoje/Vivos";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Hoje" };
 
 /** A porta de entrada: quem espera, o que a IA faz, a agenda e o que pede decisão hoje. */
 export default async function HojePage() {

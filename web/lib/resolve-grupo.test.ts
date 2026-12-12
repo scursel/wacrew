@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type GroupRef, matchGrupo } from './resolve-grupo';
+import { type GroupRef, matchGrupo, slugDoChat } from './resolve-grupo';
 
 // Espelha grupos reais do groups.config.json (id+name, sem slug).
 const GROUPS: GroupRef[] = [
@@ -40,5 +40,28 @@ describe('matchGrupo', () => {
     expect(matchGrupo('acme-corp', renamed)?.id).toBe('9@g.us');
     // …e o slug do nome NOVO também resolve (quem só viu o nome atual não fica preso)
     expect(matchGrupo('acme-corp-ate-16-08', renamed)?.id).toBe('9@g.us');
+  });
+});
+
+describe('slugDoChat', () => {
+  const renamed: GroupRef[] = [{ id: '9@g.us', name: 'Acme Corp ATÉ 16/08', slug: 'acme-corp' }];
+
+  it('traduz o nome novo de um grupo renomeado pro slug estável e avisa', () => {
+    expect(slugDoChat('Acme Corp ATÉ 16/08', renamed)).toEqual({
+      slug: 'acme-corp',
+      nota_slug: 'lendo "acme-corp" (slug estável de "Acme Corp ATÉ 16/08")',
+    });
+  });
+
+  it('traduz o jid pro slug estável', () => {
+    expect(slugDoChat('9@g.us', renamed).slug).toBe('acme-corp');
+  });
+
+  it('não adiciona nota quando o input já é o slug', () => {
+    expect(slugDoChat('acme-corp', renamed)).toEqual({ slug: 'acme-corp' });
+  });
+
+  it('devolve o input quando o grupo não existe (sem inventar destino)', () => {
+    expect(slugDoChat('naoexiste-xyz', renamed)).toEqual({ slug: 'naoexiste-xyz' });
   });
 });

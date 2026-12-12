@@ -1,7 +1,7 @@
 "use client";
 
 import { useStatusColetor } from "@/app/components/ConnectionDot";
-import { type EstadoColetor, compromissosRestantes, fraseDoDia, resumoDaFila, textoDaFila } from "@/lib/hoje";
+import { type EstadoWhatsApp, compromissosRestantes, fraseDoDia, resumoDaFila, textoDaFila } from "@/lib/hoje";
 import { useHoje } from "./ProvedorHoje";
 
 /** A frase do cabeçalho: o que vem da nuvem entra quando chega (e fica de fora se não chegar). */
@@ -18,20 +18,20 @@ export function FraseDoDia({ esperando }: { esperando: number }) {
   );
 }
 
-const COR_COLETOR: Record<EstadoColetor, string> = {
+const COR_WHATSAPP: Record<EstadoWhatsApp, string> = {
   conectado: "var(--color-ok)",
   pareando: "var(--color-accent)",
   desconectado: "var(--color-danger)",
 };
 
 /**
- * Estado do coletor: começa com a leitura do servidor e passa a seguir a mesma
+ * Estado do WhatsApp: começa com a leitura do servidor e passa a seguir a mesma
  * consulta de 5 s do ponto de conexão do trilho.
  */
-export function ValorColetor({ inicial, grupos }: { inicial: EstadoColetor; grupos: number }) {
+export function ValorWhatsApp({ inicial, grupos }: { inicial: EstadoWhatsApp; grupos: number }) {
   const vivo = useStatusColetor();
-  const estado: EstadoColetor = !vivo.carregado ? inicial : vivo.open ? "conectado" : vivo.pairing ? "pareando" : "desconectado";
-  const cor = COR_COLETOR[estado];
+  const estado: EstadoWhatsApp = !vivo.carregado ? inicial : vivo.open ? "conectado" : vivo.pairing ? "pareando" : "desconectado";
+  const cor = COR_WHATSAPP[estado];
   return (
     <>
       <span

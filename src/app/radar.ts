@@ -1,15 +1,13 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { chaveDaConversa } from '../config/env.js';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import {
   calcularPendencias,
-  deveEnviarDigest,
   type EntradaRadar,
   ehNomeLegivel,
-  formatarDigest,
   formatarFone,
-  hashPendencias,
   type Pendencia,
   RADAR_DEFAULTS,
   type RadarConfig,
@@ -17,25 +15,25 @@ import {
 
 /**
  * Radar de sem-resposta: a cada tick varre os chats, calcula pendências
- * (regras no radar-core) e manda digest pro PRÓPRIO operador quando o
- * conjunto muda. Vive no coletor — precisa da sessão pra enviar.
+ * (regras no radar-core) e grava o status que alimenta os selos do painel.
+ * Nenhum resumo é enviado ao WhatsApp.
  */
 
 export interface RadarDeps {
   dataDir: string;
-  connected(): boolean;
-  selfJid(): string | null;
-  sendText(jid: string, text: string): Promise<void>;
   /** Última atividade conhecida do chat (unix SEGUNDOS, padrão do gateway). */
   lastActivityOf(slug: string): number | null;
   /** Telefone real de um user-part (LID→fone) pelo sidecar de contatos. */
   phoneOf(userPart: string): string | null;
+  /** Linha multi-linha deste processo; default `principal` (chave = slug puro). */
+  linhaId?: string;
+  /** `.triage.json` global do painel (multi-linha); default o do DATA_DIR. */
+  triageFile?: string;
 }
 
 export interface RadarResumo {
   executadoEm: string;
   pendencias: Pendencia[];
-  digestEnviado: boolean;
 }
 
 interface StatusFile {
@@ -43,7 +41,6 @@ interface StatusFile {
   proximaExecucao: string | null;
   config: RadarConfig;
   pendencias: Pendencia[];
-  digest: { enviadoEm: string | null; hash: string | null };
 }
 
 /** Bytes do fim do jsonl que bastam pra achar a última mensagem real. */
@@ -52,10 +49,6 @@ const TAIL_BYTES = 16 * 1024;
 export class Radar {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
-  private digest: { enviadoEm: string | null; hash: string | null } = {
-    enviadoEm: null,
-    hash: null,
-  };
 
   constructor(private readonly deps: RadarDeps) {}
 
@@ -67,14 +60,6 @@ export class Radar {
   }
 
   async start(): Promise<void> {
-    try {
-      const raw = JSON.parse(await readFile(this.statusPath(), 'utf8')) as Partial<StatusFile>;
-      if (raw.digest) {
-        this.digest = { enviadoEm: raw.digest.enviadoEm ?? null, hash: raw.digest.hash ?? null };
-      }
-    } catch {
-      // primeiro boot — sem estado anterior
-    }
     await this.agendar();
   }
 
@@ -115,37 +100,16 @@ export class Radar {
       pendencias = calcularPendencias(entradas, agora, cfg);
     }
 
-    let digestEnviado = false;
-    const hash = hashPendencias(pendencias);
-    const enviadoEmMs = this.digest.enviadoEm ? Date.parse(this.digest.enviadoEm) : null;
-    if (
-      cfg.ativo &&
-      deveEnviarDigest(hash, this.digest.hash, enviadoEmMs, agora, cfg.digestCooldownMin) &&
-      this.deps.connected()
-    ) {
-      const jid = this.deps.selfJid();
-      if (jid) {
-        try {
-          await this.deps.sendText(jid, formatarDigest(pendencias));
-          this.digest = { enviadoEm: new Date(agora).toISOString(), hash };
-          digestEnviado = true;
-        } catch (err) {
-          logger.warn({ err }, 'radar: digest não enviado — tenta no próximo tick');
-        }
-      }
-    }
-
     const status: StatusFile = {
       ultimaExecucao: new Date(agora).toISOString(),
       proximaExecucao: new Date(agora + Math.max(1, cfg.intervaloMin) * 60_000).toISOString(),
       config: cfg,
       pendencias,
-      digest: this.digest,
     };
     await writeJsonAtomicNode(this.statusPath(), status);
-    logger.info({ motivo, pendencias: pendencias.length, digestEnviado }, 'radar: tick');
+    logger.info({ motivo, pendencias: pendencias.length }, 'radar: tick');
     await this.agendar();
-    return { executadoEm: status.ultimaExecucao ?? '', pendencias, digestEnviado };
+    return { executadoEm: status.ultimaExecucao ?? '', pendencias };
   }
 
   /** Varre os diretórios de chat (grupos e DMs) e monta as entradas do core. */
@@ -169,7 +133,10 @@ export class Radar {
         nome: this.resolverNome(slug, ultima.nome),
         ultimaMsg: { fromMe: ultima.fromMe, timestampMs: ultima.timestampMs },
         lastActivityMs: lastActivityS !== null ? lastActivityS * 1000 : null,
-        muted: Boolean(muted[slug]),
+        // Só a chave da linha: para a principal ela É o slug puro (legado intacto);
+        // cair para o slug puro nas demais vazaria o mute da principal para o
+        // mesmo slug na outra linha.
+        muted: Boolean(muted[chaveDaConversa(slug, this.deps.linhaId)]),
       });
     }
     return out;
@@ -191,7 +158,8 @@ export class Radar {
 
   private async lerMuted(): Promise<Record<string, boolean>> {
     try {
-      const raw = JSON.parse(await readFile(join(this.deps.dataDir, '.triage.json'), 'utf8')) as {
+      const caminho = this.deps.triageFile ?? join(this.deps.dataDir, '.triage.json');
+      const raw = JSON.parse(await readFile(caminho, 'utf8')) as {
         muted?: Record<string, boolean>;
       };
       return raw.muted ?? {};

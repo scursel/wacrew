@@ -2,6 +2,7 @@ import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DATA_DIR } from '../paths';
 import { writeJsonAtomic } from '../json-store';
+import { escolherProximoRoundRobin } from './disponibilidade';
 
 export const DONO = '@dono';
 export interface Atribuicao {
@@ -23,7 +24,8 @@ export type EventoAtribuicao =
   | { tipo: 'soltar'; por: string }
   | { tipo: 'departamento'; por: string; departamento: string | null }
   | { tipo: 'sugestao'; departamento: string | null; viuAte?: string }
-  | { tipo: 'resolver'; por: string };
+  | { tipo: 'resolver'; por: string }
+  | { tipo: 'reabrir'; por: string };
 
 export interface RegistroEventoAtribuicao {
   ts: string;
@@ -51,6 +53,10 @@ export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao,
       break;
     case 'soltar': atual.responsavel = null; atual.desde = null; break;
     case 'resolver': atual.responsavel = null; atual.desde = null; atual.resolvidoEm = agoraIso; break;
+    // Reabrir é o inverso do resolver: sem ressuscitar responsável, mas o atendimento
+    // volta a ser o mesmo — sem o carimbo antigo, a IA não reclassifica por "resolver
+    // depois do que leu" quem acabou de ser reaberto à mão.
+    case 'reabrir': delete atual.resolvidoEm; break;
     // Tirar o departamento na mão também é escolha manual: a IA não volta a preencher.
     case 'departamento': atual.departamento = ev.departamento; atual.origemDepartamento = 'manual'; break;
     case 'sugestao':
@@ -79,13 +85,77 @@ async function lerStrict(): Promise<Atribuicoes> {
 export async function lerAtribuicoes(): Promise<Atribuicoes> { try { return await lerStrict(); } catch { return {}; } }
 let fila: Promise<unknown> = Promise.resolve();
 function serializar<T>(fn: () => Promise<T>): Promise<T> { const passo = fila.then(fn); fila = passo.catch(() => {}); return passo; }
-export function registrar(slug: string, ev: EventoAtribuicao): Promise<Atribuicao> {
+async function gravarEstado(estado: Atribuicoes, slug: string, ev: EventoAtribuicao, ts: string): Promise<void> {
+  await writeJsonAtomic(arquivo(), estado);
+  await appendFile(join(DATA_DIR, '.equipe', 'atribuicoes.jsonl'), `${JSON.stringify({ ts, slug, ...ev })}\n`);
+}
+
+export interface ResultadoRegistro {
+  atribuicao: Atribuicao;
+  /** false quando o evento não mudou nada (assumir/responder com responsável vigente). */
+  aplicou: boolean;
+  /** true quando não aplicou porque outra pessoa já é a responsável. */
+  conflito: boolean;
+}
+
+/**
+ * Registra dentro da fila serializada e diz se aplicou. "Assumir"/"responder" com
+ * responsável vigente é no-op de verdade: não reescreve o estado nem suja o histórico —
+ * quem chamou usa `aplicou`/`conflito` para não disparar efeitos (autônomo, webhook)
+ * cima de uma atribuição que não aconteceu.
+ */
+export function registrarComResultado(slug: string, ev: EventoAtribuicao): Promise<ResultadoRegistro> {
   return serializar(async () => {
     const ts = new Date().toISOString();
-    const estado = aplicar(await lerStrict(), slug, ev, ts);
-    await writeJsonAtomic(arquivo(), estado);
-    await appendFile(join(DATA_DIR, '.equipe', 'atribuicoes.jsonl'), `${JSON.stringify({ ts, slug, ...ev })}\n`);
-    return estado[slug]!;
+    const estado = await lerStrict();
+    const proximo = aplicar(estado, slug, ev, ts);
+    if (proximo === estado) {
+      const atual: Atribuicao = estado[slug] ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
+      const conflito =
+        (ev.tipo === 'assumir' || ev.tipo === 'responder') && atual.responsavel !== null && atual.responsavel !== ev.por;
+      return { atribuicao: atual, aplicou: false, conflito };
+    }
+    await gravarEstado(proximo, slug, ev, ts);
+    return { atribuicao: proximo[slug]!, aplicou: true, conflito: false };
+  });
+}
+
+export async function registrar(slug: string, ev: EventoAtribuicao): Promise<Atribuicao> {
+  return (await registrarComResultado(slug, ev)).atribuicao;
+}
+
+export interface ResultadoRoundRobin {
+  atribuicao: Atribuicao;
+  aplicou: boolean;
+  escolhido: string | null;
+}
+
+/**
+ * Round-robin na mesma operação serializada dos outros registros: checar "sem
+ * responsável" e delegar ao próximo acontecem sem intervalo para outra atribuição
+ * entrar no meio e ser roubada pela delegação. Sem responsável livre ou sem ninguém
+ * elegível, não avança o cursor e devolve `aplicou: false`.
+ */
+export function atribuirRoundRobinSeLivre(
+  slug: string,
+  por: string,
+  departamentoId: string,
+  membros: string[],
+  /** Resumo da passagem gravado no evento (F8); ausente = comportamento anterior. */
+  resumo?: string,
+): Promise<ResultadoRoundRobin> {
+  return serializar(async () => {
+    const estado = await lerStrict();
+    const atual = estado[slug];
+    if (atual?.responsavel) return { atribuicao: atual, aplicou: false, escolhido: null };
+    const escolhido = await escolherProximoRoundRobin(departamentoId, membros);
+    const base: Atribuicao = atual ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
+    if (!escolhido) return { atribuicao: base, aplicou: false, escolhido: null };
+    const ts = new Date().toISOString();
+    const ev: EventoAtribuicao = { tipo: 'delegar', por, para: escolhido, ...(resumo ? { resumo } : {}) };
+    const proximo = aplicar(estado, slug, ev, ts);
+    await gravarEstado(proximo, slug, ev, ts);
+    return { atribuicao: proximo[slug]!, aplicou: true, escolhido };
   });
 }
 export function liberarLogin(login: string): Promise<void> {

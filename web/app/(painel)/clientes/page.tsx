@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import { buildClientes } from "@/lib/clientes";
 import { readKanban } from "@/lib/kanban-store";
 import { ClientesView } from "./ClientesView";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Clientes" };
 
 export default async function ClientesPage() {
   const [linhas, kanban] = await Promise.all([buildClientes(), readKanban()]);

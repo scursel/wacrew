@@ -45,7 +45,7 @@ A chatbot does not fix that. Canned answers read like a robot, clients notice, a
 - **It moves like a person.** Read receipt, typing, pauses between bubbles, and it stops if the client writes again or you answer from your phone.
 - **You stay in charge.** Confirm mode is the default: nothing goes out without your OK. If a client asks whether it is AI, it does not lie; it stops and hands the chat back to you.
 
-![A client conversation in WACrew: AI replies delivered in bubbles, with the client's contract, people and notes on the side](docs/screenshots/caixa-conversa.webp)
+![A client conversation in WACrew: AI replies delivered in bubbles, with the client's people, notes and budgets on the side](docs/screenshots/caixa-conversa.webp)
 
 **The engine that makes it read like a person:**
 
@@ -64,8 +64,8 @@ A chatbot does not fix that. Canned answers read like a robot, clients notice, a
 | | |
 |---|---|
 | **Inbox.** Read and reply to customer messages, with AI assistance available per chat. | ![Today view: who is waiting, AI activity, signals and today's calendar](docs/screenshots/hoje.webp) **Today.** Who is waiting and for how long, what the AI is doing, signals and today's agenda. |
-| ![Dashboard with message volume, first-reply time and who replied](docs/screenshots/dashboard.webp) **Dashboard.** Volume, first-reply time, who answered, busiest clients and deliveries per month. | ![Clients kanban board with waiting time, tags and last message](docs/screenshots/clientes-quadro.webp) **Clients.** Table and board views with contract, deliveries and waiting time per client. |
-| **2D office.** One desk per project. When a client writes, the desk turns red right away, with sound. | ![Weekly Google Calendar view inside the panel](docs/screenshots/agenda.webp) **Calendar.** Your Google Calendar inside the panel, editable by you or by the AI. |
+| ![Dashboard with message volume, first-reply time and who replied](docs/screenshots/dashboard.webp) **Dashboard.** Volume, first-reply time, who answered and busiest clients. | ![Clients kanban board with waiting time, tags and last message](docs/screenshots/clientes-quadro.webp) **Clients.** Table and board views with waiting time, tags and last message per client. |
+| **2D office.** One desk per client. When a client writes, the desk turns red right away, with sound. | ![Weekly Google Calendar view inside the panel](docs/screenshots/agenda.webp) **Calendar.** Your Google Calendar inside the panel, editable by you or by the AI. |
 
 More screens in [`docs/screenshots/`](docs/screenshots): team access, notifications, project links, settings and the command palette.
 
@@ -109,7 +109,8 @@ docker compose up -d
 **Without compose.** The same image runs with plain Docker. The named volume keeps the WhatsApp session and data when the container is recreated:
 
 ```bash
-docker run -d --name wacrew --restart unless-stopped \
+docker run -d --name wacrew --restart unless-stopped --init \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   -p 3000:3000 \
   -v wacrew-data:/data \
   -e NODE_ENV=production -e PORT=3000 \
@@ -166,7 +167,7 @@ claude mcp add wacrew -e WAC_CLOUD_URL=https://work.example.com \
 | Read | `listar_grupos`, `ler_mensagens`, `buscar`, `listar_contatos`, `caixa_de_entrada`, `novidades`, `resumo_do_dia`, `ler_notas`, `estado_triagem` |
 | Media | `transcrever`, `ver_imagem`, `ver_video`, `assistir_video`, `ler_documento` |
 | Reply | `preparar_resposta`, `revisar_texto`, `responder`, `responder_midia`, `editar_mensagem`, `reagir`, `status_envio`, `cancelar_envio`, `gerar_voz` |
-| Triage and CRM | `marcar_resolvido`, `silenciar_grupo`, `anotar`, `etiquetar`, `alertar_chat`, `definir_modo`, `definir_contrato`, `registrar_feature`, `dashboard`, `editar_perfil` |
+| Triage and CRM | `marcar_resolvido`, `silenciar_grupo`, `anotar`, `etiquetar`, `alertar_chat`, `definir_modo`, `editar_perfil` |
 | Calendar | `agenda_ver`, `agenda_marcar`, `agenda_editar`, `agenda_apagar` |
 
 Highlights:

@@ -95,9 +95,8 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
   return valor;
 }
 
-/** O Painel do período, com as entregas registradas (o arquivo é lido a cada pedido). */
+/** O Painel do período. */
 export async function painelAtual(periodo: Periodo): Promise<Painel> {
   const conversas = await conversasDoAtendimento();
-  const features: never[] = [];
-  return montarPainel(conversas, features, Date.now(), periodo);
+  return montarPainel(conversas, Date.now(), periodo);
 }

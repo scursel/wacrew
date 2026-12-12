@@ -22,7 +22,7 @@ const ESTADOS: Record<Conn, { selo: string; curto: string; badge: "ok" | "accent
   close: { selo: "Desconectado", curto: "desconectado", badge: "danger", tom: "danger" },
   logged_out: { selo: "Sessão encerrada", curto: "sessão caiu", badge: "danger", tom: "danger" },
   unknown: { selo: "Sem estado", curto: "sem estado", badge: "neutral" },
-  offline: { selo: "Coletor offline", curto: "offline", badge: "danger", tom: "danger" },
+  offline: { selo: "WhatsApp offline", curto: "offline", badge: "danger", tom: "danger" },
 };
 
 function explicacao(conn: Conn, status: CollectorStatus | null): ReactNode {
@@ -31,7 +31,7 @@ function explicacao(conn: Conn, status: CollectorStatus | null): ReactNode {
       const n = status?.watchedCount ?? 0;
       return (
         <>
-          WhatsApp Web conectado e monitorando <span className="font-mono tabular-nums text-fg">{n}</span>{" "}
+          WhatsApp Web conectado e acompanhando <span className="font-mono tabular-nums text-fg">{n}</span>{" "}
           {n === 1 ? "grupo" : "grupos"} além das conversas diretas.
         </>
       );
@@ -39,13 +39,13 @@ function explicacao(conn: Conn, status: CollectorStatus | null): ReactNode {
     case "connecting":
       return "Conectando ao WhatsApp… Se demorar mais de alguns segundos, clique em Reconectar agora ou gere um novo QR.";
     case "close":
-      return "A conexão com o WhatsApp Web caiu. O coletor tenta reconectar sozinho, mas você pode forçar agora pelos botões abaixo.";
+      return "A conexão com o WhatsApp Web caiu. Tentamos reconectar sozinhos; se demorar, use Reconectar agora abaixo.";
     case "logged_out":
       return "A sessão foi encerrada no celular. Um QR novo deve aparecer aqui em instantes — se não aparecer, clique em Gerar novo QR.";
     case "unknown":
-      return "O coletor ainda não informou o estado da conexão. Tente Reconectar agora.";
+      return "Ainda não sabemos o estado da conexão. Tente Reconectar agora.";
     case "offline":
-      return "O serviço coletor do WhatsApp não está respondendo no servidor. Se estiver na nuvem (Coolify), reinicie o serviço; rodando local, inicie com npm run dev.";
+      return "O WhatsApp não está respondendo no servidor agora. Tente Reconectar agora; se continuar, reinicie o serviço do painel.";
     default:
       return null;
   }
@@ -201,12 +201,12 @@ export function ConexaoCard({ aoResumir }: { aoResumir: AoResumir }) {
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <span className="text-[12.5px] text-fg-faint">
             {carregando
-              ? "Verificando estado do coletor…"
+              ? "Verificando o WhatsApp…"
               : status?.lastInboundAt
                 ? `Última mensagem recebida ${haQuanto(status.lastInboundAt)}${status.updatedAt ? ` · atualizado ${haQuanto(status.updatedAt)}` : ""}`
                 : status?.updatedAt
                   ? `Atualizado ${haQuanto(status.updatedAt)}`
-                  : "Verificando estado do coletor…"}
+                  : "Verificando o WhatsApp…"}
           </span>
           {!carregando && conn !== "offline" && (
             <div className="flex flex-wrap items-center gap-2">

@@ -20,14 +20,6 @@ import { writeJsonAtomic } from './json-store';
 import { safeDataPath } from './paths';
 
 type LinksMap = Record<string, { repoPath?: string; github?: string; cliente?: string }>;
-const SEM_CONTRATO: ClienteLinha['contrato'] = {
-  estado: 'sem',
-  inicio: null,
-  fim: null,
-  valorMensal: null,
-  limiteMensagens: null,
-  nota: '',
-};
 import type { PresenceView } from './presence';
 import type { SlaBand } from './sla';
 import { readTriage, type TriageState } from './triage';
@@ -137,19 +129,7 @@ export interface ClienteEscritorio extends ClienteLinha {
   resolvido?: boolean;
   zonaAutocenter?: ZonaAutocenter;
   visivelAutocenter?: boolean;
-  /** Se o projeto está em desenvolvimento ativo (deve ocupar uma mesa no escritório) */
-  emDesenvolvimento: boolean;
-  /** Nome amigável do projeto/cliente vindo do links.json */
-  projetoNome: string | null;
-  /** Nome da pasta do repositório vinculado */
-  repoNome: string | null;
-  /** Repositório GitHub (owner/repo) se vinculado */
-  github: string | null;
-  /** Marcado manualmente pelo operador para ocupar mesa */
-  fixadoMesa: boolean;
-  /** Marcado manualmente pelo operador como fora de desenvolvimento (mesa vazia) */
-  ocultoMesa: boolean;
-  /** Contatos do grupo e DMs individuais monitoradas vinculadas ao projeto */
+  /** Contatos do grupo e DMs individuais acompanhadas vinculadas ao cliente */
   contatosVinculados: ContatoProjetoEscritorio[];
   /** Quantidade de DMs vinculadas que estão aguardando resposta fora do grupo */
   dmsAguardando: number;
@@ -232,17 +212,9 @@ export async function lerCatalogoEscritorio(): Promise<CatalogoEscritorio> {
   }
 }
 
-function contratoTerminadoPeloNome(nome: string): boolean {
-  const m = nome.match(/TERMINA\s+EM\s+(\d{2})\/(\d{2})\/(\d{4})/i);
-  if (!m) return false;
-  const [, dd, mm, yyyy] = m;
-  const fimMs = Date.parse(`${yyyy}-${mm}-${dd}T23:59:59-03:00`);
-  return !Number.isNaN(fimMs) && Date.now() > fimMs;
-}
-
 export interface EstadoEscritorioPayload {
   clientes: ClienteEscritorio[];
-  /** Universo de atendimento do tema Autocenter (independente de `emDesenvolvimento`) */
+  /** Universo de atendimento do Autocenter (conversas acompanhadas e DMs) */
   clientesAutocenter: ClienteEscritorio[];
   presencas: Record<string, PresenceView>;
   autonomo: Record<string, boolean>;
@@ -398,13 +370,10 @@ interface ContextoMontagemEscritorio {
   assentos: ClienteAssentosConfig;
   agora: number;
   catalogo: CatalogoEscritorio;
-  fixadosSet: Set<string>;
-  ocultosSet: Set<string>;
 }
 
 function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio): ClienteEscritorio {
-  const { links, dashBySlug, caixaBySlug, summaryBySlug, triage, assentos, agora, catalogo, fixadosSet, ocultosSet } =
-    c;
+  const { links, dashBySlug, caixaBySlug, summaryBySlug, triage, assentos, agora, catalogo } = c;
   const link = links[slug];
   const extra = catalogo.projetosExtras[slug];
   const dashLinha = dashBySlug.get(slug);
@@ -412,7 +381,6 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
   const summary = summaryBySlug.get(slug);
 
   const tipo = tipoDoSlug(slug);
-  const temVinculoProjeto = Boolean(link || extra);
   const repoNome = link?.repoPath ? basename(link.repoPath) : (extra?.repo ?? null);
 
   const nomeOriginal =
@@ -424,7 +392,6 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     slug;
 
   const nomeExibicao = catalogo.nomesCurtos[slug] ?? nomeOriginal;
-  const projetoNome = link?.cliente || extra?.cliente || null;
 
   const esperando = caixaItem?.esperando ?? null;
   const aguardando = esperando !== null;
@@ -435,22 +402,6 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
 
   const ultimaTimestamp = caixaItem?.ultima?.quando ?? summary?.lastTimestamp ?? null;
   const ultimaPreview = esperando?.previa ?? caixaItem?.ultima?.previa ?? summary?.lastPreview ?? null;
-
-  const fixadoMesa = fixadosSet.has(slug);
-  const ocultoMesa = ocultosSet.has(slug);
-
-  const contratoEncerrado =
-    contratoTerminadoPeloNome(nomeOriginal) ||
-    dashLinha?.contrato?.estado === 'encerrado' ||
-    dashLinha?.contrato?.estado === 'pausado';
-
-  const emDesenvolvimento = ocultoMesa
-    ? false
-    : fixadoMesa
-      ? true
-      : !contratoEncerrado &&
-        temVinculoProjeto &&
-        (msgs30d > 0 || msgsCliente30d > 0 || aguardando);
 
   const atividadeBase = Math.max(0, msgsCliente30d);
   const atividade30d = new Array(30).fill(0).map((_, idx) =>
@@ -475,6 +426,7 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     tipo,
     orcamentos: 0,
     ultimoOrcamento: null,
+    veiculo: null,
     avatarPath: summary?.avatarPath ?? null,
     ultimaPreview,
     ultimaTimestamp,
@@ -491,20 +443,7 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     waitingLabel: esperando?.ha ?? null,
     atividade30d,
     msgsCliente30d,
-    contrato: dashLinha?.contrato ?? SEM_CONTRATO,
-    limite: dashLinha?.contrato?.limiteMensagens ?? null,
-    entregas30d: dashLinha?.features30d ?? 0,
-    entregasTotal: dashLinha?.featuresTotal ?? 0,
-    msgsPorEntrega: dashLinha?.msgsPorFeature30d ?? null,
-    valorPorEntrega: dashLinha?.valorPorFeature ?? null,
-    sinais: dashLinha?.sinais ?? [],
     equipe: [],
-    emDesenvolvimento,
-    projetoNome,
-    repoNome,
-    github: link?.github ?? null,
-    fixadoMesa,
-    ocultoMesa,
     contatosVinculados,
     dmsAguardando,
   };
@@ -588,7 +527,6 @@ export function montarClientesAutocenter(
 ): ClienteEscritorio[] {
   const ignorar = new Set(catalogo.ignorar);
   const fixadosSet = new Set(assentos.fixados ?? []);
-  const ocultosSet = new Set(assentos.ocultos ?? []);
 
   const dashBySlug = new Map<string, LinhaDashboard>((dash.linhas ?? []).map((l) => [l.slug, l]));
   const caixaBySlug = new Map((caixa.itens ?? []).map((i) => [i.grupo, i]));
@@ -611,8 +549,6 @@ export function montarClientesAutocenter(
     assentos,
     agora,
     catalogo,
-    fixadosSet,
-    ocultosSet,
   };
 
   const allSlugsArr = [...allSlugs];
@@ -701,7 +637,6 @@ function montarCardsEscritorio(
 ): EstadoEscritorioPayload {
   const ignorar = new Set(catalogo.ignorar);
   const fixadosSet = new Set(assentos.fixados ?? []);
-  const ocultosSet = new Set(assentos.ocultos ?? []);
 
   const dashBySlug = new Map<string, LinhaDashboard>(
     (dash.linhas ?? []).map((l) => [l.slug, l]),
@@ -735,8 +670,6 @@ function montarCardsEscritorio(
     assentos,
     agora,
     catalogo,
-    fixadosSet,
-    ocultosSet,
   };
 
   const cards: ClienteEscritorio[] = [];

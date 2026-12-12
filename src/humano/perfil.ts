@@ -124,6 +124,37 @@ export function ultimaDoCliente(
   return null;
 }
 
+const userDe = (jid: string | undefined): string => (jid ?? '').split('@')[0]?.split(':')[0] ?? '';
+
+/**
+ * Em grupo, quem esta resposta atende: o autor da mensagem citada (`citar`) ou,
+ * sem citação, o último cliente que falou. Lista vazia = ninguém identificado.
+ */
+export function alvosDaResposta(
+  msgs: MsgHistorico[],
+  equipe: Set<string> = new Set(),
+  citar?: string,
+): string[] {
+  if (citar) {
+    const citada = msgs.find((m) => m.id === citar);
+    const user = citada && !citada.fromMe ? userDe(citada.sender) : '';
+    if (user && !equipe.has(user)) return [user];
+  }
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i] as MsgHistorico;
+    if (m.fromMe) continue;
+    const user = userDe(m.sender);
+    if (user && !equipe.has(user)) return [user];
+  }
+  return [];
+}
+
+/** Só a conversa com os alvos: o que a conta mandou e o que eles mandaram. */
+export function conversaCom(msgs: MsgHistorico[], alvos: string[]): MsgHistorico[] {
+  const set = new Set(alvos);
+  return msgs.filter((m) => m.fromMe || set.has(userDe(m.sender)));
+}
+
 /** Mensagens do cliente desde a última resposta da conta: o que ainda falta assistir/ler. */
 export function pendentesDoCliente(
   msgs: MsgHistorico[],

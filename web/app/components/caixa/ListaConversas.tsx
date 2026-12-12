@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
 import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila, vistaSalva } from "@/lib/caixa";
+import { ErroAtribuicao, erroDaRespostaAtribuicao } from "@/lib/equipe/erro-atribuicao";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
 import { Button, Segmentado, Select, cn, Icone } from "../ui";
@@ -287,17 +288,23 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ slug, acao: "resolver" }),
             });
-            if (!res.ok) throw new Error(slug);
+            // A causa do servidor (não só o slug) para o aviso em massa poder mostrá-la.
+            const erroResposta = erroDaRespostaAtribuicao(res.status, await res.json().catch(() => null));
+            if (erroResposta) throw erroResposta;
             return slug;
           }),
         );
         const falhas = slugs.filter((_, i) => resultados[i]?.status === "rejected");
         if (falhas.length > 0) {
           setSelecionadas(new Set(falhas));
+          const detalhe = resultados
+            .map((r) => (r.status === "rejected" && r.reason instanceof ErroAtribuicao ? r.reason.message : ""))
+            .find(Boolean);
           setBulkErro(
-            falhas.length === slugs.length
+            (falhas.length === slugs.length
               ? "Não foi possível resolver as conversas selecionadas. Tente de novo."
-              : `Não foi possível resolver ${falhas.length} de ${slugs.length} conversas. Elas continuam selecionadas.`,
+              : `Não foi possível resolver ${falhas.length} de ${slugs.length} conversas. Elas continuam selecionadas.`) +
+              (detalhe ? ` (${detalhe})` : ""),
           );
           await buscarFila();
           return;
@@ -312,7 +319,13 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           }),
         });
         if (!res.ok) {
-          setBulkErro("Não foi possível aplicar a ação em massa. Tente de novo.");
+          const d = (await res.json().catch(() => null)) as { error?: unknown } | null;
+          const detalhe = typeof d?.error === "string" && d.error.trim() ? d.error : null;
+          setBulkErro(
+            detalhe
+              ? `Não foi possível aplicar a ação em massa: ${detalhe}`
+              : "Não foi possível aplicar a ação em massa. Tente de novo.",
+          );
           return;
         }
       }

@@ -5,7 +5,6 @@ export type IdSecao =
   | "grupos"
   | "sincronizacao"
   | "notificacoes"
-  | "radar"
   | "modelos"
   | "transcricao"
   | "respostas"
@@ -22,20 +21,32 @@ export interface Resumo {
 export type AoResumir = (id: IdSecao, resumo: Resumo) => void;
 
 /** Ordem da página. A navegação agrupa por `grupo`, na ordem em que os grupos aparecem. */
-/** `href` leva para outra tela em vez de rolar até o card (a Gestão de grupos tem página própria). */
-export const SECOES: Array<{ id: IdSecao; rotulo: string; grupo: string; icone: NomeIcone; href?: string }> = [
+/** `href` leva para outra tela em vez de rolar até o card. */
+/** `avancado`: seção técnica recolhida na tela (Modelos de IA, Transcrição, Webhooks). */
+export const SECOES: Array<{
+  id: IdSecao;
+  rotulo: string;
+  grupo: string;
+  icone: NomeIcone;
+  href?: string;
+  avancado?: boolean;
+}> = [
   { id: "conexao", rotulo: "Conexão", grupo: "WhatsApp", icone: "phone" },
-  { id: "grupos", rotulo: "Gestão de grupos", grupo: "WhatsApp", icone: "users", href: "/config/grupos" },
+  { id: "grupos", rotulo: "Conversas acompanhadas", grupo: "WhatsApp", icone: "users", href: "/config/grupos" },
   { id: "notificacoes", rotulo: "Alertas do painel", grupo: "Notificações", icone: "bell" },
-  { id: "radar", rotulo: "Radar", grupo: "Notificações", icone: "alert" },
-  { id: "modelos", rotulo: "Modelos de IA", grupo: "Inteligência Artificial", icone: "spark" },
-  { id: "transcricao", rotulo: "Transcrição", grupo: "Inteligência Artificial", icone: "mic" },
   { id: "respostas", rotulo: "Respostas prontas", grupo: "Atendimento", icone: "chat" },
-  { id: "expediente", rotulo: "Horário comercial", grupo: "Atendimento", icone: "clock" },
-  { id: "webhooks", rotulo: "Webhooks", grupo: "Integrações", icone: "link" },
+  { id: "expediente", rotulo: "Horário de atendimento", grupo: "Atendimento", icone: "clock" },
+  { id: "modelos", rotulo: "Modelos de IA", grupo: "Avançado", icone: "spark", avancado: true },
+  { id: "transcricao", rotulo: "Transcrição", grupo: "Avançado", icone: "mic", avancado: true },
+  { id: "webhooks", rotulo: "Webhooks", grupo: "Avançado", icone: "link", avancado: true },
 ];
 
-/** Seções que mudaram para a tela de Gestão de grupos: links antigos (/config#time) seguem para lá. */
+/** Seções técnicas que moram dentro do bloco recolhido "Avançado". */
+export const SECOES_AVANCADAS: ReadonlySet<IdSecao> = new Set(
+  SECOES.filter((s) => s.avancado).map((s) => s.id),
+);
+
+/** Seções que mudaram para a tela de conversas acompanhadas: links antigos (/config#time) seguem para lá. */
 export const MOVIDAS_PARA_GRUPOS: ReadonlySet<string> = new Set(["time", "sincronizacao"]);
 
 /** Margem de rolagem dos cards: abaixo da barra parada no topo (e da faixa de seções no celular). */

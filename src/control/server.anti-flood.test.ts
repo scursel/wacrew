@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -5,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AntiFlood } from '../app/anti-flood.js';
 import type { WhatsAppGateway } from '../core/ports.js';
+import type { FilaEnvio } from '../humano/fila.js';
 import { BaileysGateway } from '../whatsapp/gateway.js';
 import { startControlServer } from './server.js';
 
@@ -200,5 +202,46 @@ describe('anti-flood na API de controle', () => {
     const depois = new AntiFlood({ dataDir, selfJid: () => SELF, sendText: gw.sendText.bind(gw) });
     expect(depois.verificar({ jid: GRUPO, regime: 'automacao' }).ok).toBe(false);
     await depois.flush();
+  });
+});
+
+describe('anti-flood: ticket que não enviou nada devolve a vaga', () => {
+  async function subirComFila(gw: WhatsAppGateway, anti: AntiFlood, fila: EventEmitter) {
+    server = startControlServer(
+      gw,
+      0,
+      [],
+      undefined,
+      undefined,
+      fila as unknown as FilaEnvio,
+      anti,
+    );
+    await new Promise<void>((r) => server?.once('listening', () => r()));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  it('interrompido com 0 balões não conta para o ritmo do grupo', async () => {
+    const { gw } = gatewayFalso();
+    const anti = new AntiFlood({ dataDir, selfJid: () => SELF, sendText: gw.sendText.bind(gw) });
+    const fila = new EventEmitter();
+    const base = await subirComFila(gw, anti, fila);
+    anti.registrar({ jid: GRUPO, regime: 'automacao', citou: false, ticket: 't1' });
+    fila.emit('entrega', { id: 't1', jid: GRUPO, estado: 'interrompido', enviados: 0 });
+    const r = await enviar(base, { jid: GRUPO, text: 'resposta de novo' });
+    expect(r.status).toBe(200);
+    await anti.flush();
+  });
+
+  it('interrompido depois de algum balão sair continua contando', async () => {
+    const { gw } = gatewayFalso();
+    const anti = new AntiFlood({ dataDir, selfJid: () => SELF, sendText: gw.sendText.bind(gw) });
+    const fila = new EventEmitter();
+    const base = await subirComFila(gw, anti, fila);
+    anti.registrar({ jid: GRUPO, regime: 'automacao', citou: false, ticket: 't2' });
+    fila.emit('entrega', { id: 't2', jid: GRUPO, estado: 'interrompido', enviados: 1 });
+    const r = await enviar(base, { jid: GRUPO, text: 'resposta de novo' });
+    expect(r.status).toBe(429);
+    expect(await r.json()).toMatchObject({ anti_flood: { regra: 'intervalo' } });
+    await anti.flush();
   });
 });

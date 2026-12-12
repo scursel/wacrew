@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PERFIL_DEFAULT } from './baloes';
 import {
+  alvosDaResposta,
   calcularPerfil,
+  conversaCom,
   elegivelParaPerfil,
   lerHistorico,
   loadPerfilEnvio,
@@ -180,5 +182,41 @@ describe('loadPerfilEnvio — cache', () => {
     const msgs = await lerHistorico(dataDir, slug);
     expect(msgs[0]?.sender).toBe(dm);
     expect(ultimaDoCliente(msgs, new Set(['5511000000009']))).toBeNull();
+  });
+});
+
+describe('alvosDaResposta / conversaCom', () => {
+  const A = '5511000000002@s.whatsapp.net';
+  const B = '5511000000003@s.whatsapp.net';
+  const de = (id: string, sender: string, s: number): MsgHistorico => ({
+    id,
+    fromMe: false,
+    type: 'text',
+    text: id,
+    timestamp: iso(s),
+    sender,
+  });
+  const msgs: MsgHistorico[] = [de('a1', A, 0), de('b1', B, 10), de('b2', B, 20)];
+
+  it('citar aponta o autor da mensagem citada', () => {
+    expect(alvosDaResposta(msgs, new Set(), 'a1')).toEqual(['5511000000002']);
+  });
+
+  it('sem citar (ou citando mensagem própria/desconhecida), o último cliente que falou', () => {
+    expect(alvosDaResposta(msgs)).toEqual(['5511000000003']);
+    expect(alvosDaResposta(msgs, new Set(), 'nao-existe')).toEqual(['5511000000003']);
+    expect(alvosDaResposta([...msgs, minha(30, 'ok', 'celular')], new Set(), undefined)).toEqual([
+      '5511000000003',
+    ]);
+  });
+
+  it('pula a equipe; sem cliente nenhum, lista vazia', () => {
+    expect(alvosDaResposta(msgs, new Set(['5511000000003']))).toEqual(['5511000000002']);
+    expect(alvosDaResposta([minha(0, 'oi', 'celular')])).toEqual([]);
+  });
+
+  it('conversaCom mantém só o que a conta e os alvos mandaram', () => {
+    const conv = conversaCom([...msgs, minha(30, 'ok', 'celular')], ['5511000000002']);
+    expect(conv.map((m) => m.id ?? m.text)).toEqual(['a1', 'ok']);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { casaBusca, casaMensagemBusca, normalizarBusca } from './busca';
+import { casaBusca, casaMensagemBusca, filtrarPorBusca, normalizarBusca } from './busca';
 
 describe('normalizarBusca', () => {
   it('tira acento e caixa', () => {
@@ -45,5 +45,12 @@ describe('casaMensagemBusca', () => {
 
   it('não casa quando termo está ausente', () => {
     expect(casaMensagemBusca({ text: 'Bom dia', transcript: null }, 'brasilia')).toBe(false);
+  });
+});
+
+describe('filtrarPorBusca', () => {
+  it('acha "Configurações" digitando sem acento', () => {
+    const itens = [{ label: 'Configurações' }, { label: 'Agenda' }];
+    expect(filtrarPorBusca(itens, 'configuracoes', (i) => i.label)).toEqual([{ label: 'Configurações' }]);
   });
 });

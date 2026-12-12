@@ -6,23 +6,17 @@ import { type ReactNode, useState } from "react";
 import { EditorEtiquetas } from "@/app/components/Etiqueta";
 import { BotaoOrcamento } from "@/app/components/BotaoOrcamento";
 import { useRotas } from "@/app/components/RotasPainel";
-import { AnelEspera, Avatar, Contador, Etiqueta, MedidorUso, MiniBarras, cn } from "@/app/components/ui";
+import { AnelEspera, Avatar, Contador, Etiqueta, MiniBarras, cn } from "@/app/components/ui";
 import type { ClienteLinha } from "@/lib/clientes";
 import { type ColunaId, type DefColuna, classeDaColuna, type EscolhaColunas } from "@/lib/clientes-colunas";
 import {
   type ChaveOrdem,
   DIAS_ATIVIDADE,
   type Ordem,
-  type TomContrato,
   type TotaisTabela,
-  diaEMes,
-  formatarReais,
-  rotuloDoContrato,
   rotuloUltimaMsg,
 } from "@/lib/clientes-tabela";
 import {
-  IcCalendario,
-  IcCheck,
   IcConversa,
   IcDoc,
   IcEtiqueta,
@@ -39,28 +33,15 @@ import {
 const ICONE: Record<ColunaId | "cliente", ReactNode> = {
   cliente: <IcPessoas className="h-3.5 w-3.5" />,
   tipo: <IcHash className="h-3.5 w-3.5" />,
+  veiculo: <IcDoc className="h-3.5 w-3.5" />,
   orcamentos: <IcDoc className="h-3.5 w-3.5" />,
   etiquetas: <IcEtiqueta className="h-3.5 w-3.5" />,
-  contrato: <IcDoc className="h-3.5 w-3.5" />,
-  uso: <IcGrafico className="h-3.5 w-3.5" />,
   atividade: <IcGrafico className="h-3.5 w-3.5" />,
-  entregas: <IcCheck className="h-3.5 w-3.5" />,
   esperando: <IcRelogio className="h-3.5 w-3.5" />,
   ultima: <IcConversa className="h-3.5 w-3.5" />,
-  renovacao: <IcCalendario className="h-3.5 w-3.5" />,
-  msgsEntrega: <IcGrafico className="h-3.5 w-3.5" />,
-  valorEntrega: <IcDoc className="h-3.5 w-3.5" />,
   equipe: <IcPessoas className="h-3.5 w-3.5" />,
   previa: <IcConversa className="h-3.5 w-3.5" />,
   nota: <IcNota className="h-3.5 w-3.5" />,
-};
-
-const PONTO: Record<TomContrato, string> = {
-  ok: "bg-ok",
-  warn: "bg-warn-mark",
-  danger: "bg-danger",
-  neutro: "bg-fg-mute",
-  mudo: "bg-line-2",
 };
 
 const VAZIO = <span className="text-fg-mute">—</span>;
@@ -96,11 +77,7 @@ export function TabelaClientes({
   /** Mostrado no lugar das linhas quando o filtro não deixa ninguém. */
   vazio: ReactNode;
 }) {
-  const algumLimite = linhas.some((l) => l.limite !== null);
   const rodape: Partial<Record<ColunaId, ReactNode>> = {
-    contrato: totais.somaMensal > 0 ? `soma ${formatarReais(totais.somaMensal)}` : null,
-    uso: algumLimite ? `${totais.acima} acima` : null,
-    entregas: totais.entregas30d,
     esperando: `${totais.esperando} esperando`,
   };
 
@@ -173,7 +150,7 @@ function Cabecalho({
   className,
 }: {
   rotulo: string;
-  /** Nome inteiro da coluna, quando o cabeçalho é encurtado ("Entregas" → "Entregas em 30 dias"). */
+  /** Nome inteiro da coluna, quando o cabeçalho é encurtado. */
   descricao?: string;
   icone: ReactNode;
   chave?: ChaveOrdem;
@@ -289,6 +266,8 @@ function Celula({
   switch (c.id) {
     case "tipo":
       return <td className={classe}>{l.tipo === "dm" ? "DM" : "Grupo"}</td>;
+    case "veiculo":
+      return <td className={cn(classe, "font-mono text-[12.5px]")}>{l.veiculo ?? VAZIO}</td>;
     case "orcamentos":
       return (
         <td className={classe}>
@@ -301,47 +280,15 @@ function Celula({
           <EtiquetasDaLinha slug={l.slug} iniciais={l.etiquetas} conhecidas={conhecidas} />
         </td>
       );
-    case "contrato": {
-      const r = rotuloDoContrato(l.contrato, agoraMs);
-      const valor = formatarReais(l.contrato.valorMensal);
-      return (
-        <td className={classe}>
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className={cn("h-2 w-2 shrink-0 rounded-full", PONTO[r.tom])} />
-            <span className={r.tom === "mudo" ? "text-fg-faint" : r.tom === "danger" ? "text-danger" : "text-fg"}>{r.texto}</span>
-          </span>
-          {valor && <span className="ml-2 font-mono tabular-nums text-fg-faint">{valor}</span>}
-        </td>
-      );
-    }
-    case "uso":
-      return (
-        <td className={classe}>
-          {l.limite === null ? (
-            <span className="text-[12.5px] text-fg-faint">sem limite</span>
-          ) : (
-            <MedidorUso
-              compacto
-              valor={l.msgsCliente30d}
-              limite={l.limite}
-              rotuloAcessivel={`Mensagens de ${l.nome} em 30 dias contra o limite do contrato`}
-              className="w-[132px]"
-            />
-          )}
-        </td>
-      );
     case "atividade":
       return (
         <td className={classe}>
           <MiniBarras
             valores={l.atividade30d}
-            limiteDiario={l.limite ? l.limite / DIAS_ATIVIDADE : undefined}
             rotulo={`Mensagens do cliente nos últimos ${DIAS_ATIVIDADE} dias, por dia: ${l.atividade30d.reduce((a, b) => a + b, 0)} no total`}
           />
         </td>
       );
-    case "entregas":
-      return <td className={cn(classe, "font-mono tabular-nums")}>{l.entregas30d}</td>;
     case "esperando":
       return <td className={classe}>{l.aguardando ? <AnelEspera ms={l.waitingMs} /> : VAZIO}</td>;
     case "ultima":
@@ -356,20 +303,6 @@ function Celula({
             )}
             {rotuloUltimaMsg(l.ultimaTimestamp, agoraMs)}
           </span>
-        </td>
-      );
-    case "renovacao":
-      return <td className={cn(classe, "font-mono tabular-nums text-fg-dim")}>{l.contrato.fim ? diaEMes(l.contrato.fim, agoraMs) : VAZIO}</td>;
-    case "msgsEntrega":
-      return (
-        <td className={cn(classe, "font-mono tabular-nums text-fg-dim")}>
-          {l.msgsPorEntrega === null ? VAZIO : Math.round(l.msgsPorEntrega)}
-        </td>
-      );
-    case "valorEntrega":
-      return (
-        <td className={cn(classe, "font-mono tabular-nums text-fg-dim")}>
-          {l.valorPorEntrega === null ? VAZIO : formatarReais(Math.round(l.valorPorEntrega))}
         </td>
       );
     case "equipe":
