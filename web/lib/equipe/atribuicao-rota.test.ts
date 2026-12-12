@@ -10,6 +10,8 @@ vi.mock('./usuarios', () => ({ acharUsuario: vi.fn() }));
 vi.mock('./departamentos', () => ({ lerDepartamentos: vi.fn() }));
 vi.mock('./atribuicoes', () => ({ DONO: '@dono', registrar: vi.fn() }));
 vi.mock('../triage', () => ({ setAutonomo: vi.fn(), setResolved: vi.fn() }));
+vi.mock('@/lib/notas-internas', () => ({ adicionarNotaInterna: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@/lib/equipe/notificacoes-internas', () => ({ notificarAgente: vi.fn().mockResolvedValue(undefined) }));
 
 import { POST } from '../../app/api/atendimento/atribuicao/route';
 import { atendenteDoPedido } from './acesso';
@@ -19,6 +21,8 @@ import { contatosDeIdentidade, slugsExistentes } from './identidade';
 import { canonicoGlobal, quemAtendeDoPedido } from './quem';
 import { acharUsuario } from './usuarios';
 import { setAutonomo, setResolved } from '../triage';
+import { adicionarNotaInterna } from '@/lib/notas-internas';
+import { notificarAgente } from '@/lib/equipe/notificacoes-internas';
 
 const telefone = 'dm-5511999999999';
 const lid = 'dm-123456789012345';
@@ -59,11 +63,36 @@ describe('rota de atribuição', () => {
 
   it('valida responsável ativo e departamento antes de delegar', async () => {
     vi.mocked(acharUsuario).mockResolvedValue(null);
-    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'ausente' }))).status).toBe(400);
+    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'ausente', resumo: 'x' }))).status).toBe(400);
     expect((await POST(pedido({ slug: lid, acao: 'departamento', departamento: 'inexistente' }))).status).toBe(400);
     expect(registrar).not.toHaveBeenCalled();
-    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: '@dono', departamento: 'suporte' }))).status).toBe(200);
-    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: '@dono', departamento: 'suporte' });
+    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: '@dono', departamento: 'suporte', resumo: 'Cliente quer pneu.' }))).status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: '@dono', resumo: 'Cliente quer pneu.', departamento: 'suporte' });
+  });
+
+  it('delegar sem resumo exige confirmação explícita (F8)', async () => {
+    vi.mocked(acharUsuario).mockResolvedValue({ login: 'bia', nome: 'Bia', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null } as never);
+    const semResumo = await POST(pedido({ slug: lid, acao: 'delegar', para: 'bia' }));
+    expect(semResumo.status).toBe(400);
+    expect(await semResumo.clone().json()).toMatchObject({ error: expect.stringContaining('Delegar sem resumo') });
+    expect(registrar).not.toHaveBeenCalled();
+
+    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'bia', confirmadoSemResumo: true }))).status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: 'bia' });
+  });
+
+  it('resumo e motivo vão para o evento, a nota interna e a notificação', async () => {
+    vi.mocked(acharUsuario).mockResolvedValue({ login: 'bia', nome: 'Bia', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null } as never);
+    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'bia', resumo: 'Só Oficina.', motivo: 'precisa de pneu' }))).status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: 'bia', resumo: 'Só Oficina.', motivo: 'precisa de pneu' });
+    expect(adicionarNotaInterna).toHaveBeenCalledWith(lid, expect.objectContaining({ texto: '[Delegação · precisa de pneu] Só Oficina.' }));
+    expect(notificarAgente).toHaveBeenCalledWith(expect.objectContaining({ para: 'bia', texto: 'Delegou conversa (precisa de pneu): Só Oficina.' }));
+  });
+
+  it('nota legada vale como resumo da passagem', async () => {
+    vi.mocked(acharUsuario).mockResolvedValue({ login: 'bia', nome: 'Bia', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null } as never);
+    expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'bia', nota: 'ver legado' }))).status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: 'bia', resumo: 'ver legado' });
   });
 
   it('recusa atendente sem acesso ao chat e slug inválido ou inexistente', async () => {

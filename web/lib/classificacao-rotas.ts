@@ -43,6 +43,7 @@ export const CLASSIFICACAO: Record<string, 'dono' | 'atendimento' | 'publico'> =
   'api/atendimento/push/route.ts': 'atendimento',
   'api/atendimento/reagir/route.ts': 'atendimento',
   'api/atendimento/respostas-prontas/route.ts': 'atendimento',
+  'api/atendimento/resumo-passagem/route.ts': 'atendimento',
   'api/atendimento/status/route.ts': 'atendimento',
   'api/atendimento/transcrever/route.ts': 'atendimento',
   'api/atendimento/visto/route.ts': 'atendimento',

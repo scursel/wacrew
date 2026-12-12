@@ -7,7 +7,16 @@ import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { escolherProximoRoundRobin } from '@/lib/equipe/disponibilidade';
 import { contatosDeIdentidade, slugsExistentes } from '@/lib/equipe/identidade';
 import { notificarAgente } from '@/lib/equipe/notificacoes-internas';
-import { canonicoGlobal, quemAtendeDoPedido } from '@/lib/equipe/quem';
+import { chaveCanonicoDaConversa } from '@/lib/equipe/chave-conversa';
+import { quemAtendeDoPedido } from '@/lib/equipe/quem';
+import {
+  erroDelegacaoSemResumo,
+  motivoEfetivoDelegacao,
+  resumoEfetivoDelegacao,
+  resumoRoundRobin,
+  textoNotaDelegacao,
+  textoNotificacaoDelegacao,
+} from '@/lib/equipe/resumo-passagem';
 import { acharUsuario, lerUsuarios } from '@/lib/equipe/usuarios';
 import { adicionarNotaInterna } from '@/lib/notas-internas';
 import { setAutonomo, setResolved } from '@/lib/triage';
@@ -24,7 +33,7 @@ export async function GET(req: Request) {
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, 'não encontrado');
     if (quem.papel === 'atendente') exigirChat(await atendenteDoPedido(), slug);
-    const canonico = (await canonicoGlobal())(slug);
+    const canonico = await chaveCanonicoDaConversa(slug);
     const [raw, usuarios, deptos, nomeDono] = await Promise.all([
       lerHistoricoAtribuicoes(canonico),
       lerUsuarios(),
@@ -55,13 +64,21 @@ export async function POST(req: Request) {
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, 'não encontrado');
     if (quem.papel === 'atendente') exigirChat(await atendenteDoPedido(), slug);
-    const { acao, para, departamento, nota } = body;
+    const { acao, para, departamento, nota, resumo, motivo, confirmadoSemResumo } = body;
     const deptos = await lerDepartamentos();
     const depObj = typeof departamento === 'string' ? deptos.find((d) => d.id === departamento) : undefined;
     if (departamento !== undefined && departamento !== null && (typeof departamento !== 'string' || !depObj)) {
       throw new ErroHttp(400, 'departamento inválido');
     }
     const notaLimpa = typeof nota === 'string' && nota.trim() ? nota.trim() : undefined;
+    // Resumo da passagem (F8): `resumo` estruturado; a `nota` legada vale como ponte.
+    const resumoLimpo = resumoEfetivoDelegacao({
+      resumo: typeof resumo === 'string' ? resumo : undefined,
+      nota: notaLimpa,
+    });
+    const motivoLimpo = motivoEfetivoDelegacao({
+      motivo: typeof motivo === 'string' ? motivo : undefined,
+    });
     let evento: EventoAtribuicao;
     switch (acao) {
       case 'reabrir': {
@@ -74,16 +91,25 @@ export async function POST(req: Request) {
       case 'resolver':
         evento = { tipo: acao, por: quem.id };
         break;
-      case 'delegar':
+      case 'delegar': {
         if (typeof para !== 'string' || (para !== DONO && !(await acharUsuario(para))?.ativo)) throw new ErroHttp(400, 'responsável inválido');
+        // Sem resumo só com confirmação explícita: quem recebe não pode ter de reler tudo.
+        const erroResumo = erroDelegacaoSemResumo({
+          resumo: resumoLimpo,
+          motivo: motivoLimpo,
+          confirmadoSemResumo: confirmadoSemResumo === true,
+        });
+        if (erroResumo) throw new ErroHttp(400, erroResumo);
         evento = {
           tipo: 'delegar',
           por: quem.id,
           para,
           ...(departamento !== undefined ? { departamento: departamento as string | null } : {}),
-          ...(notaLimpa ? { nota: notaLimpa } : {}),
+          ...(resumoLimpo ? { resumo: resumoLimpo } : {}),
+          ...(motivoLimpo ? { motivo: motivoLimpo } : {}),
         };
         break;
+      }
       case 'departamento':
         if (departamento === undefined) throw new ErroHttp(400, 'departamento inválido');
         evento = { tipo: 'departamento', por: quem.id, departamento: departamento as string | null };
@@ -91,7 +117,7 @@ export async function POST(req: Request) {
       default:
         throw new ErroHttp(400, 'ação inválida');
     }
-    const canonico = (await canonicoGlobal())(slug);
+    const canonico = await chaveCanonicoDaConversa(slug);
     if (acao === 'resolver') {
       const contatos = await contatosDeIdentidade();
       const agora = new Date().toISOString();
@@ -103,8 +129,9 @@ export async function POST(req: Request) {
     }
     let atribuicao = await registrar(canonico, evento);
     if (acao === 'delegar' && typeof para === 'string') {
-      if (notaLimpa) {
-        await adicionarNotaInterna(slug, { autor: quem.id, autorNome: quem.nome, texto: `[Delegação] ${notaLimpa}` }).catch(() => {});
+      const textoNota = textoNotaDelegacao({ resumo: resumoLimpo, motivo: motivoLimpo });
+      if (textoNota) {
+        await adicionarNotaInterna(slug, { autor: quem.id, autorNome: quem.nome, texto: textoNota }).catch(() => {});
       }
       if (para !== quem.id) {
         await notificarAgente({
@@ -113,7 +140,7 @@ export async function POST(req: Request) {
           slug,
           de: quem.id,
           deNome: quem.nome,
-          texto: notaLimpa ? `Delegou conversa: ${notaLimpa}` : 'Delegou uma conversa para você',
+          texto: textoNotificacaoDelegacao({ resumo: resumoLimpo, motivo: motivoLimpo }),
         }).catch(() => {});
       }
     }
@@ -122,7 +149,12 @@ export async function POST(req: Request) {
       if (!atual?.responsavel) {
         const escolhido = await escolherProximoRoundRobin(depObj.id, depObj.membros);
         if (escolhido) {
-          atribuicao = await registrar(canonico, { tipo: 'delegar', por: quem.id, para: escolhido });
+          atribuicao = await registrar(canonico, {
+            tipo: 'delegar',
+            por: quem.id,
+            para: escolhido,
+            resumo: resumoRoundRobin(depObj.nome),
+          });
           await notificarAgente({
             para: escolhido,
             tipo: 'delegacao',
