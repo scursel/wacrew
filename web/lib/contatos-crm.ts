@@ -172,10 +172,11 @@ export async function salvarContatoCrm(
  * um mínimo com o id principal informado.
  */
 export async function salvarVeiculosDoContato(
-  input: { ids: string[]; id: string; nome?: string; telefone?: string; veiculos: unknown },
+  input: { ids: string[]; id: string; nome?: string; telefone?: string; veiculos: unknown; removerId?: string },
   dataDir = DATA_DIR,
 ): Promise<ContatoCrm> {
   const veiculos = sanitizarVeiculos(input.veiculos);
+  const removerId = input.removerId?.trim() || undefined;
   const idPrincipal = input.id.trim();
   if (!idPrincipal) throw new Error('id obrigatório');
   const candidatos = [...new Set(input.ids.map((x) => x.trim()).filter(Boolean))];
@@ -184,6 +185,11 @@ export async function salvarVeiculosDoContato(
     if (!todos || typeof todos !== 'object' || Array.isArray(todos)) throw new Error('CRM inválido');
     const idExistente = candidatos.find((c) => todos[c]) ?? idPrincipal;
     const existente = todos[idExistente];
+    // Com removerId, filtra sobre a lista ATUAL dentro desta escrita atômica —
+    // a lista que a rota leu antes pode estar velha (edição simultânea do dono).
+    const veiculosFinais = removerId
+      ? sanitizarVeiculos((existente?.veiculos ?? []).filter((v) => v.id !== removerId))
+      : veiculos;
     limpo = {
       id: idExistente,
       nome: existente?.nome || input.nome?.trim() || idExistente,
@@ -194,7 +200,7 @@ export async function salvarVeiculosDoContato(
       ...(existente?.notas ? { notas: existente.notas } : {}),
       ...(existente?.etiquetas ? { etiquetas: existente.etiquetas } : {}),
       ...(existente?.camposCustom ? { camposCustom: existente.camposCustom } : {}),
-      ...(veiculos.length > 0 ? { veiculos } : {}),
+      ...(veiculosFinais.length > 0 ? { veiculos: veiculosFinais } : {}),
       ...(existente?.bloqueado !== undefined ? { bloqueado: existente.bloqueado } : {}),
       atualizadoEm: new Date().toISOString(),
     };
