@@ -20,6 +20,7 @@ const registro = {
   DATA_DIR: process.env.DATA_DIR || '',
   GROUPS_CONFIG: process.env.GROUPS_CONFIG || '',
   CONTROL_PORT: process.env.CONTROL_PORT || '',
+  WAC_CONTROL_PORT: process.env.WAC_CONTROL_PORT || '',
   WAC_LINHA_ID: process.env.WAC_LINHA_ID || '',
   PAIR_NUMBER: process.env.PAIR_NUMBER || '',
 };
@@ -41,6 +42,7 @@ interface Inicio {
   DATA_DIR: string;
   GROUPS_CONFIG: string;
   CONTROL_PORT: string;
+  WAC_CONTROL_PORT: string;
   WAC_LINHA_ID: string;
   PAIR_NUMBER: string;
 }
@@ -250,20 +252,24 @@ describe('supervisor — 1 linha sem registro (como hoje)', () => {
 describe('supervisor — registro com 2 linhas', () => {
   it('cada coletor recebe AUTH_DIR/DATA_DIR/CONTROL_PORT/GROUPS_CONFIG da sua linha', async () => {
     escreverRegistro(registroDuasLinhas());
-    // PAIR_NUMBER global: só a padrão pode herdá-lo (as demais pareiam pela UI)
-    subir({ WAC_DATA_DIR: dataDir, PAIR_NUMBER: '5511999999999' }); // sem AUTH_DIR/DATA_DIR de coletor: vale o registro
+    // PAIR_NUMBER global: só a padrão pode herdá-lo (as demais pareiam pela UI).
+    // WAC_CONTROL_PORT global (4310, como no compose) NÃO pode vazar: ele tem
+    // precedência sobre CONTROL_PORT no coletor e colidiria todas as linhas na 4310.
+    subir({ WAC_DATA_DIR: dataDir, PAIR_NUMBER: '5511999999999', WAC_CONTROL_PORT: '4310' }); // sem AUTH_DIR/DATA_DIR de coletor: vale o registro
     const principal = await esperarInicio('principal');
     expect(principal.PAIR_NUMBER).toBe('5511999999999');
     expect(principal.DATA_DIR).toBe(dataDir);
     expect(principal.AUTH_DIR).toBe(join(raiz, 'auth'));
     expect(principal.GROUPS_CONFIG).toBe(join(raiz, 'groups.config.json'));
     expect(principal.CONTROL_PORT).toBe('4310');
+    expect(principal.WAC_CONTROL_PORT).toBe('4310');
 
     const oficina = await esperarInicio('oficina');
     expect(oficina.DATA_DIR).toBe(join(dataDir, 'linhas', 'oficina'));
     expect(oficina.AUTH_DIR).toBe(join(raiz, 'auth', 'oficina'));
     expect(oficina.GROUPS_CONFIG).toBe(join(raiz, 'groups-oficina.config.json'));
     expect(oficina.CONTROL_PORT).toBe('4311');
+    expect(oficina.WAC_CONTROL_PORT).toBe('4311');
     expect(oficina.WAC_LINHA_ID).toBe('oficina');
     expect(oficina.PAIR_NUMBER).toBe('');
   }, 20000);

@@ -250,26 +250,57 @@ export function planoAtual(env = process.env) {
 
 // ---------- lock de instância única ----------
 
-/** Lock exclusivo por arquivo com detecção de dono morto (pid). Devolve a liberação. */
+/** Início do processo (jiffies desde o boot, campo 22 do /proc/<pid>/stat); '' se ilegível. */
+function inicioDe(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const fim = stat.lastIndexOf(')');
+    return stat.slice(fim + 2).split(' ')[19] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** Lock exclusivo por arquivo com detecção de dono morto (pid + início). Devolve a liberação. */
 export function adquirirLock(arquivo) {
   mkdirSync(dirname(arquivo), { recursive: true });
+  const meuToken = `${process.pid} ${inicioDe(process.pid)}`;
   for (let tentativa = 0; tentativa < 2; tentativa += 1) {
     try {
       const fd = openSync(arquivo, 'wx');
-      writeFileSync(fd, `${process.pid}\n`);
+      writeFileSync(fd, `${meuToken}\n`);
       closeSync(fd);
       return () => {
         try {
-          if (readFileSync(arquivo, 'utf8').trim() === String(process.pid)) unlinkSync(arquivo);
+          if (readFileSync(arquivo, 'utf8').trim() === meuToken.trim()) unlinkSync(arquivo);
         } catch { /* já saiu */ }
       };
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
       let dono = NaN;
-      try { dono = Number(readFileSync(arquivo, 'utf8').trim()); } catch { /* dono sumiu */ }
+      let inicioDono = '';
+      try {
+        const [p, ini] = readFileSync(arquivo, 'utf8').trim().split(/\s+/);
+        dono = Number(p);
+        inicioDono = ini ?? '';
+      } catch { /* dono sumiu */ }
       let vivo = false;
-      if (Number.isInteger(dono) && dono > 0) {
+      // O lock sobrevive ao volume entre VIDAS do container, e a sequência de boot
+      // é determinística: o supervisor novo pode receber o MESMO pid do anterior
+      // (achado no smoke: pid 7 nas duas vidas — o kill(0) acertava ele mesmo).
+      // Dono vivo de verdade = outro pid, vivo, cmdline de supervisor e, quando o
+      // lock grava o início, o mesmo processo (starttime confere).
+      if (Number.isInteger(dono) && dono > 0 && dono !== process.pid) {
         try { process.kill(dono, 0); vivo = true; } catch { vivo = false; }
+        if (vivo) {
+          try {
+            const cmdline = readFileSync(`/proc/${dono}/cmdline`, 'utf8');
+            vivo = cmdline.includes('supervisor.mjs');
+          } catch { /* sem /proc legível: vale o kill 0 */ }
+        }
+        if (vivo && inicioDono) {
+          vivo = inicioDe(dono) === inicioDono;
+        }
       }
       if (vivo) {
         throw new Error(`já existe um supervisor para ${dirname(arquivo)} (pid ${dono}) — lock em ${arquivo}`);
@@ -365,7 +396,11 @@ export function main() {
     // toda linha — e conectar o mesmo número duas vezes derruba a sessão.
     // Só a linha padrão mantém o pareamento headless por env; as demais
     // nascem para QR/pareamento pela UI da linha (fatia 8).
-    if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
+if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
+    // WAC_CONTROL_PORT do ambiente (4310 no compose) tem precedência sobre
+    // CONTROL_PORT na resolução do coletor — sem espelhar, toda linha herdaria
+    // a porta da principal e colidiria (EADDRINUSE em loop no smoke).
+    if (spec.env.CONTROL_PORT) envFilho.WAC_CONTROL_PORT = spec.env.CONTROL_PORT;
     const child = spawn(bin, args, {
       cwd: RAIZ_REPO,
       env: envFilho,

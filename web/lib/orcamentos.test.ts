@@ -21,7 +21,7 @@ const msg = (p: Partial<MsgOrcamento>): MsgOrcamento => ({
   ...p,
 });
 
-const vazio = (): StoreOrcamentos => ({ manual: {}, removidos: {}, visao: {} });
+const vazio = (): StoreOrcamentos => ({ manual: {}, removidos: {}, visao: {}, registros: {}, config: {} });
 
 describe('ehOrcamentoPorTexto', () => {
   it('reconhece o PDF do sistema pelo nome', () => {
