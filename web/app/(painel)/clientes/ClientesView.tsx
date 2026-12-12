@@ -1,8 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Button, CabecalhoPagina, EmptyState, Segmentado } from "@/app/components/ui";
+import { SeloLinha } from "@/app/components/caixa/SeloLinha";
+import { useRotas } from "@/app/components/RotasPainel";
+import { AnelEspera, Avatar, Button, CabecalhoPagina, Contador, EmptyState, Etiqueta, Segmentado, cn } from "@/app/components/ui";
 import type { ClienteLinha } from "@/lib/clientes";
 import { type ColunaId, type EscolhaColunas, alternarColuna, colunasDoHtml } from "@/lib/clientes-colunas";
 import {
@@ -12,6 +15,7 @@ import {
   ehTrabalho,
   filtrarLinhas,
   ordenarLinhas,
+  rotuloUltimaMsg,
   totaisDaTabela,
 } from "@/lib/clientes-tabela";
 import type { KanbanState } from "@/lib/kanban";
@@ -55,6 +59,7 @@ function gravar(chave: string, valor: string | null) {
 /** Tabela e Quadro dos clientes, com os filtros, a ordem e as colunas guardados no navegador. */
 export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha[]; kanban: KanbanState; agoraMs: number }) {
   const router = useRouter();
+  const rotas = useRotas();
   const [modo, setModo] = useState<Modo>("tabela");
   const [contexto, setContexto] = useState<Contexto>("trabalho");
   const [filtros, setFiltros] = useState<FiltrosExtras>(SEM_FILTRO);
@@ -227,17 +232,62 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
       />
       {metricas && <MetricasResumo />}
       {modo === "tabela" ? (
-        <TabelaClientes
-          linhas={visiveis}
-          colunas={colunasDoHtml(escolha)}
-          escolha={escolha}
-          ordem={ordem}
-          aoOrdenar={ordenarPor}
-          totais={totaisDaTabela(visiveis)}
-          conhecidas={conhecidas}
-          agoraMs={agoraMs}
-          vazio={vazio}
-        />
+        <>
+          <div className="flex min-h-0 flex-1 flex-col max-[860px]:hidden">
+            <TabelaClientes
+              linhas={visiveis}
+              colunas={colunasDoHtml(escolha)}
+              escolha={escolha}
+              ordem={ordem}
+              aoOrdenar={ordenarPor}
+              totais={totaisDaTabela(visiveis)}
+              conhecidas={conhecidas}
+              agoraMs={agoraMs}
+              vazio={vazio}
+            />
+          </div>
+          {/* No celular a tabela larga (1080px) empilha em cartões, sem rolagem horizontal. */}
+          <div className="hidden flex-1 overflow-y-auto bg-bg max-[860px]:block">
+            {visiveis.length === 0 ? (
+              vazio
+            ) : (
+              <ul className="flex flex-col gap-2 p-3">
+                {visiveis.map((l) => (
+                  <li key={l.slug}>
+                    <Link
+                      href={rotas.chat(l.slug)}
+                      className={cn(
+                        "flex min-h-[64px] flex-col gap-1 rounded-card border border-line bg-surface p-3.5 [box-shadow:var(--shadow-card)]",
+                        l.silenciado && "opacity-60",
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Avatar nome={l.nome} tipo={l.tipo} fotoUrl={l.avatarPath ? rotas.midia(l.avatarPath) : null} tamanho="sm" />
+                        <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{l.nome}</span>
+                        {l.linhaRotulo && <SeloLinha rotulo={l.linhaRotulo} cor={l.linhaCor} />}
+                        <Contador n={l.naoLidas} destaque={!l.silenciado} />
+                        {l.aguardando && <AnelEspera ms={l.waitingMs} />}
+                      </span>
+                      {l.veiculo && <span className="font-mono text-[12px] font-medium text-fg-dim">{l.veiculo}</span>}
+                      {l.etiquetas.length > 0 && (
+                        <span className="flex flex-wrap gap-1">
+                          {l.etiquetas.slice(0, 3).map((e) => (
+                            <Etiqueta key={e} nome={e} tamanho="sm" />
+                          ))}
+                          {l.etiquetas.length > 3 && <span className="text-[11px] text-fg-faint">+{l.etiquetas.length - 3}</span>}
+                        </span>
+                      )}
+                      <span className="flex items-baseline justify-between gap-2 text-[12px] text-fg-faint">
+                        <span className="min-w-0 truncate">{l.ultimaPreview ?? ""}</span>
+                        <span className="shrink-0 font-mono tabular-nums">{rotuloUltimaMsg(l.ultimaTimestamp, agoraMs)}</span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
       ) : visiveis.length === 0 ? (
         <div className="flex-1 bg-bg">{vazio}</div>
       ) : (

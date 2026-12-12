@@ -213,7 +213,7 @@ export function DashboardView({
       {sla.length > 0 && (
         <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px]">
+            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px] max-[860px]:min-w-0 max-[860px]:text-[12px]">
               <thead>
                 <tr>
                   {["Departamento", "Meta", "Respostas", "Dentro da meta", "Estouradas"].map((h, i) => (
@@ -221,8 +221,8 @@ export function DashboardView({
                       key={h}
                       scope="col"
                       className={cn(
-                        "h-[34px] whitespace-nowrap border-b border-line bg-surface-2 px-3.5 text-[12px] font-medium text-fg-dim",
-                        i === 0 ? "text-left first:pl-5" : "text-right last:pr-5",
+                        "h-[34px] whitespace-nowrap border-b border-line bg-surface-2 px-3.5 text-[12px] font-medium text-fg-dim max-[860px]:whitespace-normal max-[860px]:px-2",
+                        i === 0 ? "text-left first:pl-5 max-[860px]:first:pl-3" : "text-right last:pr-5 max-[860px]:last:pr-3",
                       )}
                     >
                       {h}
@@ -233,16 +233,16 @@ export function DashboardView({
               <tbody>
                 {sla.map((l) => (
                   <tr key={l.id} className="group/linha hover:[&>td]:bg-surface-2">
-                    <td className="h-11 border-b border-line px-3.5 pl-5 font-medium text-fg group-last/linha:border-b-0">{l.nome}</td>
-                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                    <td className="h-11 border-b border-line px-3.5 pl-5 font-medium text-fg group-last/linha:border-b-0 max-[860px]:px-2 max-[860px]:pl-3">{l.nome}</td>
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0 max-[860px]:px-2">
                       {l.metaMin !== null ? `${l.metaMin} min` : "sem meta definida"}
                     </td>
-                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0 max-[860px]:px-2">
                       {numero.format(l.total)}
                     </td>
                     <td
                       className={cn(
-                        "h-11 border-b border-line px-3.5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        "h-11 border-b border-line px-3.5 text-right font-mono tabular-nums group-last/linha:border-b-0 max-[860px]:px-2",
                         l.pct !== null && l.pct < 80 ? "text-danger" : "text-fg-dim",
                       )}
                     >
@@ -250,7 +250,7 @@ export function DashboardView({
                     </td>
                     <td
                       className={cn(
-                        "h-11 border-b border-line px-3.5 pr-5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        "h-11 border-b border-line px-3.5 pr-5 text-right font-mono tabular-nums group-last/linha:border-b-0 max-[860px]:px-2 max-[860px]:pr-3",
                         l.estouradas > 0 ? "text-danger" : "text-fg-dim",
                       )}
                     >
@@ -273,7 +273,7 @@ export function DashboardView({
         rodape={<span className="font-mono tabular-nums">gerado em {instanteLongo(dados.geradoEm)}</span>}
       >
         <div className="overflow-x-auto border-t border-line">
-          <table className="w-full min-w-[480px] border-separate border-spacing-0 text-[13px]">
+          <table className="w-full min-w-[480px] border-separate border-spacing-0 text-[13px] max-[860px]:min-w-0">
             <thead>
               <tr>
                 {COLUNAS.map((c) => {
