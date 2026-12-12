@@ -20,7 +20,9 @@ describe('POST /jobs — guarda de linha', () => {
     dir = await mkdtemp(join(tmpdir(), 'wac-jobs-linha-'));
     const store = new JobsStore(dir);
     await store.carregar();
-    server = startControlServer({} as never, 0, [dir], undefined, undefined, undefined, undefined, { store });
+    server = startControlServer({} as never, 0, [dir], undefined, undefined, undefined, undefined, {
+      store,
+    });
     await new Promise<void>((r) => server.once('listening', () => r()));
     const { port } = server.address() as AddressInfo;
     base = `http://127.0.0.1:${port}`;
@@ -40,8 +42,11 @@ describe('POST /jobs — guarda de linha', () => {
 
   it('chave da Oficina num coletor padrão → 409 legível', async () => {
     const res = await criar({
-      tipo: 'followup-orcamento', chave: 'oficina--dm-5511', slug: 'dm-5511',
-      jid: '5511@s.whatsapp.net', texto: 'follow-up',
+      tipo: 'followup-orcamento',
+      chave: 'oficina--dm-5511',
+      slug: 'dm-5511',
+      jid: '5511@s.whatsapp.net',
+      texto: 'follow-up',
     });
     expect(res.status).toBe(409);
     expect(((await res.json()) as { error: string }).error).toMatch(/oficina/);
@@ -49,16 +54,22 @@ describe('POST /jobs — guarda de linha', () => {
 
   it('slug puro na padrão continua criando (1 linha byte-idêntica)', async () => {
     const res = await criar({
-      tipo: 'followup-orcamento', slug: 'dm-5511',
-      jid: '5511@s.whatsapp.net', texto: 'follow-up',
+      tipo: 'followup-orcamento',
+      slug: 'dm-5511',
+      jid: '5511@s.whatsapp.net',
+      texto: 'follow-up',
     });
     expect(res.status).toBe(200);
   });
 
   it('linha declarada divergente → 409', async () => {
     const res = await criar({
-      tipo: 'csat', chave: 'dm-5511', slug: 'dm-5511', linha: 'oficina',
-      jid: '5511@s.whatsapp.net', texto: 'avalie',
+      tipo: 'csat',
+      chave: 'dm-5511',
+      slug: 'dm-5511',
+      linha: 'oficina',
+      jid: '5511@s.whatsapp.net',
+      texto: 'avalie',
     });
     expect(res.status).toBe(409);
   });

@@ -50,7 +50,11 @@ type EnvBruto = z.infer<typeof EnvSchema>;
 
 export type Env = Omit<
   EnvBruto,
-  'WAC_CONTROL_PORT' | 'CONTROL_PORT' | 'WAC_LINHA_ID' | 'WAC_LINHA_PADRAO_ID' | 'CONTROL_ALLOWED_DIRS'
+  | 'WAC_CONTROL_PORT'
+  | 'CONTROL_PORT'
+  | 'WAC_LINHA_ID'
+  | 'WAC_LINHA_PADRAO_ID'
+  | 'CONTROL_ALLOWED_DIRS'
 > & {
   /** Porta resolvida: WAC_CONTROL_PORT, senão CONTROL_PORT, senão 4310. */
   CONTROL_PORT: number;
@@ -63,7 +67,14 @@ export type Env = Omit<
 };
 
 const bruto = EnvSchema.parse(process.env);
-const { WAC_CONTROL_PORT, CONTROL_PORT, WAC_LINHA_ID, WAC_LINHA_PADRAO_ID, CONTROL_ALLOWED_DIRS, ...resto } = bruto;
+const {
+  WAC_CONTROL_PORT,
+  CONTROL_PORT,
+  WAC_LINHA_ID,
+  WAC_LINHA_PADRAO_ID,
+  CONTROL_ALLOWED_DIRS,
+  ...resto
+} = bruto;
 
 /** Config carregada e validada uma única vez no boot. */
 export const env: Env = {
