@@ -10,6 +10,8 @@ export interface EventoAuditoriaView {
   para?: string | null;
   departamento?: string | null;
   nota?: string;
+  resumo?: string;
+  motivo?: string;
   porNome: string | null;
   paraNome: string | null;
   departamentoNome: string | null;
@@ -26,7 +28,9 @@ export function textoEventoAuditoria(e: EventoAuditoriaView): string {
   if (e.tipo === 'reabrir') return `${ator} reabriu a conversa`;
   if (e.tipo === 'delegar') {
     const dest = e.paraNome ?? e.para ?? 'colega';
-    return `${ator} delegou para ${dest}${e.nota ? ` — "${e.nota}"` : ''}`;
+    const resumo = e.resumo ?? e.nota;
+    const motivo = e.motivo ? ` (${e.motivo})` : '';
+    return `${ator} delegou para ${dest}${motivo}${resumo ? ` — "${resumo}"` : ''}`;
   }
   if (e.tipo === 'departamento') {
     return e.departamentoNome ? `${ator} moveu para ${e.departamentoNome}` : `${ator} removeu do departamento`;

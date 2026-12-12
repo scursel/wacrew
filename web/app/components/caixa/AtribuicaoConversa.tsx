@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { RotasPainel } from "@/lib/rotas-painel";
+import { MSG_DELEGAR_SEM_RESUMO } from "@/lib/equipe/resumo-passagem";
 import { checarSessao, useRotas } from "../RotasPainel";
-import { Button, Icone, Select, cn } from "../ui";
+import { BotaoConfirmar, Button, Icone, Select, cn } from "../ui";
+import { SeloPresencaConversa } from "./SeloPresencaConversa";
 
 export interface AtribuicaoConversaProps {
   slug: string;
@@ -25,12 +27,18 @@ export interface AtribuicaoConversaProps {
 
 const ROTA = "/api/atendimento/atribuicao";
 
-/** Corpo do contrato da rota: `{ slug, acao, para?, departamento? }`. */
+/** Corpo do contrato da rota: `{ slug, acao, para?, departamento?, resumo?, motivo? }`. */
 export type CorpoAtribuicao = {
   acao: "assumir" | "soltar" | "resolver" | "reabrir" | "delegar" | "departamento";
   para?: string;
   departamento?: string | null;
   nota?: string;
+  /** Resumo da passagem (F8): o que quem recebe precisa saber sem reler a conversa. */
+  resumo?: string;
+  /** Motivo curto da delegação (F8), opcional. */
+  motivo?: string;
+  /** Só com o gesto explícito de delegar sem resumo (F8). */
+  confirmadoSemResumo?: boolean;
 };
 
 /** Envia uma ação de atribuição. A rota também marca a conversa como resolvida quando a ação é "resolver". */
@@ -44,8 +52,8 @@ export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rot
     }),
     rotas,
   );
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
-  if (!res.ok || !data.ok) throw new Error("falha");
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+  if (!res.ok || !data.ok) throw new Error(data.error ?? "falha");
 }
 
 /**
@@ -71,11 +79,31 @@ export function AtribuicaoConversa({
   const [delegando, setDelegando] = useState(false);
   const [paraDelegar, setParaDelegar] = useState("");
   const [deptoDelegar, setDeptoDelegar] = useState("");
-  const [notaDelegar, setNotaDelegar] = useState("");
+  const [resumoDelegar, setResumoDelegar] = useState("");
+  const [motivoDelegar, setMotivoDelegar] = useState("");
+  /** Quem digitou não tem o texto sobrescrito pelo rascunho que chega depois. */
+  const resumoEditado = useRef(false);
 
   useEffect(() => {
     setDeptoLocal(inicial.departamento ?? "");
   }, [inicial.departamento]);
+
+  // Ao abrir a delegação, pré-preenche o resumo da passagem (F8). Sem resposta
+  // ou com falha, o campo fica vazio e editável — delegar nunca trava por isso.
+  useEffect(() => {
+    if (!delegando) return;
+    let alive = true;
+    resumoEditado.current = false;
+    fetch(`/api/atendimento/resumo-passagem?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { sugestao?: string } | null) => {
+        if (alive && d?.sugestao && !resumoEditado.current) setResumoDelegar(d.sugestao);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [delegando, slug]);
 
   const executar = async (corpo: CorpoAtribuicao) => {
     if (ocupado) return;
@@ -84,15 +112,27 @@ export function AtribuicaoConversa({
     try {
       await enviarAtribuicao(slug, corpo, rotas);
       setDelegando(false);
-      setNotaDelegar("");
+      setResumoDelegar("");
+      setMotivoDelegar("");
       router.refresh();
-    } catch {
-      setErro("Não foi possível salvar. Tente de novo.");
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "";
+      setErro(msg && msg !== "falha" ? msg : "Não foi possível salvar. Tente de novo.");
       setDeptoLocal(inicial.departamento ?? "");
     } finally {
       setOcupado(false);
     }
   };
+
+  const delegar = (confirmadoSemResumo = false) =>
+    executar({
+      acao: "delegar",
+      para: paraDelegar,
+      ...(deptoDelegar ? { departamento: deptoDelegar } : {}),
+      ...(resumoDelegar.trim() ? { resumo: resumoDelegar.trim() } : {}),
+      ...(motivoDelegar.trim() ? { motivo: motivoDelegar.trim() } : {}),
+      ...(confirmadoSemResumo ? { confirmadoSemResumo: true } : {}),
+    });
 
   const meu = inicial.responsavel === eu || assumidoLocal;
   const livre = inicial.responsavel === null && !assumidoLocal;
@@ -146,6 +186,8 @@ export function AtribuicaoConversa({
           {autonomo && <span className="whitespace-nowrap text-id-ia">· IA respondendo</span>}
         </span>
 
+        <SeloPresencaConversa slug={slug} />
+
         <div className="ml-auto flex items-center gap-1.5">
           {meu && (
             <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => void executar({ acao: "soltar" })}>
@@ -172,48 +214,68 @@ export function AtribuicaoConversa({
           onKeyDown={(e) => {
             if (e.key === "Escape") setDelegando(false);
           }}
-          className={cn("flex flex-wrap items-center gap-2 rounded-control border border-line-2 bg-surface-2 p-2")}
+          className={cn("flex flex-col gap-2 rounded-control border border-line-2 bg-surface-2 p-2")}
         >
-          <Select tamanho="sm" aria-label="Delegar para" value={paraDelegar} onChange={(e) => setParaDelegar(e.target.value)}>
-            <option value="">Escolha a pessoa</option>
-            {equipe.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nome}
-              </option>
-            ))}
-          </Select>
-          {departamentos.length > 0 && (
-            <Select tamanho="sm" aria-label="Departamento na delegação" value={deptoDelegar} onChange={(e) => setDeptoDelegar(e.target.value)}>
-              <option value="">Manter o departamento</option>
-              {departamentos.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.nome}
+          <div className="flex flex-wrap items-center gap-2">
+            <Select tamanho="sm" aria-label="Delegar para" value={paraDelegar} onChange={(e) => setParaDelegar(e.target.value)}>
+              <option value="">Escolha a pessoa</option>
+              {equipe.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.nome}
                 </option>
               ))}
             </Select>
-          )}
+            {departamentos.length > 0 && (
+              <Select tamanho="sm" aria-label="Departamento na delegação" value={deptoDelegar} onChange={(e) => setDeptoDelegar(e.target.value)}>
+                <option value="">Manter o departamento</option>
+                {departamentos.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.nome}
+                  </option>
+                ))}
+              </Select>
+            )}
+            {resumoDelegar.trim() ? (
+              <Button size="sm" disabled={!paraDelegar || ocupado} onClick={() => void delegar()}>
+                Delegar
+              </Button>
+            ) : (
+              <BotaoConfirmar
+                disabled={!paraDelegar || ocupado}
+                perigo={false}
+                pergunta={MSG_DELEGAR_SEM_RESUMO}
+                confirmar="Delegar sem resumo"
+                aoConfirmar={() => delegar(true)}
+              >
+                Delegar
+              </BotaoConfirmar>
+            )}
+          </div>
+          <div>
+            <label htmlFor="resumo-passagem" className="mb-1 block text-[12px] font-medium text-fg-dim">
+              Resumo da passagem <span className="font-normal text-fg-faint">(quem receber lê isto primeiro)</span>
+            </label>
+            <textarea
+              id="resumo-passagem"
+              rows={3}
+              aria-label="Resumo da passagem para quem vai assumir"
+              value={resumoDelegar}
+              onChange={(e) => {
+                resumoEditado.current = true;
+                setResumoDelegar(e.target.value);
+              }}
+              placeholder="Ex.: Cliente quer pneu 205/55; pendente: passar o preço com a montagem…"
+              className="min-h-[64px] w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+            />
+          </div>
           <input
             type="text"
-            aria-label="Nota interna opcional para quem vai assumir"
-            value={notaDelegar}
-            onChange={(e) => setNotaDelegar(e.target.value)}
-            placeholder="Nota interna opcional para quem vai assumir…"
-            className="min-w-[180px] flex-1 rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+            aria-label="Motivo opcional da delegação"
+            value={motivoDelegar}
+            onChange={(e) => setMotivoDelegar(e.target.value)}
+            placeholder="Motivo (opcional) — ex.: precisa de pneu, só Oficina…"
+            className="min-h-[40px] w-full rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none sm:min-h-0"
           />
-          <Button
-            size="sm"
-            disabled={!paraDelegar || ocupado}
-            onClick={() =>
-              void executar({
-                acao: "delegar",
-                para: paraDelegar,
-                ...(deptoDelegar ? { departamento: deptoDelegar } : {}),
-                ...(notaDelegar.trim() ? { nota: notaDelegar.trim() } : {}),
-              })
-            }
-          >
-            Delegar
-          </Button>
         </div>
       )}
 
