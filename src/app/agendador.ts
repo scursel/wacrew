@@ -87,7 +87,9 @@ export class Agendador {
     }
     // Entre a listagem e aqui, o job pode ter sido dispensado: a transição só
     // sai de `agendada` — dispensado nunca ressuscita para envio.
-    const emAndamento = await this.deps.jobs.transicionar(job.id, ['agendada'], { estado: 'enviando' });
+    const emAndamento = await this.deps.jobs.transicionar(job.id, ['agendada'], {
+      estado: 'enviando',
+    });
     if (!emAndamento) {
       logger.info({ jobId: job.id, tipo: job.tipo }, 'agendador: job já decidido, nada a enviar');
       return;

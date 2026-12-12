@@ -137,7 +137,10 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
     const agendadorLento = new Agendador({
       jobs,
       fila: { enfileirar } as never,
-      rechecar: () => new Promise<string | null>((resolve) => { liberarRecheque = () => resolve(null); }),
+      rechecar: () =>
+        new Promise<string | null>((resolve) => {
+          liberarRecheque = () => resolve(null);
+        }),
       agora: () => agora,
     });
     const tick = agendadorLento.tick();
@@ -146,7 +149,10 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
     liberarRecheque();
     await tick;
     expect(enfileirar).not.toHaveBeenCalled();
-    expect(jobs.buscar(job.id)).toMatchObject({ estado: 'cancelada', motivoCancelamento: 'dispensado' });
+    expect(jobs.buscar(job.id)).toMatchObject({
+      estado: 'cancelada',
+      motivoCancelamento: 'dispensado',
+    });
   });
 
   it('desligado por padrão (sem avisoAtivo): nada é criado, nem fora do horário', async () => {
@@ -226,7 +232,10 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
     await jobs.aprovar(job.id);
     await agendador.tick();
     expect(enfileirar).not.toHaveBeenCalled();
-    expect(jobs.buscar(job.id)).toMatchObject({ estado: 'cancelada', motivoCancelamento: 'janela_expirou' });
+    expect(jobs.buscar(job.id)).toMatchObject({
+      estado: 'cancelada',
+      motivoCancelamento: 'janela_expirou',
+    });
   });
 
   it('recusa do anti-flood reagenda; esgotadas as tentativas a janela volta a aceitar novo aviso', async () => {
@@ -336,8 +345,13 @@ describe('JobsStore', () => {
     const a = new JobsStore(dir, () => agora);
     await a.carregar();
     const j = await a.criar({
-      tipo: 'ausencia', chave: 'c1', slug: 'c1', jid: '5511@s.whatsapp.net', texto: 'oi',
-      executarEm: new Date(agora).toISOString(), estado: 'agendada',
+      tipo: 'ausencia',
+      chave: 'c1',
+      slug: 'c1',
+      jid: '5511@s.whatsapp.net',
+      texto: 'oi',
+      executarEm: new Date(agora).toISOString(),
+      estado: 'agendada',
     });
     await a.dispensar(j.id);
     expect(await a.transicionar(j.id, ['agendada'], { estado: 'enviando' })).toBeNull();
@@ -350,8 +364,13 @@ describe('JobsStore', () => {
     const a = new JobsStore(dir, () => agora);
     await a.carregar();
     const j = await a.criar({
-      tipo: 'ausencia', chave: 'c1', slug: 'c1', jid: '5511@s.whatsapp.net', texto: 'oi',
-      executarEm: new Date(agora).toISOString(), estado: 'agendada',
+      tipo: 'ausencia',
+      chave: 'c1',
+      slug: 'c1',
+      jid: '5511@s.whatsapp.net',
+      texto: 'oi',
+      executarEm: new Date(agora).toISOString(),
+      estado: 'agendada',
     });
     await a.marcar(j.id, { estado: 'enviando' });
     const b = new JobsStore(dir, () => agora);

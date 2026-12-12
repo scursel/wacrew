@@ -157,7 +157,9 @@ export class Ausencia {
       const raw = JSON.parse(await readFile(this.caminhoEquipe(), 'utf8')) as unknown;
       if (!Array.isArray(raw)) return new Set();
       return new Set(
-        raw.filter((x): x is string => typeof x === 'string').map((s) => s.split('@')[0]?.split(':')[0] ?? ''),
+        raw
+          .filter((x): x is string => typeof x === 'string')
+          .map((s) => s.split('@')[0]?.split(':')[0] ?? ''),
       );
     } catch {
       return new Set();
@@ -204,7 +206,10 @@ export class Ausencia {
         : await lerExpediente(this.deps.dataDir);
       // Remetente da equipe em grupo (outra conta, não fromMe): é resposta da
       // equipe — consome a janela em vez de disparar o aviso para o grupo.
-      if (msg.sender && (await this.equipeIds()).has(msg.sender.split('@')[0]?.split(':')[0] ?? '')) {
+      if (
+        msg.sender &&
+        (await this.equipeIds()).has(msg.sender.split('@')[0]?.split(':')[0] ?? '')
+      ) {
         const estadoEquipe = await this.carregar();
         await this.registrarRespostaEquipe(estadoEquipe, msg.slug, cfg);
         await this.persistir();
