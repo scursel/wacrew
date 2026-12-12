@@ -25,10 +25,10 @@ export default async function HojePage() {
           subtitulo={<FraseDoDia esperando={d.esperando.total} />}
           acoes={
             <>
-              <Buscar className="max-[860px]:hidden">
+              <Buscar>
                 <Icone nome="search" />
                 Buscar
-                <Kbd className="ml-0.5">⌘ K</Kbd>
+                <Kbd className="ml-0.5 max-[860px]:hidden">⌘ K</Kbd>
               </Buscar>
               <LinkBotao href="/inbox" variante="tinta">
                 <Icone nome="inbox" />

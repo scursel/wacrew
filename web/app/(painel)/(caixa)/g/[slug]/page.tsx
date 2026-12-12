@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
 import { atribuicaoDaConversaAberta, conversasDaRequisicao, quemOlhaACaixa } from "@/lib/caixa-dados";
@@ -12,6 +13,21 @@ import { readTriage } from "@/lib/triage";
 import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
 export const dynamic = "force-dynamic";
+
+/** Título da aba com o nome da conversa ("Maria Silva · WACrew"): quem troca de aba sabe onde estava. */
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  try {
+    const { canonico } = await resolverIrmaosDm(slug);
+    const groups = await conversasDaRequisicao();
+    const g =
+      groups.find((x) => (x.chave ?? x.slug) === canonico) ?? groups.find((x) => (x.chave ?? x.slug) === slug);
+    if (g?.name) return { title: g.name };
+  } catch {
+    /* nome indisponível: fica o título genérico abaixo */
+  }
+  return { title: "Conversa" };
+}
 
 export default async function GroupPage({
   params,

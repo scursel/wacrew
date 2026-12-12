@@ -57,9 +57,83 @@ export function SemanaGrade({ dias, eventos, hoje, selecionado, aoClicarHorario,
   }, []);
   const { blocos, diaInteiro } = useMemo(() => blocosDaSemana(eventos, dias), [eventos, dias]);
   const porChave = useMemo(() => new Map(eventos.map((e) => [chaveDoEvento(e), e])), [eventos]);
+  // No celular a semana vira lista do dia (sem rolagem horizontal): começa em hoje.
+  const [diaSel, setDiaSel] = useState<string | null>(null);
+  const diaLista = diaSel && dias.includes(diaSel) ? diaSel : dias.includes(hoje) ? hoje : (dias[0] ?? "");
+  const blocosDoDia = blocos.filter((b) => b.dia === diaLista).sort((a, b) => a.topoMin - b.topoMin);
 
   return (
-    <div ref={rolagem} className="min-h-0 min-w-0 overflow-auto bg-surface">
+    <div className="flex min-h-0 flex-col bg-surface">
+      <div className="hidden min-h-0 flex-1 overflow-y-auto max-[860px]:block">
+        <div className="flex gap-1.5 overflow-x-auto border-b border-line p-2" role="group" aria-label="Escolher o dia">
+          {dias.map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={d === diaLista}
+              onClick={() => setDiaSel(d)}
+              className={cn(
+                "inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-medium transition-colors",
+                d === diaLista ? "border-accent bg-accent-soft text-accent" : "border-line text-fg-dim",
+                d === hoje && d !== diaLista && "text-fg",
+              )}
+            >
+              {DIAS_CURTOS[new Date(`${d}T00:00:00Z`).getUTCDay()]} {Number(d.slice(8, 10))}
+              {d === hoje && <span className="sr-only">, hoje</span>}
+            </button>
+          ))}
+        </div>
+        {diaLista === hoje && agoraMin !== null && (
+          <p className="border-b border-line px-4 py-2 text-[12px] text-danger">Agora, {hhmm(agoraMin)}</p>
+        )}
+        {(diaInteiro[diaLista] ?? []).map((ev) => {
+          const sel = selecionado === chaveDoEvento(ev);
+          return (
+            <button
+              key={chaveDoEvento(ev)}
+              type="button"
+              onClick={() => aoClicarEvento(ev)}
+              aria-pressed={sel}
+              className="flex min-h-[52px] w-full items-center gap-2.5 border-b border-line px-4 py-2.5 text-left"
+            >
+              <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ev.cor }} />
+              <span className="w-[72px] shrink-0 font-mono text-[12px] tabular-nums text-fg-dim">Dia todo</span>
+              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-fg">{ev.titulo}</span>
+            </button>
+          );
+        })}
+        {blocosDoDia.map((b) => {
+          const ev = porChave.get(b.chave);
+          if (!ev) return null;
+          const sel = selecionado === b.chave;
+          return (
+            <button
+              key={`${b.chave}|${diaLista}`}
+              type="button"
+              onClick={() => aoClicarEvento(ev)}
+              aria-pressed={sel}
+              className="flex min-h-[52px] w-full items-center gap-2.5 border-b border-line px-4 py-2.5 text-left"
+            >
+              <span aria-hidden className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ev.cor }} />
+              <span className="w-[104px] shrink-0 truncate font-mono text-[12px] tabular-nums text-fg-dim">{b.rotuloHora}</span>
+              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-fg">{ev.titulo}</span>
+            </button>
+          );
+        })}
+        {(diaInteiro[diaLista] ?? []).length === 0 && blocosDoDia.length === 0 && (
+          <div className="px-4 py-10 text-center">
+            <p className="text-[13px] text-fg-faint">Nenhum evento neste dia.</p>
+            <button
+              type="button"
+              onClick={() => aoClicarHorario(diaLista, 9 * 60)}
+              className="mt-3 inline-flex min-h-10 items-center rounded-control border border-line-2 bg-surface px-3 text-[13px] font-medium text-fg"
+            >
+              Marcar neste dia
+            </button>
+          </div>
+        )}
+      </div>
+      <div ref={rolagem} className="min-h-0 min-w-0 flex-1 overflow-auto max-[860px]:hidden">
       <div className="grid min-w-[780px]" style={{ gridTemplateColumns: COLUNAS }}>
         <div className="sticky top-0 z-[3] h-14 border-b border-line bg-surface" />
         {dias.map((d) => {
@@ -181,6 +255,7 @@ export function SemanaGrade({ dias, eventos, hoje, selecionado, aoClicarHorario,
             )}
           </div>
         ))}
+      </div>
       </div>
     </div>
   );

@@ -717,7 +717,7 @@ if (!pedido || sending) return;
                 setModoNota(false);
                 setError(null);
               }}
-              className={`rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+              className={`inline-flex min-h-7 items-center rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-10 ${
                 !modoNota ? "bg-surface-2 text-fg" : "text-fg-faint hover:text-fg"
               }`}
             >
@@ -733,7 +733,7 @@ if (!pedido || sending) return;
                 setEmojiOpen(false);
                 setIaMenuOpen(false);
               }}
-              className={`inline-flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+              className={`inline-flex min-h-7 items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-10 ${
                 modoNota ? "bg-warn-bg text-warn ring-1 ring-warn/35" : "text-fg-faint hover:text-fg"
               }`}
             >
@@ -764,7 +764,7 @@ if (!pedido || sending) return;
                     e.preventDefault();
                     applyPreco(item);
                   }}
-                  className={`flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] ${
+                  className={`flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] max-[860px]:min-h-10 ${
                     idx === pickerIndex ? "bg-accent-soft text-fg" : "hover:bg-surface-2"
                   }`}
                 >
@@ -791,7 +791,7 @@ if (!pedido || sending) return;
                     e.preventDefault();
                     applySlash(item);
                   }}
-                  className={`flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] ${
+                  className={`flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] max-[860px]:min-h-10 ${
                     idx === pickerIndex ? "bg-accent-soft text-fg" : "hover:bg-surface-2"
                   }`}
                 >
@@ -818,7 +818,7 @@ if (!pedido || sending) return;
                     e.preventDefault();
                     applyMention(p);
                   }}
-                  className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] ${
+                  className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] max-[860px]:min-h-10 ${
                     idx === pickerIndex ? "bg-accent-soft text-fg" : "hover:bg-surface-2"
                   }`}
                 >
@@ -835,7 +835,7 @@ if (!pedido || sending) return;
                     e.preventDefault();
                     applyTeamMention(m);
                   }}
-                  className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] ${
+                  className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] max-[860px]:min-h-10 ${
                     idx === pickerIndex ? "bg-warn-bg text-fg" : "hover:bg-surface-2"
                   }`}
                 >
@@ -859,7 +859,7 @@ if (!pedido || sending) return;
               type="button"
               onClick={onCancelReply}
               aria-label="Cancelar resposta"
-              className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg"
+              className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
             >
               <Icone nome="x" tamanho={13} />
             </button>
@@ -898,7 +898,7 @@ if (!pedido || sending) return;
                   type="button"
                   onClick={() => removePending(item.id)}
                   aria-label={`Remover ${item.file.name}`}
-                  className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-danger"
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-danger max-[860px]:h-10 max-[860px]:w-10"
                 >
                   <Icone nome="x" tamanho={13} />
                 </button>
@@ -1071,7 +1071,7 @@ if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteir
                             setIaMenuOpen(false);
                             onPedirResumo();
                           }}
-                          className="flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-fg transition-colors hover:bg-surface-2"
+                          className="flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-fg transition-colors hover:bg-surface-2 max-[860px]:min-h-10"
                         >
                           <Icone nome="doc" tamanho={15} className="mt-0.5 shrink-0 text-id-ia" />
                           <span className="min-w-0">
@@ -1088,7 +1088,7 @@ if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteir
                             setIaMenuOpen(false);
                             onPedirRascunho();
                           }}
-                          className="flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-fg transition-colors hover:bg-surface-2"
+                          className="flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] text-fg transition-colors hover:bg-surface-2 max-[860px]:min-h-10"
                         >
                           <Icone nome="spark" tamanho={15} className="mt-0.5 shrink-0 text-id-ia" />
                           <span className="min-w-0">
@@ -1128,7 +1128,7 @@ if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteir
                   key={em}
                   type="button"
                   onClick={() => insertEmoji(em)}
-                  className="grid h-8 w-8 place-items-center rounded-[6px] text-[17px] hover:bg-elevated"
+                  className="grid h-8 w-8 place-items-center rounded-[6px] text-[17px] hover:bg-elevated max-[860px]:h-10 max-[860px]:w-10"
                 >
                   {em}
                 </button>

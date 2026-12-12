@@ -504,7 +504,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
         onClick={alternarPainel}
         title={naoLidas > 0 ? `Notificações (${naoLidas} ${naoLidas === 1 ? "nova" : "novas"})` : "Notificações"}
         aria-label={naoLidas > 0 ? `Notificações, ${naoLidas} ${naoLidas === 1 ? "não lida" : "não lidas"}` : "Notificações"}
-        className={`relative grid h-[38px] w-[38px] place-items-center rounded-[9px] transition-colors ${
+        className={`relative grid h-[38px] w-[38px] place-items-center rounded-[9px] transition-colors max-[860px]:h-10 max-[860px]:w-10 ${
           aberto
             ? "bg-accent-soft text-accent"
             : "text-fg-faint hover:bg-elevated hover:text-fg"
@@ -538,14 +538,14 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
               <a
                 href="/config#notificacoes"
                 onClick={() => setAberto(false)}
-                className="rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-fg-faint transition-colors hover:bg-elevated hover:text-fg"
+                className="inline-flex min-h-6 items-center rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-fg-faint transition-colors hover:bg-elevated hover:text-fg max-[860px]:min-h-10"
               >
                 Configurar
               </a>
               <button
                 type="button"
                 onClick={marcarTodasComoLidas}
-                className="rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-accent transition-colors hover:bg-accent-soft"
+                className="inline-flex min-h-6 items-center rounded-[6px] px-2 py-1 text-[11.5px] font-medium text-accent transition-colors hover:bg-accent-soft max-[860px]:min-h-10"
               >
                 Ler todas
               </button>
@@ -553,7 +553,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
                 type="button"
                 onClick={() => setAberto(false)}
                 aria-label="Fechar notificações"
-                className="grid h-6 w-6 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg"
+                className="grid h-6 w-6 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
               >
                 <Icone nome="x" tamanho={14} />
               </button>
@@ -577,7 +577,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
                     role="tab"
                     aria-selected={ativa}
                     onClick={() => setAba(t.id)}
-                    className={`rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                    className={`inline-flex min-h-6 items-center rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors max-[860px]:min-h-10 ${
                       ativa
                         ? "bg-surface text-fg shadow-xs"
                         : "text-fg-faint hover:text-fg"
@@ -596,7 +596,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
                 aria-checked={prefs.som}
                 onClick={alternarSom}
                 title={prefs.som ? "Som ligado (clique para silenciar)" : "Som silenciado (clique para ligar)"}
-                className={`flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`flex min-h-6 items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors max-[860px]:min-h-10 ${
                   prefs.som
                     ? "bg-accent-soft text-accent"
                     : "text-fg-faint hover:bg-elevated hover:text-fg"
@@ -614,7 +614,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
                 title={
                   pushIndisponivel ?? "Disparar um aviso do sistema quando chegar mensagem nova"
                 }
-                className={`flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`flex min-h-6 items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors max-[860px]:min-h-10 ${
                   prefs.alertaSistema
                     ? "bg-accent-soft text-accent"
                     : "text-fg-faint hover:bg-elevated hover:text-fg"
@@ -760,7 +760,7 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
             type="button"
             onClick={() => setToast(null)}
             aria-label="Fechar alerta"
-            className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg"
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
           >
             <Icone nome="x" tamanho={14} />
           </button>

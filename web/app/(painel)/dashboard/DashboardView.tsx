@@ -12,11 +12,13 @@ import { rotasPainel } from "@/lib/rotas-painel";
 import { FOCO } from "../_hoje/pecas";
 
 async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug: string, value: string | boolean) {
-  await fetch("/api/triage", {
+  const res = await fetch("/api/triage", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, slug, value }),
   });
+  // fetch não lança em HTTP 500: sem esta checagem a falha era silenciosa na UI otimista.
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 type Coluna = "nome" | "msgs30d";
@@ -68,9 +70,11 @@ export function DashboardView({
   const [ordem, setOrdem] = useState<Ordem>("asc");
   const [todosSinais, setTodosSinais] = useState(false);
   const [listaSinais, setListaSinais] = useState<SinalDoDia[]>(sinais);
+  const [erroSinal, setErroSinal] = useState("");
 
   useEffect(() => {
     setListaSinais(sinais);
+    setErroSinal("");
   }, [sinais]);
 
   // Quem chega pelo "Ver no painel" do Hoje quer a lista inteira.
@@ -79,23 +83,30 @@ export function DashboardView({
   }, []);
 
   async function ignorarSinal(s: SinalDoDia) {
+    const anterior = listaSinais;
     setListaSinais((prev) => prev.filter((item) => item.chave !== s.chave));
+    setErroSinal("");
     try {
       if (s.chave.endsWith("|espera")) {
         await postarTriagem("resolved", s.slug, new Date().toISOString());
       }
       await postarTriagem("ignorarSinal", s.chave, true);
     } catch {
-      // falha silenciosa na UI otimista
+      // Falha nunca silenciosa: o item volta à lista e o aviso fica visível.
+      setListaSinais(anterior);
+      setErroSinal("Não foi possível ignorar o sinal. Tente de novo.");
     }
   }
 
   async function silenciarConversa(slug: string) {
+    const anterior = listaSinais;
     setListaSinais((prev) => prev.filter((item) => item.slug !== slug));
+    setErroSinal("");
     try {
       await postarTriagem("muted", slug, true);
     } catch {
-      // falha silenciosa na UI otimista
+      setListaSinais(anterior);
+      setErroSinal("Não foi possível silenciar a conversa. Tente de novo.");
     }
   }
 
@@ -147,6 +158,11 @@ export function DashboardView({
             </>
           }
         >
+          {erroSinal && (
+            <p role="alert" className="pb-1 text-[12.5px] text-danger">
+              {erroSinal}
+            </p>
+          )}
           {listaSinais.length === 0 ? (
             <p className="py-6 text-center text-[12.5px] text-fg-faint">
               Ninguém sem resposta há mais de 24 h.
@@ -179,7 +195,7 @@ export function DashboardView({
                       title="Ignorar este sinal"
                       aria-label={`Ignorar sinal de ${s.nome}`}
                       onClick={() => void ignorarSinal(s)}
-                      className="h-7 w-7 text-fg-faint hover:text-fg"
+                      className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
                     >
                       <Icone nome="x" tamanho={14} />
                     </IconButton>
@@ -188,7 +204,7 @@ export function DashboardView({
                       title="Silenciar conversa (ocultar de Sinais e da Caixa)"
                       aria-label={`Silenciar conversa ${s.nome}`}
                       onClick={() => void silenciarConversa(s.slug)}
-                      className="h-7 w-7 text-fg-faint hover:text-fg"
+                      className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
                     >
                       <Icone nome="mute" tamanho={14} />
                     </IconButton>
@@ -210,10 +226,10 @@ export function DashboardView({
         />
       </Card>
 
-      {sla.length > 0 && (
+      {sla.length > 0 ? (
         <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px]">
+            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px] max-[860px]:min-w-0 max-[860px]:text-[12px]">
               <thead>
                 <tr>
                   {["Departamento", "Meta", "Respostas", "Dentro da meta", "Estouradas"].map((h, i) => (
@@ -221,8 +237,8 @@ export function DashboardView({
                       key={h}
                       scope="col"
                       className={cn(
-                        "h-[34px] whitespace-nowrap border-b border-line bg-surface-2 px-3.5 text-[12px] font-medium text-fg-dim",
-                        i === 0 ? "text-left first:pl-5" : "text-right last:pr-5",
+                        "h-[34px] whitespace-nowrap border-b border-line bg-surface-2 px-3.5 text-[12px] font-medium text-fg-dim max-[860px]:whitespace-normal max-[860px]:px-2",
+                        i === 0 ? "text-left first:pl-5 max-[860px]:first:pl-3" : "text-right last:pr-5 max-[860px]:last:pr-3",
                       )}
                     >
                       {h}
@@ -233,16 +249,16 @@ export function DashboardView({
               <tbody>
                 {sla.map((l) => (
                   <tr key={l.id} className="group/linha hover:[&>td]:bg-surface-2">
-                    <td className="h-11 border-b border-line px-3.5 pl-5 font-medium text-fg group-last/linha:border-b-0">{l.nome}</td>
-                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                    <td className="h-11 border-b border-line px-3.5 pl-5 font-medium text-fg group-last/linha:border-b-0 max-[860px]:px-2 max-[860px]:pl-3">{l.nome}</td>
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0 max-[860px]:px-2">
                       {l.metaMin !== null ? `${l.metaMin} min` : "sem meta definida"}
                     </td>
-                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0 max-[860px]:px-2">
                       {numero.format(l.total)}
                     </td>
                     <td
                       className={cn(
-                        "h-11 border-b border-line px-3.5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        "h-11 border-b border-line px-3.5 text-right font-mono tabular-nums group-last/linha:border-b-0 max-[860px]:px-2",
                         l.pct !== null && l.pct < 80 ? "text-danger" : "text-fg-dim",
                       )}
                     >
@@ -250,7 +266,7 @@ export function DashboardView({
                     </td>
                     <td
                       className={cn(
-                        "h-11 border-b border-line px-3.5 pr-5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        "h-11 border-b border-line px-3.5 pr-5 text-right font-mono tabular-nums group-last/linha:border-b-0 max-[860px]:px-2 max-[860px]:pr-3",
                         l.estouradas > 0 ? "text-danger" : "text-fg-dim",
                       )}
                     >
@@ -261,6 +277,10 @@ export function DashboardView({
               </tbody>
             </table>
           </div>
+        </Card>
+      ) : (
+        <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
+          <p className="py-6 text-center text-[12.5px] text-fg-faint">Nenhuma primeira resposta registrada ainda neste período.</p>
         </Card>
       )}
 
@@ -273,7 +293,7 @@ export function DashboardView({
         rodape={<span className="font-mono tabular-nums">gerado em {instanteLongo(dados.geradoEm)}</span>}
       >
         <div className="overflow-x-auto border-t border-line">
-          <table className="w-full min-w-[480px] border-separate border-spacing-0 text-[13px]">
+          <table className="w-full min-w-[480px] border-separate border-spacing-0 text-[13px] max-[860px]:min-w-0">
             <thead>
               <tr>
                 {COLUNAS.map((c) => {

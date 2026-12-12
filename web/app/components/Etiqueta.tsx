@@ -30,6 +30,7 @@ export function EditorEtiquetas({
 }) {
   const [selecao, setSelecao] = useState<string[]>(atuais);
   const [nova, setNova] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
   const opcoes = [...new Set([...conhecidas, ...selecao])];
   const ref = useRef<HTMLDivElement>(null);
   const fechar = useRef(onFechar);
@@ -54,15 +55,25 @@ export function EditorEtiquetas({
   }, []);
 
   async function salvar(lista: string[]) {
+    const anterior = selecao;
     setSelecao(lista);
     onSalvo(lista);
+    setErro(null);
     const url = modoAtendimento ? "/api/atendimento/etiquetas" : "/api/triage";
     const body = modoAtendimento ? { slug, etiquetas: lista } : { action: "etiquetas", slug, value: lista };
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }).catch(() => {});
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error("falha ao salvar etiqueta");
+    } catch {
+      // Falha nunca silenciosa: desfaz o otimista e avisa na hora.
+      setSelecao(anterior);
+      onSalvo(anterior);
+      setErro("Não foi possível salvar a etiqueta. Tente de novo.");
+    }
   }
 
   return (
@@ -81,7 +92,7 @@ export function EditorEtiquetas({
               type="button"
               aria-pressed={ativa}
               onClick={() => void salvar(ativa ? selecao.filter((x) => x !== et) : [...selecao, et])}
-              className={`rounded-full transition-opacity ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
+              className={`inline-flex items-center rounded-full transition-opacity max-[860px]:min-h-10 ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
             >
               <Etiqueta nome={et} tamanho="sm" />
             </button>
@@ -91,6 +102,11 @@ export function EditorEtiquetas({
           <span className="text-xs text-fg-faint">nenhuma etiqueta ainda — crie abaixo</span>
         )}
       </div>
+      {erro && (
+        <p role="alert" className="mb-2 text-[12px] text-danger">
+          {erro}
+        </p>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -105,11 +121,11 @@ export function EditorEtiquetas({
           value={nova}
           onChange={(e) => setNova(e.target.value)}
           placeholder="Nova etiqueta…"
-          className="min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-2 py-1 text-xs text-fg"
+          className="min-h-7 min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-2 py-1 text-xs text-fg max-[860px]:min-h-10"
         />
         <button
           type="submit"
-          className="rounded-control border border-line px-2 py-1 text-xs text-fg-dim hover:text-fg"
+          className="min-h-7 rounded-control border border-line px-2 py-1 text-xs text-fg-dim hover:text-fg max-[860px]:min-h-10 max-[860px]:min-w-10"
         >
           +
         </button>
