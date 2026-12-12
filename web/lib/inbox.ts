@@ -8,7 +8,10 @@ import { type SlaBand, aguardandoValido, buildSlaInfo } from "./sla";
 export type InboxReason = "client-waiting" | "mentioned";
 
 export interface InboxItem {
+  /** Chave canônica da conversa (`<linha>--<slug>` fora da padrão). */
   slug: string;
+  /** Linha da conversa (multi-linha). */
+  linha?: string;
   groupName: string;
   reason: InboxReason;
   /** Prévia curta do que disparou o item (texto ou rótulo de mídia). */
@@ -205,7 +208,9 @@ export function agruparConversas<T extends { slug: string }>(
 ): Array<{ slug: string; membros: T[] }> {
   const porSlug = new Map<string, T[]>();
   for (const c of candidatos) {
-    const k = canonicoDe(c.slug);
+    // A chave de agrupamento é a CHAVE da conversa: o mesmo slug puro em
+    // outra linha é outra conversa e nunca funde (multi-linha, fatia 6).
+    const k = canonicoDe((c as unknown as GroupSummary).chave ?? c.slug);
     porSlug.set(k, [...(porSlug.get(k) ?? []), c]);
   }
   return [...porSlug].map(([slug, membros]) => ({ slug, membros }));
@@ -226,7 +231,7 @@ export function candidatosDoInbox<T extends { slug: string }>(
   opts: OpcoesInbox = {},
 ): T[] {
   return groups.filter(
-    (g) => (!opts.slugs || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[(g as unknown as GroupSummary).chave ?? g.slug]),
+    (g) => (!opts.slugs || opts.slugs.has((g as unknown as GroupSummary).chave ?? g.slug) || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[(g as unknown as GroupSummary).chave ?? g.slug]),
   );
 }
 
@@ -244,7 +249,7 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
     agruparConversas(candidates, opts.canonicoDe).map(async ({ slug, membros }) => {
       const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(chaveDoGrupo(m as GroupSummary)))), contacts);
       if (!verdict) return null;
-      const g = membros.find((m) => m.slug === slug) ?? membros[0];
+      const g = membros.find((m) => chaveDoGrupo(m as GroupSummary) === slug) ?? membros[0];
       if (!g) return null;
 
       // Resolvido até aqui? (lastResolved >= timestamp do gatilho) → some.
@@ -257,6 +262,7 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
 
       return {
         slug,
+        ...(g.linha ? { linha: g.linha } : {}),
         groupName: g.name,
         reason: verdict.reason,
         preview: verdict.preview,

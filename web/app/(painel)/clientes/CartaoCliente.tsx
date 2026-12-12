@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { SeloLinha } from "@/app/components/caixa/SeloLinha";
 import { EditorEtiquetas } from "@/app/components/Etiqueta";
 import { useRotas } from "@/app/components/RotasPainel";
 import { AnelEspera, Avatar, Contador, Etiqueta, cn } from "@/app/components/ui";
@@ -43,6 +44,7 @@ export function CartaoCliente({
         >
           {c.nome}
         </Link>
+        {c.linhaRotulo && <SeloLinha rotulo={c.linhaRotulo} cor={c.linhaCor} />}
         <Contador n={c.naoLidas} destaque={!c.silenciado} />
         {c.aguardando && <AnelEspera ms={c.waitingMs} />}
       </div>

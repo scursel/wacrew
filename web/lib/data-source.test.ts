@@ -534,3 +534,32 @@ describe('resolverChaveDoGrupo (multi-linha)', () => {
     expect(resolverChaveDoGrupo('Nome Novo', [{ linha: 'principal', grupos: [{ id: '1@g.us', name: 'Nome Novo' }], slugs: [] }], registro)).toBe('nome-novo');
   });
 });
+
+describe('dsLinhas (multi-linha)', () => {
+  it('local sem registro devolve a principal sintetizada', async () => {
+    const { mkdtemp } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'ds-linhas-'));
+    vi.stubEnv('WAC_DATA_DIR', join(dir, 'data'));
+    const { dsLinhas } = await import('./data-source');
+    const reg = await dsLinhas();
+    expect(reg.linhas.map((l) => l.id)).toEqual(['principal']);
+  });
+
+  it('local com registro devolve as linhas do arquivo', async () => {
+    const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'ds-linhas-'));
+    const data = join(dir, 'data');
+    await mkdir(data, { recursive: true });
+    await writeFile(join(data, '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    vi.stubEnv('WAC_DATA_DIR', data);
+    const { dsLinhas } = await import('./data-source');
+    const reg = await dsLinhas();
+    expect(reg.linhas.map((l) => l.id)).toEqual(['principal', 'oficina']);
+  });
+});

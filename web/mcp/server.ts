@@ -16,6 +16,7 @@
 
 // Primeiro de todos: fixa WAC_DATA_DIR e carrega o .env antes de `../lib/paths` avaliar.
 import "./env";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -96,7 +97,11 @@ import {
   dsAgendaEditar,
   dsAgendaEstado,
   dsAgendaEventos,
-  caminhoEnvioMidia } from "../lib/data-source";
+  caminhoEnvioMidia,
+  dsLinhas,
+  dsContactsDaLinha,
+  resolverChaveDoGrupo } from "../lib/data-source";
+import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, separarChave } from "../lib/linhas";
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
 import { mensagensDoDiaBrt, validarDataDia } from "../lib/resumo-dia";
@@ -155,6 +160,7 @@ async function contextoDoChat(
   latenciaMaxima_s: number | undefined;
   trava: Trava | null;
   historico: LinhaHistorico[];
+  linha?: string;
 }> {
   const destino = await resolveDestino(grupo);
   const slug = destino.slug ?? slugify(grupo);
@@ -185,7 +191,7 @@ async function contextoDoChat(
   }
   const typos = t.typos?.[slug] === true;
   const latenciaMaxima_s = t.latenciaMaxima?.[slug];
-  return { slug, label: destino.label, jid: destino.jid, ctx, modo, typos, latenciaMaxima_s, trava, historico };
+  return { slug, label: destino.label, jid: destino.jid, ctx, modo, typos, latenciaMaxima_s, trava, historico, linha: destino.linha };
 }
 
 /** Postura do rascunho (entendimento, concordância, conserto); falha da chamada não segura o envio. */
@@ -319,6 +325,9 @@ async function resolverMidia(
 const VOZ = skillDeVoz();
 
 const CONTAS = contas();
+
+/** Linha pedida na chamada (`linha` da tool, fatia 10): o destino lê daqui quando a tool não passa explícito. */
+const linhaDoPedido = new AsyncLocalStorage<string | undefined>();
 
 const INSTRUCTIONS_BASE = [
   "Coletor de WhatsApp: ler histórico, acompanhar chats e responder por eles.",
@@ -500,6 +509,16 @@ return server.registerTool(
     nome,
     {
       ...config,
+      inputSchema: {
+        ...(config.inputSchema ?? {}),
+        linha: z
+          .string()
+          .optional()
+          .describe(
+            "Linha de WhatsApp quando o painel tem mais de uma (id, ex.: oficina). Sem isso, a linha padrão; " +
+              "ou use a chave completa no grupo (oficina--dm-…): slug puro igual nas duas linhas é erro listando as chaves.",
+          ),
+      },
       title: config.title ?? TITULOS_TOOL[nome] ?? nome,
       annotations: {
         ...(TOOLS_LEITURA.has(nome) ? { readOnlyHint: true } : {}),
@@ -520,7 +539,10 @@ return server.registerTool(
             `não é que a linha não tenha conversas, a configuração está errada.`,
         );
       }
-      return handler(args as never, extra);
+      const { linha, ...resto } = (args ?? {}) as Record<string, unknown> & { linha?: unknown };
+      return linhaDoPedido.run(typeof linha === "string" && linha ? linha : undefined, () =>
+        handler(resto as never, extra),
+      );
     }) as never,
   );
 }
@@ -1102,36 +1124,102 @@ registrarTool(
  */
 async function resolveDestino(
   grupo: string,
-): Promise<{ jid: string | null; label: string; slug?: string }> {
+  linhaExplicita?: string,
+): Promise<{ jid: string | null; label: string; slug?: string; linha?: string }> {
   const g = grupo.trim();
-  if (g.endsWith("@g.us")) {
-    const match = matchGrupo(g, await dsGroupsConfig());
-    return { jid: g, label: match?.name ?? g, ...(match ? { slug: canonicalSlug(match) } : {}) };
+  const registro = await dsLinhas().catch(() => undefined);
+  const padraoId = registro ? idDaLinhaPadrao(registro) : "principal";
+  const ativas = registro ? linhasAtivas(registro) : [];
+  const pedida = linhaExplicita ?? linhaDoPedido.getStore();
+  const validarLinha = (id?: string): string => {
+    if (!id) return padraoId;
+    const rec = registro ? linhaPorId(id, registro) : undefined;
+    if (registro && (!rec || !rec.ativa)) {
+      throw new Error(
+        `linha desconhecida ou desativada: "${id}" (linhas ativas: ${ativas.map((l) => l.id).join(", ") || padraoId})`,
+      );
+    }
+    return id;
+  };
+  const mkChave = (linhaId: string, puro: string) => (registro ? chaveDe(linhaId, puro, registro) : puro);
+
+  // Chave completa conhecida (`oficina--dm-…`): a linha vem da chave.
+  if (g.includes("--")) {
+    const prefixo = g.slice(0, g.indexOf("--"));
+    if (registro && (prefixo === padraoId || linhaPorId(prefixo, registro))) {
+      const linhaId = prefixo;
+      if (pedida && validarLinha(pedida) !== linhaId) {
+        throw new Error(`a chave é da linha ${linhaId}, não da linha ${validarLinha(pedida)}`);
+      }
+      const puro = separarChave(g, registro).slug;
+      const dm = /^dm-(\d+)$/.exec(puro);
+      if (dm?.[1]) {
+        const jid = sendableDmJid(await dsContactsDaLinha(linhaId), dm[1]);
+        if (!jid) return { jid: null, label: g, linha: linhaId };
+        const puroCanonico = jid.endsWith("@s.whatsapp.net") ? `dm-${numberFromJid(jid)}` : puro;
+        return { jid, label: jid, slug: mkChave(linhaId, puroCanonico), linha: linhaId };
+      }
+      const match = matchGrupo(puro, await dsGroupsConfig(linhaId));
+      return match
+        ? { jid: match.id, label: match.name, slug: mkChave(linhaId, canonicalSlug(match)), linha: linhaId }
+        : { jid: null, label: g, linha: linhaId };
+    }
   }
-  // Slug de DM (`dm-<telefone>` ou `dm-<lid>`): resolve pelo sidecar; o slug
-  // canônico (perfil/typos/modo) é o do telefone quando ele é conhecido.
+
+  if (g.endsWith("@g.us")) {
+    const candidatas = pedida ? [validarLinha(pedida)] : ativas.length ? ativas.map((l) => l.id) : [padraoId];
+    for (const linhaId of candidatas) {
+      const match = matchGrupo(g, await dsGroupsConfig(linhaId));
+      if (match) return { jid: g, label: match.name, slug: mkChave(linhaId, canonicalSlug(match)), linha: linhaId };
+    }
+    return { jid: g, label: g, linha: linhaParamPadrao(pedida, padraoId) };
+  }
+  // Slug de DM (`dm-<telefone>` ou `dm-<lid>`): resolve pelo sidecar DA LINHA;
+  // o slug canônico (perfil/typos/modo) é o do telefone quando ele é conhecido.
   const dm = /^dm-(\d+)$/.exec(g);
   if (dm?.[1]) {
-    const jid = sendableDmJid(await contacts(), dm[1]);
-    if (!jid) return { jid: null, label: g };
-    const slug = jid.endsWith("@s.whatsapp.net") ? `dm-${numberFromJid(jid)}` : g;
-    return { jid, label: jid, slug };
+    const linhaId = validarLinha(pedida);
+    const jid = sendableDmJid(await dsContactsDaLinha(linhaId), dm[1]);
+    if (!jid) return { jid: null, label: g, linha: linhaId };
+    const puro = jid.endsWith("@s.whatsapp.net") ? `dm-${numberFromJid(jid)}` : g;
+    return { jid, label: jid, slug: mkChave(linhaId, puro), linha: linhaId };
   }
   if (g.includes("@") || /^\d{8,}$/.test(g)) {
+    const linhaId = validarLinha(pedida);
     const userPart = numberFromJid(g);
-    const jid = sendableDmJid(await contacts(), userPart);
-    if (!jid) return { jid: null, label: g };
+    const jid = sendableDmJid(await dsContactsDaLinha(linhaId), userPart);
+    if (!jid) return { jid: null, label: g, linha: linhaId };
     // Mesma regra do ramo `dm-<n>`: pasta real é `dm-<telefone>` (ou o handle
     // quando só o LID é conhecido). Sem isso, `reagir`/`contextoDoChat` caem
     // no slugify do jid (`5511...-s-whatsapp-net`) e erram a pasta.
-    return { jid, label: jid, slug: `dm-${numberFromJid(jid)}` };
+    return { jid, label: jid, slug: mkChave(linhaId, `dm-${numberFromJid(jid)}`), linha: linhaId };
   }
-  // Grupo: casa por jid, nome exato OU slug (ver matchGrupo / resolve-grupo.ts).
-  // O slug devolvido é o CANÔNICO (persistido) — estável mesmo se renomearem o grupo.
-  const match = matchGrupo(g, await dsGroupsConfig());
+  // Grupo por nome/slug: resolve entre as linhas (ambíguo = erro listando as chaves).
+  const candidatas = pedida ? [validarLinha(pedida)] : ativas.length ? ativas.map((l) => l.id) : [padraoId];
+  if (!registro) {
+    const match = matchGrupo(g, await dsGroupsConfig());
+    return match
+      ? { jid: match.id, label: match.name, slug: canonicalSlug(match) }
+      : { jid: null, label: g };
+  }
+  const todosGrupos = await dsListGroups().catch(() => []);
+  const deCadaLinha = await Promise.all(
+    candidatas.map(async (linhaId) => ({
+      linha: linhaId,
+      grupos: await dsGroupsConfig(linhaId).catch(() => []),
+      slugs: todosGrupos.filter((x) => (x.linha ?? padraoId) === linhaId).map((x) => x.slug),
+    })),
+  );
+  const chave = resolverChaveDoGrupo(g, deCadaLinha, registro);
+  const { linha: linhaId, slug: puro } = separarChave(chave, registro);
+  const match = matchGrupo(puro, await dsGroupsConfig(linhaId));
   return match
-    ? { jid: match.id, label: match.name, slug: canonicalSlug(match) }
-    : { jid: null, label: g };
+    ? { jid: match.id, label: match.name, slug: chave, linha: linhaId }
+    : { jid: null, label: g, slug: chave, linha: linhaId };
+}
+
+function linhaParamPadrao(pedida: string | undefined, padraoId: string): string {
+  return pedida ?? padraoId;
 }
 
 registrarTool(
@@ -1361,7 +1449,7 @@ registrarTool(
       if (!candidatos && !textoBase) return fail("passe `texto`, `baloes` ou `candidatos`");
       if (candidatos && textoBase) return fail("`candidatos` é exclusivo com `texto`/`baloes`");
 
-      const { slug, label, jid, ctx, modo, typos, latenciaMaxima_s, trava, historico } = await contextoDoChat(grupo);
+      const { slug, label, jid, ctx, modo, typos, latenciaMaxima_s, trava, historico, linha } = await contextoDoChat(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       const travado = recusaAutonoma(modo, trava, "enviado", operador_pediu === true);
       if (travado) return travado;
@@ -1499,6 +1587,7 @@ registrarTool(
       const campos = {
         destino: label,
         jid,
+        ...(linha ? { linha } : {}),
         modo,
         baloes: r.baloes ?? (lista.length || 1),
         revisao: { score: rev.score, hits: rev.hits.map((h) => h.regra) },
@@ -1523,7 +1612,11 @@ registrarTool(
               : {}),
             ...(r.descartados?.length ? { descartados: r.descartados } : {}),
             ...(r.jid_corrigido_de && r.jid
-              ? { jid: r.jid, jid_corrigido_de: r.jid_corrigido_de, slug_correto: `dm-${r.jid.split("@")[0]}` }
+              ? {
+                  jid: r.jid,
+                  jid_corrigido_de: r.jid_corrigido_de,
+                  slug_correto: linha && linha !== "principal" ? `${linha}--dm-${r.jid.split("@")[0]}` : `dm-${r.jid.split("@")[0]}`,
+                }
               : {}),
           },
           `Entrega agendada pra "${label}": ticket ${r.ticket}, começa a digitar em ~${formatarPrevisao(r.previsao_s)} (regime ${r.regime ?? "?"})` +

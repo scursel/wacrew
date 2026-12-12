@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
  * fetch + JSON das telas do painel. Falta de rede e resposta fora do 2xx viram Error com a
  * mensagem do servidor (`{ error }`), para a tela dizer o que houve em vez de engolir a falha.
  */
-export async function pedirJson<T>(url: string, opcoes: { metodo?: "GET" | "POST" | "DELETE"; corpo?: unknown } = {}): Promise<T> {
+export async function pedirJson<T>(url: string, opcoes: { metodo?: "GET" | "POST" | "PATCH" | "DELETE"; corpo?: unknown } = {}): Promise<T> {
   const temCorpo = opcoes.corpo !== undefined;
   let res: Response;
   try {

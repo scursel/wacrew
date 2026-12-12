@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { urlDeControleDoPedido } from "@/lib/paths";
+import { chaveDe, outraLinhaComDm } from "@/lib/linhas";
+import { DATA_DIR, linhaIdDoPedido, registroDeLinhas, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -17,8 +18,10 @@ export async function POST(req: Request) {
   }
 
   let controle: string;
+  let linhaId: string;
   try {
-    controle = urlDeControleDoPedido(null, typeof body.linha === "string" ? body.linha : null);
+    linhaId = linhaIdDoPedido(null, typeof body.linha === "string" ? body.linha : null);
+    controle = urlDeControleDoPedido(null, linhaId);
   } catch {
     return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
   }
@@ -33,7 +36,15 @@ export async function POST(req: Request) {
     if (!res.ok) {
       return NextResponse.json({ error: data.error ?? "falha ao verificar número" }, { status: res.status || 502 });
     }
-    return NextResponse.json({ exists: Boolean(data.exists), jid: data.jid ?? null });
+    // Multi-linha (fatia 9): avisa (sem bloquear) se o número já tem conversa
+    // em outra linha — a tela linka para lá em vez de duplicar em silêncio.
+    const registro = registroDeLinhas();
+    const outra = outraLinhaComDm(number, linhaId, registro, DATA_DIR);
+    return NextResponse.json({
+      exists: Boolean(data.exists),
+      jid: data.jid ?? null,
+      ...(outra ? { outraLinha: chaveDe(outra.linha, outra.slug, registro) } : {}),
+    });
   } catch {
     return NextResponse.json(
       { error: "Coletor offline — inicie o coletor para verificar o número." },

@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import { type EstadoIa, type LinhaFila, quandoCurto } from "@/lib/caixa";
 import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 import { AnelEspera, Avatar, Badge, Contador, Etiqueta, cn, Icone } from "../ui";
+import { SeloLinha } from "./SeloLinha";
 
 /** Estado da IA na linha: o rótulo em texto e os números em mono ("entregando 1/2"). */
 export function EstadoDaIa({ ia, className }: { ia: EstadoIa; className?: string }) {
@@ -46,11 +47,14 @@ export function InboxItem({
   selecionavel = false,
   selecionada = false,
   onToggleSelect,
+  mostrarLinha = false,
 }: {
   linha: LinhaFila;
   href: string;
   fotoUrl: string | null;
   agoraMs: number;
+  /** Com >1 linha na instalação, mostra o selo da linha da conversa. */
+  mostrarLinha?: boolean;
   /** Conversa aberta agora. */
   atual?: boolean;
   selecionavel?: boolean;
@@ -88,7 +92,10 @@ export function InboxItem({
         ) : (
           linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="shrink-0" />
         )}
-{linha.placaPrincipal && (
+        {mostrarLinha && linha.linha && (
+          <SeloLinha rotulo={linha.linhaRotulo ?? linha.linha} cor={linha.linhaCor} />
+        )}
+        {linha.placaPrincipal && (
           <span
             title={`Veículo do cliente: ${linha.placaPrincipal}`}
             className="inline-flex h-5 shrink-0 items-center rounded-[5px] border border-line-2 px-1.5 font-mono text-[11px] font-medium text-fg-dim"

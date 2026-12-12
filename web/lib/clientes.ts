@@ -12,11 +12,19 @@ import { lerOrcamentos, precisaVisao, resumirOrcamentos } from './orcamentos';
 import { formatarPlaca } from './placa';
 import { veiculoPrincipal, veiculosEfetivos } from './veiculos';
 import { type SlaBand, type SlaInfo, aguardandoValido, buildSlaInfo, relativeLabel } from './sla';
+import { linhaPorId, linhasAtivas } from './linhas';
+import { registroDeLinhas } from './paths';
 import { readTriage } from './triage';
 
 /** Card da visão CRM (/clientes): um chat monitorado com seu estado de conversa. */
 export interface ClienteCard {
+  /** Chave completa da conversa (multi-linha). */
   slug: string;
+  linha?: string;
+  linhaRotulo?: string | null;
+  linhaCor?: string | null;
+  /** Telefone canônico da DM (resolve LID→telefone quando o sidecar conhece); null fora de DM. */
+  telefoneCanonico?: string | null;
   nome: string;
   tipo: 'grupo' | 'dm';
   avatarPath: string | null;
@@ -171,7 +179,11 @@ export function atividadeDoChat(
 /** Monta os cards de todos os chats monitorados, já ordenados para a grade. */
 export async function buildClientes(): Promise<ClienteLinha[]> {
   const now = Date.now();
-const [groups, contacts, triage, equipe, orcStore, crm, osMap] = await Promise.all([
+  const registroLinhas = registroDeLinhas();
+  const multiLinha = linhasAtivas(registroLinhas).length > 1;
+  const linhaRotuloDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.rotulo : undefined);
+  const linhaCorDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.cor : undefined);
+  const [groups, contacts, triage, equipe, orcStore, crm, osMap] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
@@ -210,8 +222,15 @@ const [groups, contacts, triage, equipe, orcStore, crm, osMap] = await Promise.a
         }
       }
 
+      const puro = g.slug;
+      const idDm = /^dm-\d+$/.exec(puro)?.[0].slice(3);
+      const telefoneCanonico = idDm ? (contacts.phones.get(idDm) ?? (/^\d{8,}$/.test(idDm) ? idDm : null)) : null;
       return {
-        slug: g.slug,
+        slug: chave,
+        linha: g.linha,
+        linhaRotulo: multiLinha ? (linhaRotuloDaLinha(g.linha) ?? null) : null,
+        linhaCor: multiLinha ? (linhaCorDaLinha(g.linha) ?? null) : null,
+        telefoneCanonico,
         nome: g.name,
         tipo: tipoDoSlug(g.slug),
         avatarPath: g.avatarPath,

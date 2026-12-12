@@ -9,6 +9,8 @@ import { cloudEnabled, cloudJson } from './cloud';
 import type { Dashboard, LinhaDashboard } from './dashboard';
 import { montarDashboardAtual } from './dashboard-atual';
 import { type GroupSummary, listGroups } from './data';
+import { idDaLinhaPadrao } from './linhas';
+import { registroDeLinhas } from './paths';
 import { canonicoGlobal } from './equipe/quem';
 import {
   type AutocenterZonaConfig,
@@ -761,6 +763,21 @@ async function computarEstadoEscritorio(
       ]).then(([ctx, canonicoDe, cfgZonas]) => ({ ctx, canonicoDe, cfgZonas }))
     : undefined;
 
+  // DECISÃO multi-linha (fatia 9, fase 1): o Escritório 2D continua só na
+  // LINHA PADRÃO. O mapa inteiro do escritório é chaveado por slug puro
+  // (links, assentos e catálogo já gravados assim); expandir para as demais
+  // linhas é trabalho próprio, não piggyback. O filtro fica aqui, num lugar
+  // só: dash/groups/caixa entram recortados, então nenhum slug de outra
+  // linha vaza para os mapas por slug.
+  const padraoId = idDaLinhaPadrao(registroDeLinhas());
+  const soPadrao = <T extends { linha?: string }>(itens: T[] | undefined): T[] =>
+    (itens ?? []).filter((i) => (i.linha ?? padraoId) === padraoId);
+  const caixaSoPadrao = (caixa: CaixaEntrada): CaixaEntrada => ({
+    ...caixa,
+    // ItemCaixaEntrada não carrega `linha`: a chave da padrão não tem prefixo.
+    itens: caixa.itens.filter((i) => !i.grupo.includes('--') || i.grupo.startsWith(`${padraoId}--`)),
+  });
+
   if (cloudEnabled()) {
     try {
       const [dash, caixa, groupsSummary, triage] = await Promise.all([
@@ -771,9 +788,9 @@ async function computarEstadoEscritorio(
       ]);
       const payload = montarCardsEscritorio(
         {},
-        dash,
-        caixa,
-        groupsSummary,
+        { ...dash, linhas: soPadrao(dash.linhas) },
+        caixaSoPadrao(caixa),
+        soPadrao(groupsSummary),
         triage,
         assentos,
         agora,
@@ -797,9 +814,9 @@ async function computarEstadoEscritorio(
 
   const payload = montarCardsEscritorio(
     {},
-    dash,
-    caixa,
-    groupsSummary,
+    { ...dash, linhas: soPadrao(dash.linhas) },
+    caixaSoPadrao(caixa),
+    soPadrao(groupsSummary),
     triage,
     assentos,
     agora,

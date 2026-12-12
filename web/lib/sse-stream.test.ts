@@ -204,3 +204,37 @@ describe('abrirStreamEventos', () => {
     expect(frames).toEqual([]);
   });
 });
+
+describe('abrirStreamEventos multi-linha (fontes)', () => {
+  it('emite chave completa + linha, cursor por chave no replay, e entrega da linha certa', async () => {
+    const dirOficina = join(dir, 'linhas-oficina');
+    await mkdir(join(dirOficina, 'dm-1'), { recursive: true });
+    await writeFile(join(dirOficina, 'dm-1', 'messages.jsonl'), linha(evento({ id: 'of1', text: 'da oficina' })));
+    const fontes = [
+      { linha: 'principal', dataDir: dir, slugs: ['a'], padrao: true },
+      { linha: 'oficina', dataDir: dirOficina, slugs: ['dm-1'], padrao: false },
+    ];
+
+    // Replay com cursor pela chave: a mensagem antiga da Oficina volta com a chave.
+    const rep = abrir({ slugs: [], fontes, cursor: new Map([['oficina--dm-1', 0]]) });
+    await espera(() => dados(rep.frames).some((d) => d.data.id === 'of1'));
+    const frameOf = dados(rep.frames).find((d) => d.data.id === 'of1')!;
+    expect(frameOf.data).toMatchObject({ slug: 'oficina--dm-1', linha: 'oficina' });
+    rep.h.close();
+
+    // Ao vivo: mensagem nova e entrega da linha saem com slug=chave + linha.
+    const aoVivo = abrir({ slugs: [], fontes, entregas: true });
+    await aoVivo.h.drainAll();
+    await appendFile(join(dirOficina, 'dm-1', 'messages.jsonl'), linha(evento({ id: 'of2', text: 'nova' })));
+    await appendFile(join(dirOficina, '.entregas.jsonl'), linha({ ticket: 't1', slug: 'dm-1', estado: 'entregando', ts: '2026-10-08T12:00:00Z' }));
+    await espera(() => dados(aoVivo.frames).some((d) => d.data.id === 'of2'));
+    expect(dados(aoVivo.frames).find((d) => d.data.id === 'of2')!.data).toMatchObject({ slug: 'oficina--dm-1', linha: 'oficina' });
+    await espera(() => aoVivo.frames.some((f) => f.startsWith('event: entrega')));
+    const frameEntrega = aoVivo.frames.find((f) => f.startsWith('event: entrega'))!;
+    expect(JSON.parse(frameEntrega.split('\n')[1].slice(6))).toMatchObject({ slug: 'oficina--dm-1', linha: 'oficina', ticket: 't1' });
+    // A principal não ganhou linha indevida no slug.
+    await appendFile(join(dir, 'a', 'messages.jsonl'), linha(evento({ id: 'p9', text: 'principal' })));
+    await espera(() => dados(aoVivo.frames).some((d) => d.data.id === 'p9'));
+    expect(dados(aoVivo.frames).find((d) => d.data.id === 'p9')!.data).toMatchObject({ slug: 'a', linha: 'principal' });
+  });
+});
