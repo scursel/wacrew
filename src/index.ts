@@ -195,10 +195,22 @@ async function main(): Promise<void> {
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
   });
+  const ultimoInboundPorSlug = new Map<string, number>();
   const agendador = new Agendador({
     jobs,
     fila,
-    rechecar: (job) => (job.tipo === 'ausencia' ? ausencia.rechecar(job) : null),
+    rechecar: async (job) => {
+      if (job.tipo === 'ausencia') return ausencia.rechecar(job);
+      if (job.tipo === 'followup-orcamento') {
+        // Cliente escreveu depois da criação do follow-up → não cobra à toa.
+        const emMemoria = ultimoInboundPorSlug.get(job.slug) ?? 0;
+        const persistido = Date.parse((await ausencia.ultimoInboundEm(job.slug)) ?? '') || 0;
+        return Math.max(emMemoria, persistido) > Date.parse(job.criadoEm)
+          ? 'cliente_respondeu'
+          : null;
+      }
+      return null;
+    },
     aoFalhar: (job) => ausencia.aoFalhar(job),
   });
   agendador.start();
@@ -216,6 +228,10 @@ async function main(): Promise<void> {
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
         const slug = msg.conversationSlug;
         if (!msg.fromMe) {
+          ultimoInboundPorSlug.set(slug, msg.timestamp.getTime());
+          void ausencia
+            .registrarInbound(slug)
+            .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.'));
           void ausencia
             .aoMensagemRecebida({ slug, jid: msg.groupJid })
             .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
