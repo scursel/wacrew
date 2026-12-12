@@ -13,6 +13,7 @@ import {
 } from './caixa';
 import { lerContatosCrm } from './contatos-crm';
 import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
+import { lerExpedienteWeb } from './expediente-web';
 import { buildInbox, type InboxItem } from './inbox';
 import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
 import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
@@ -214,6 +215,15 @@ async function placasDoCrm(): Promise<Map<string, string[]>> {
   return mapa;
 }
 
+/** Metas de SLA (min de expediente) por departamento id, só dos que têm meta. */
+function metasSla(deptos: ReadonlyArray<{ id: string; metaPrimeiraRespostaMin?: number }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const d of deptos) {
+    if (d.metaPrimeiraRespostaMin && d.metaPrimeiraRespostaMin > 0) out[d.id] = d.metaPrimeiraRespostaMin;
+  }
+  return out;
+}
+
 /** Fila do dono: quem espera, as conversas e o que a IA está fazendo. */
 /**
  * Quem olha a Caixa da área do dono: o dono (`@dono`) ou a conta com acesso de administrador
@@ -234,7 +244,7 @@ export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string 
 }
 
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
-  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId] = await Promise.all([
+  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
     buildInbox(),
     conversasDaRequisicao(),
     iaDaCaixa(),
@@ -242,10 +252,12 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     canonicoGlobal(),
     readTriage(),
     placasDoCrm(),
+    lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
-  const placasDe = (slug: string, canonico: string) => placasPorId.get(slug) ?? placasPorId.get(canonico);
+  const placasDe = (chave: string, slug: string, canonico: string) =>
+    placasPorId.get(chave) ?? placasPorId.get(slug) ?? placasPorId.get(canonico);
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // A lista do dono não agrupa DM partida, mas a atribuição mora no slug canônico (onde as rotas gravam):
@@ -253,7 +265,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     conversas: comEsperasSemConversa(
       grupos.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
-        return paraConversa(g, ctx, canonico, triage, agora, placasDe(g.slug, canonico));
+        return paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico));
       }),
       inbox,
       ctx,
@@ -266,6 +278,8 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
     meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
     geradoEm: agora,
+    slaMetas: metasSla(ctx.departamentos),
+    expediente,
   };
   // A IA classifica em segundo plano: a fila não espera por ela (a função não lança).
   void classificarPendentes(slugsEmEspera);
@@ -283,11 +297,12 @@ export async function filaDaEquipe(
   lista: GroupSummary[],
   eu: string,
 ): Promise<DadosFila> {
-  const [inbox, ctx, triage, placasPorId] = await Promise.all([
+  const [inbox, ctx, triage, placasPorId, expediente] = await Promise.all([
     buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
     contextoAtribuicao(),
     readTriage(),
     placasDoCrm(),
+    lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
@@ -297,7 +312,7 @@ export async function filaDaEquipe(
     conversas: comEsperasSemConversa(
       lista.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
-        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(g.slug) ?? placasPorId.get(canonico));
+        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(chaveDoGrupo(g)) ?? placasPorId.get(g.slug) ?? placasPorId.get(canonico));
       }),
       inbox,
       ctx,
@@ -309,6 +324,8 @@ export async function filaDaEquipe(
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     meusDepartamentos: departamentosDe(ctx.departamentos, eu),
     geradoEm: Date.now(),
+    slaMetas: metasSla(ctx.departamentos),
+    expediente,
   };
   // Slugs já canônicos (agruparConversas). A IA classifica em segundo plano, sem atrasar a fila.
   void classificarPendentes(slugsEmEspera);
