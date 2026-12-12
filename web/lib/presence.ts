@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { PRESENCE_FILE } from './paths';
+import { separarChave } from './linhas';
+import { presenceFileDaLinha, registroDeLinhas } from './paths';
 
 /** Estados de presença que o coletor grava (espelha PresenceState do domínio). */
 type PresenceState = 'available' | 'unavailable' | 'composing' | 'recording' | 'paused';
@@ -38,14 +39,18 @@ export interface PresenceView {
 }
 
 /**
- * Lê o sidecar de presença e resolve a presença ATUAL de uma conversa (slug).
+ * Lê o sidecar de presença e resolve a presença ATUAL de uma conversa.
+ * Aceita a chave completa (`<linha>--<slug>`) ou o slug legado da padrão:
+ * lê o `.presence.json` da linha certa e busca pelo slug puro dentro dele
+ * (a chave dentro do arquivo continua sendo o slug daquela linha).
  * Tolera ausência do arquivo (coletor antigo/offline) e aplica TTL para não
  * mostrar "digitando…" preso. Retorna null quando não há nada útil a mostrar.
  */
-export async function readPresence(slug: string): Promise<PresenceView | null> {
+export async function readPresence(chaveOuSlug: string): Promise<PresenceView | null> {
+  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
   let entry: PresenceEntry | undefined;
   try {
-    const raw = await readFile(PRESENCE_FILE, 'utf8');
+    const raw = await readFile(presenceFileDaLinha(linha), 'utf8');
     const data = JSON.parse(raw) as PresenceSidecar;
     entry = data?.presences?.[slug];
   } catch {

@@ -1,7 +1,7 @@
 // Gera a skill de voz a partir do histórico do coletor: lê todos os chats, fica só
 // com o que a pessoa digitou, separa trabalho de pessoal e monta o SKILL.md.
 
-import { listGroups, readGroupRecords } from '../data';
+import { chaveDoGrupo, listGroups, readGroupRecords } from '../data';
 import {
   corteAutomatico,
   escolherExemplos,
@@ -48,7 +48,7 @@ const MINIMO_TOTAL = 150;
 export async function gerarVoz(opts: OpcoesVoz = {}): Promise<ResultadoVoz> {
   const grupos = await listGroups();
   const registros = new Map<string, RegistroVoz[]>();
-  for (const g of grupos) registros.set(g.slug, (await readGroupRecords(g.slug)) as RegistroVoz[]);
+  for (const g of grupos) registros.set(g.slug, (await readGroupRecords(chaveDoGrupo(g))) as RegistroVoz[]);
 
   const filtro = { antes: opts.antes, donoPainel: process.env.PANEL_USER };
   const corte = corteAutomatico([...registros.values()].flat(), filtro);

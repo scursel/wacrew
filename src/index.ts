@@ -30,6 +30,7 @@ import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { JobsStore } from './app/jobs.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
+import { SlaVigia } from './app/sla-vigia.js';
 import { obterChavesVapid } from './app/web-push.js';
 import { env, ultimos4DoJid } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
@@ -161,6 +162,14 @@ async function main(): Promise<void> {
   });
   void radar.start();
 
+  // SLA por departamento: alerta interno em 80%/100% da meta de 1ª resposta.
+  const slaVigia = new SlaVigia({
+    dataDir: env.DATA_DIR,
+    linhaId: env.WAC_LINHA_ID,
+    triageFile: env.WAC_TRIAGE_FILE,
+  });
+  void slaVigia.start();
+
   // Quando a lista de grupos chega, mescla no arquivo e orienta o usuário.
   // EventEmitter ignora a promise do listener: qualquer falha (ex.: disco cheio)
   // vira rejeição não tratada e derruba o processo no Node 22. Logamos aqui.
@@ -201,11 +210,23 @@ async function main(): Promise<void> {
     triageFile: env.WAC_TRIAGE_FILE,
     linhaId: env.WAC_LINHA_ID,
   });
+  const ultimoInboundPorSlug = new Map<string, number>();
   const agendador = new Agendador({
     jobs,
     fila,
-    rechecar: (job) =>
-      job.tipo === 'ausencia' ? ausencia.rechecar(job) : job.tipo === 'csat' ? csat.rechecar(job) : null,
+    rechecar: async (job) => {
+      if (job.tipo === 'ausencia') return ausencia.rechecar(job);
+      if (job.tipo === 'csat') return csat.rechecar(job);
+      if (job.tipo === 'followup-orcamento') {
+        // Cliente escreveu depois da criação do follow-up → não cobra à toa.
+        const emMemoria = ultimoInboundPorSlug.get(job.slug) ?? 0;
+        const persistido = Date.parse((await ausencia.ultimoInboundEm(job.slug)) ?? '') || 0;
+        return Math.max(emMemoria, persistido) > Date.parse(job.criadoEm)
+          ? 'cliente_respondeu'
+          : null;
+      }
+      return null;
+    },
     antesDeEnviar: (job) => csat.antesDeEnviar(job),
     aoFalhar: (job) => ausencia.aoFalhar(job),
   });
@@ -230,6 +251,10 @@ async function main(): Promise<void> {
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
         const slug = msg.conversationSlug;
         if (!msg.fromMe) {
+          ultimoInboundPorSlug.set(slug, msg.timestamp.getTime());
+          void ausencia
+            .registrarInbound(slug)
+            .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.'));
           void ausencia
             .aoMensagemRecebida({ slug, jid: msg.groupJid })
             .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
@@ -304,6 +329,7 @@ async function main(): Promise<void> {
     server,
     antiFlood,
     agendador,
+    slaVigia,
   );
 
   logger.info('🚀 Coletor iniciando...');
@@ -381,6 +407,7 @@ function registerShutdown(
   server: import('node:http').Server,
   antiFlood: AntiFlood,
   agendador?: Agendador,
+  slaVigia?: SlaVigia,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -390,6 +417,7 @@ function registerShutdown(
     backfill.stop();
     reconciler.stop();
     radar.stop();
+    slaVigia?.stop();
     agendador?.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();

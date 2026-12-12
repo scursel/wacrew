@@ -15,6 +15,9 @@ import {
   sinaisDoDia,
 } from './hoje';
 import { buildInbox } from './inbox';
+import { listarJobs } from './jobs';
+import { lerOrcamentos } from './orcamentos';
+import { statusEfetivo } from './orcamento-status';
 import { resumoDeHoje } from './painel';
 import { conversasDoAtendimento } from './painel-atual';
 import { DATA_DIR } from './paths';
@@ -91,6 +94,25 @@ async function transicoesRecentes(): Promise<Array<{ ts: string; ticket: string;
   return linhas;
 }
 
+/** Orçamentos em `sem_retorno` efetivo (h48 saiu sem resposta) para o sinal do Hoje. */
+async function orcamentosSemRetorno(
+  chats: Record<string, ChatHoje>,
+): Promise<Array<{ slug: string; nome: string; desdeIso: string }>> {
+  const [store, jobs] = await Promise.all([lerOrcamentos(), listarJobs()]);
+  const h48Enviadas = new Set(
+    jobs
+      .filter((j) => j.payload?.etapa === "h48" && j.estado === "enviada")
+      .map((j) => String(j.payload?.registroId ?? "")),
+  );
+  const out: Array<{ slug: string; nome: string; desdeIso: string }> = [];
+  for (const reg of Object.values(store.registros)) {
+    if (statusEfetivo(reg, h48Enviadas.has(reg.id)) !== "sem_retorno") continue;
+    const slug = reg.chave;
+    out.push({ slug, nome: chats[slug]?.nome ?? slug, desdeIso: reg.criadoEm });
+  }
+  return out;
+}
+
 /** Tudo o que a tela Hoje mostra e mora no disco do painel (agenda e fila vêm do navegador). */
 export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
@@ -118,6 +140,7 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
     csatBaixas: csatLista
       .filter((c) => c.nota <= corteCsat)
       .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
+    orcamentosSemRetorno: await orcamentosSemRetorno(chats),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
 

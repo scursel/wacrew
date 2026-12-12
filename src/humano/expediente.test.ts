@@ -7,6 +7,7 @@ import {
   foraDoExpediente,
   horaLocal,
   lerExpediente,
+  minutosUteisEntre,
   proximaAbertura,
 } from './expediente';
 
@@ -111,5 +112,44 @@ describe('expediente v2', () => {
     const lido = await lerExpediente(dir);
     expect(lido?.segurarEnvios).toBe(true);
     expect(lido?.presencaCoerente).toBe(false);
+  });
+});
+
+describe('minutosUteisEntre (paridade com a régua comercial do painel)', () => {
+  it('segunda 9h→11h local são 120 min úteis; noite/fim de semana não contam', () => {
+    // 2026-09-14 é segunda. 12:00Z = 09:00 BRT; 14:00Z = 11:00 BRT.
+    expect(
+      minutosUteisEntre(
+        Date.parse('2026-09-14T12:00:00Z'),
+        Date.parse('2026-09-14T14:00:00Z'),
+        cfgV2,
+      ),
+    ).toBe(120);
+    // Domingo inteiro fora: de sábado 10h local a domingo 10h local = 0 (cfg só seg/ter).
+    expect(
+      minutosUteisEntre(
+        Date.parse('2026-09-12T13:00:00Z'),
+        Date.parse('2026-09-13T13:00:00Z'),
+        cfgV2,
+      ),
+    ).toBe(0);
+  });
+
+  it('sem expediente ativo, conta corrido; fim antes do início vale 0', () => {
+    const off = { ...cfgV2, ativo: false };
+    expect(
+      minutosUteisEntre(
+        Date.parse('2026-09-14T12:00:00Z'),
+        Date.parse('2026-09-14T13:30:00Z'),
+        off,
+      ),
+    ).toBe(90);
+    expect(
+      minutosUteisEntre(
+        Date.parse('2026-09-14T13:00:00Z'),
+        Date.parse('2026-09-14T12:00:00Z'),
+        cfgV2,
+      ),
+    ).toBe(0);
   });
 });

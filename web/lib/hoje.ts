@@ -97,6 +97,8 @@ export interface OpcoesSinaisDoDia {
   muted?: Record<string, boolean>;
   /** Notas baixas do CSAT (F7) dos últimos 7 dias, para o selo "nota baixa sem retorno". */
   csatBaixas?: Array<{ slug: string; nome?: string; nota: number; timestamp: string }>;
+  /** Orçamentos aguardando retorno além do follow-up de 48h úteis (Feature 4). */
+  orcamentosSemRetorno?: Array<{ slug: string; nome: string; desdeIso: string }>;
 }
 
 const JANELA_CSAT_BAIXA_MS = 7 * 24 * 60 * 60_000;
@@ -105,10 +107,11 @@ function extrairOpcoesSinais(
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): OpcoesSinaisDoDia {
   if (!opcoes) return {};
-  if (
+if (
     ('sinaisIgnorados' in opcoes && typeof opcoes.sinaisIgnorados === 'object') ||
     ('muted' in opcoes && typeof opcoes.muted === 'object') ||
-    ('csatBaixas' in opcoes && Array.isArray(opcoes.csatBaixas))
+    ('csatBaixas' in opcoes && Array.isArray(opcoes.csatBaixas)) ||
+    'orcamentosSemRetorno' in opcoes
   ) {
     return opcoes as OpcoesSinaisDoDia;
   }
@@ -134,8 +137,20 @@ export function sinaisDoDia(
   agoraMs: number,
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): SinalDoDia[] {
-  const { sinaisIgnorados, muted, csatBaixas } = extrairOpcoesSinais(opcoes);
+  const { sinaisIgnorados, muted, csatBaixas, orcamentosSemRetorno } = extrairOpcoesSinais(opcoes);
   const out: SinalDoDia[] = [];
+  for (const o of orcamentosSemRetorno ?? []) {
+    const chave = `${o.slug}|orcamento`;
+    if (Boolean(sinaisIgnorados?.[chave])) continue;
+    out.push({
+      chave,
+      slug: o.slug,
+      nome: o.nome,
+      texto: "orçamento sem retorno",
+      explicacao: `orçamento enviado em ${o.desdeIso.slice(0, 10)} sem retorno do cliente — follow-ups de 24h/48h úteis já saíram`,
+      tom: "atencao",
+    });
+  }
   for (const e of esperando) {
     if (e.waitingMs <= DIA_MS || e.waitingMs > ESPERA_PARADA_MS) continue;
     if (muted?.[e.slug] === true) continue;

@@ -3,12 +3,28 @@ import { join } from 'node:path';
 import { DATA_DIR } from '../paths';
 import { alterarJsonAtomico, writeJsonAtomic } from '../json-store';
 
-export interface Departamento { id: string; nome: string; descricao: string; membros: string[]; roundRobin?: boolean }
+export interface Departamento {
+  id: string;
+  nome: string;
+  descricao: string;
+  membros: string[];
+  roundRobin?: boolean;
+  /** Meta de primeira resposta do cliente, em minutos de expediente; ausente = sem meta de SLA. */
+  metaPrimeiraRespostaMin?: number;
+}
 export function departamentosFile(): string { return join(DATA_DIR, '.equipe', 'departamentos.json'); }
 function valido(x: unknown): x is Departamento {
   if (!x || typeof x !== 'object') return false;
   const d = x as Departamento;
-  return typeof d.id === 'string' && typeof d.nome === 'string' && typeof d.descricao === 'string' && Array.isArray(d.membros) && d.membros.every((m) => typeof m === 'string');
+  return (
+    typeof d.id === 'string' &&
+    typeof d.nome === 'string' &&
+    typeof d.descricao === 'string' &&
+    Array.isArray(d.membros) &&
+    d.membros.every((m) => typeof m === 'string') &&
+    (d.metaPrimeiraRespostaMin === undefined ||
+      (typeof d.metaPrimeiraRespostaMin === 'number' && Number.isFinite(d.metaPrimeiraRespostaMin) && d.metaPrimeiraRespostaMin > 0))
+  );
 }
 async function lerStrict(): Promise<Departamento[]> {
   try { const x: unknown = JSON.parse(await readFile(departamentosFile(), 'utf8')); if (!Array.isArray(x) || !x.every(valido)) throw new Error('inválido'); return x; }

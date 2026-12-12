@@ -147,6 +147,26 @@ export function proximaAbertura(agora: Date, cfg: ExpedienteConfig): Date | null
   return null;
 }
 
+/**
+ * Minutos úteis (dentro da faixa do expediente) entre dois instantes —
+ * espelho de `calcularEsperaComercialMs` do painel (`web/lib/expediente-comum.ts`):
+ * sem expediente ativo, conta o tempo corrido. Janela máxima de 30 dias.
+ */
+export function minutosUteisEntre(inicioMs: number, fimMs: number, cfg: ExpedienteConfig): number {
+  if (!Number.isFinite(inicioMs) || fimMs <= inicioMs) return 0;
+  if (!cfg.ativo) return (fimMs - inicioMs) / 60_000;
+  const MAX_JANELA_MS = 30 * 24 * 60 * 60_000;
+  const start = Math.max(inicioMs, fimMs - MAX_JANELA_MS);
+  const stepMs = fimMs - start <= 2 * 60 * 60_000 ? 60_000 : 5 * 60_000;
+  let acumuladoMs = 0;
+  for (let t = start; t < fimMs; t += stepMs) {
+    const fatia = Math.min(stepMs, fimMs - t);
+    if (!cfg.timezone || foraDaFaixa(new Date(t), cfg)) continue;
+    acumuladoMs += fatia;
+  }
+  return acumuladoMs / 60_000;
+}
+
 /** Config crua (validada) ou null: arquivo ausente/inválido. Nunca lança. */
 export async function lerExpediente(dataDir: string): Promise<ExpedienteConfig | null> {
   try {

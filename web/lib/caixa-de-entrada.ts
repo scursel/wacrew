@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import { buildContacts, numberFromJid, roleOf, type Contacts } from './contacts';
-import { type GroupSummary, listGroups, readGroupRecords } from './data';
+import { type GroupSummary, chaveDoGrupo, listGroups, readGroupRecords } from './data';
 import { horaBRT } from './context';
 import { buildInbox, type InboxItem } from './inbox';
 import { relativeLabel } from './sla';
@@ -209,7 +209,7 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const filtro = opts.grupos?.length ? new Set(opts.grupos) : null;
   const [todosGrupos, triage] = await Promise.all([listGroups(), readTriage()]);
   // Silenciado some da fila do painel; aqui também, nos dois modos.
-  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[g.slug]);
+  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[chaveDoGrupo(g)]);
   const fila = await buildInbox({ grupos, ...(filtro ? { slugs: filtro } : {}) });
   const agora = Date.now();
   const { recentes: inbox, antigos, encerrados } = separarEspera(fila, opts.dias ?? 7, agora);
@@ -236,7 +236,7 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const contacts = await buildContacts();
   const recentes = grupos.filter((g) => (g.lastTimestamp ?? '') >= desde);
   const contagens = await Promise.all(
-    recentes.map(async (g) => [g.slug, contarDoCliente(await readGroupRecords(g.slug), desde, contacts)] as const),
+    recentes.map(async (g) => [g.slug, contarDoCliente(await readGroupRecords(chaveDoGrupo(g)), desde, contacts)] as const),
   );
   const itens = montarCaixa(inbox, grupos, new Map(contagens), agora);
   return { modo: 'todos', desde, total: itens.length, itens, ...extra };

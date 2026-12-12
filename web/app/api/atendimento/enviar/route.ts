@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
 import { atendenteDoPedido, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
-import { destinoDoSlug } from "@/lib/equipe/destino";
+import { destinoDaChave } from "@/lib/equipe/destino";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
 import { registrarResposta } from "@/lib/equipe/quem";
-import { CONTROL_URL } from "@/lib/paths";
+import { slugPuroDoPedido, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     if (typeof body.texto !== "string") return NextResponse.json({ error: "texto inválido" }, { status: 400 });
     const texto = body.texto.trim();
     if (!texto) return NextResponse.json({ error: "texto vazio" }, { status: 400 });
-    const jid = await destinoDoSlug(slug);
+    const jid = await destinoDaChave(slug);
     if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
     const registros = await registrosDaConversa(await irmaosLiberados(a, slug), readGroupRecords);
     const recusa = motivoDeRecusa(texto, recentesDaConta(registros, Date.now()));
@@ -28,13 +28,14 @@ export async function POST(req: Request) {
     const assinado = (await deveAssinar(a.usuario.login))
       ? assinar(texto, await nomeDeQuemEnvia(a.usuario.login))
       : texto;
-    const res = await fetch(`${CONTROL_URL}/send`, {
+    const res = await fetch(`${urlDeControleDoPedido(slug)}/send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jid,
         text: assinado,
-        slug,
+        // O coletor da linha enxerga só o slug puro da pasta dele.
+        slug: slugPuroDoPedido(slug),
         ator: "painel",
         usuario: a.usuario.login,
         ...(Array.isArray(body.mentions) && body.mentions.length ? { mentions: body.mentions } : {}),

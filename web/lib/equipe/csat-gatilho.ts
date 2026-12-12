@@ -10,6 +10,7 @@ import { slugsIrmaosDeDm } from '../dm-irmaos';
 import { criarJob, listarJobs } from '../jobs';
 import { linhaDeChave } from '../linhas';
 import { lerOrcamentos } from '../orcamentos';
+import { statusEfetivo } from '../orcamento-status';
 import { readTriage } from '../triage';
 import { lerConfigDono } from './departamentos';
 import { contatosDeIdentidade } from './identidade';
@@ -43,17 +44,12 @@ function maiorIso(mapa: Record<string, string>, chaves: readonly string[]): stri
   return melhor;
 }
 
-/** Orçamento enviado ainda pendente nesta conversa? (marcação manual de hoje; status da F4 quando existir.) */
+/** Orçamento enviado ainda pendente nesta conversa? (registro da F4 ou marcação manual.) */
 async function orcamentoPendente(chaves: readonly string[]): Promise<boolean> {
   const store = await lerOrcamentos().catch(() => null);
   if (!store) return false;
-  const futuro = store as unknown as {
-    registros?: Record<string, { status?: string }>;
-  };
-  if (futuro.registros) {
-    for (const c of chaves) {
-      if (futuro.registros[c]?.status === 'enviado') return true;
-    }
+  for (const reg of Object.values(store.registros ?? {})) {
+    if (chaves.includes(reg.chave) && statusEfetivo(reg, false) === 'enviado') return true;
   }
   const marcado = maiorIso(store.manual, chaves);
   if (!marcado) return false;

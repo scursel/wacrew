@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
@@ -104,5 +104,27 @@ describe('atribuições', () => {
     expect((await a.lerAtribuicoes()).y).toMatchObject({ departamento: null, origemDepartamento: null });
     // Departamento apagado: a conversa volta a poder ser classificada pela IA.
     expect((await a.lerAtribuicoes()).z?.iaTentouEm).toBeUndefined();
+  });
+
+  it('multi-linha: grava sob a chave composta e o evento leva linha/slugPuro/chave', async () => {
+    await writeFile(join(tmp, '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    const r = await a.registrarComResultado('oficina--dm-5511', { tipo: 'assumir', por: 'ana' });
+    expect(r.aplicou).toBe(true);
+    const estado = await a.lerAtribuicoes();
+    expect(Object.keys(estado)).toContain('oficina--dm-5511');
+    expect(estado['oficina--dm-5511']?.responsavel).toBe('ana');
+    expect(estado['dm-5511']).toBeUndefined();
+    const eventos = await a.lerHistoricoAtribuicoes('oficina--dm-5511');
+    const ev = eventos.at(-1);
+    expect(ev).toMatchObject({ slug: 'oficina--dm-5511', chave: 'oficina--dm-5511', linha: 'oficina', slugPuro: 'dm-5511', tipo: 'assumir' });
+    // A principal continua gravando no slug legado.
+    await a.registrar('dm-5511', { tipo: 'assumir', por: 'ana' });
+    expect((await a.lerAtribuicoes())['dm-5511']?.responsavel).toBe('ana');
   });
 });

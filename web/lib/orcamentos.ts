@@ -6,10 +6,39 @@
  *  - marcação manual do operador (botão "Orçamento enviado").
  * O desmarcar manual vale contra tudo que veio antes dele.
  */
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './json-store';
+import { lerLinhasSincrono, normalizarChave } from './linhas';
+import {
+  transicionarStatus,
+  type ItemOrcamento,
+  type OrcamentoRegistro,
+  type StatusOrcamento,
+} from './orcamento-status';
 import { DATA_DIR } from './paths';
+
+/**
+ * Chave de conversa nos mapas de orçamento (multi-linha, fatia 2): padrão
+ * fica no slug legado; demais em `<linha>--<slug>`. O registro é lido do
+ * `dataDir` dado (default = painel); inválido cai para a heurística de
+ * `normalizarChave` sem registro, que preserva o prefixo com cara de linha.
+ */
+function chaveDeOrcamento(slugOuChave: string, dataDir: string = DATA_DIR): string {
+  let registro;
+  try {
+    registro = lerLinhasSincrono(dataDir);
+  } catch {
+    registro = undefined;
+  }
+  const normalizada = normalizarChave(slugOuChave, registro);
+  // `resumirOrcamentos` não recebe dataDir: se o registro em mãos não conhece
+  // a linha do composto, não o colapse (uma chave já composta é chave, não
+  // nome cru) — a heurística sem registro preserva o prefixo.
+  if (slugOuChave.includes('--') && !normalizada.includes('--')) return normalizarChave(slugOuChave);
+  return normalizada;
+}
 
 export interface MsgOrcamento {
   id: string;
@@ -31,6 +60,20 @@ export interface StoreOrcamentos {
   removidos: Record<string, string>;
   /** id da mensagem (imagem) → o que o modelo de visão achou. */
   visao: Record<string, VeredictoVisao>;
+  /** id → registro estruturado de orçamento (Feature 4); ausente no arquivo legado. */
+  registros: Record<string, OrcamentoRegistro>;
+  /** Config do dono: texto dos follow-ups 24h/48h (com `{veiculo}`). */
+  config: { followupTexto?: string };
+}
+
+export const TEXTO_FOLLOWUP_PADRAO =
+  'Passando por aqui: conseguiu ver o orçamento{veiculo}? Qualquer dúvida me chama por aqui.';
+
+/** Texto do follow-up com o veículo (quando houver) interpolado, sem slot vazio quebrado. */
+export function textoFollowup(config: StoreOrcamentos['config'], veiculo?: string | null): string {
+  const base = config.followupTexto?.trim() ? config.followupTexto : TEXTO_FOLLOWUP_PADRAO;
+  const nome = veiculo?.trim() ? ` do ${veiculo.trim()}` : '';
+  return base.replaceAll('{veiculo}', nome);
 }
 
 export interface ResumoOrcamentos {
@@ -78,7 +121,7 @@ export function resumirOrcamentos(
   mensagens: ReadonlyArray<MsgOrcamento>,
   store: StoreOrcamentos,
 ): ResumoOrcamentos {
-  const chaves = typeof slug === 'string' ? [slug] : slug;
+  const chaves = (typeof slug === 'string' ? [slug] : slug).map((s) => chaveDeOrcamento(s));
   const corte = maiorDe(store.removidos, chaves) ?? '';
   let total = 0;
   let ultimo: string | null = null;
@@ -101,9 +144,15 @@ const arquivo = (dataDir = DATA_DIR) => join(dataDir, '.orcamentos.json');
 export async function lerOrcamentos(dataDir = DATA_DIR): Promise<StoreOrcamentos> {
   try {
     const j = JSON.parse(await readFile(arquivo(dataDir), 'utf8')) as Partial<StoreOrcamentos>;
-    return { manual: j.manual ?? {}, removidos: j.removidos ?? {}, visao: j.visao ?? {} };
+    return {
+      manual: j.manual ?? {},
+      removidos: j.removidos ?? {},
+      visao: j.visao ?? {},
+      registros: j.registros ?? {},
+      config: j.config ?? {},
+    };
   } catch {
-    return { manual: {}, removidos: {}, visao: {} };
+    return { manual: {}, removidos: {}, visao: {}, registros: {}, config: {} };
   }
 }
 
@@ -127,12 +176,92 @@ export function alterarOrcamentos(
 /** Botão do operador: marcar conta agora; desmarcar zera o que veio antes. */
 export function marcarOrcamento(slug: string, marcado: boolean, agora = new Date(), dataDir = DATA_DIR) {
   const iso = agora.toISOString();
+  const chave = chaveDeOrcamento(slug, dataDir);
   return alterarOrcamentos((s) => {
     if (marcado) {
-      s.manual[slug] = iso;
+      s.manual[chave] = iso;
     } else {
-      delete s.manual[slug];
-      s.removidos[slug] = iso;
+      delete s.manual[chave];
+      s.removidos[chave] = iso;
     }
   }, dataDir);
 }
+
+/** Registro mais recente da conversa (o ativo para transições e follow-ups). */
+export function registroAtual(
+  store: StoreOrcamentos,
+  chave: string,
+): OrcamentoRegistro | null {
+  const alvo = chaveDeOrcamento(chave);
+  let melhor: OrcamentoRegistro | null = null;
+  for (const r of Object.values(store.registros)) {
+    if (r.chave !== alvo) continue;
+    if (!melhor || r.criadoEm > melhor.criadoEm) melhor = r;
+  }
+  return melhor;
+}
+
+/** Cria o registro estruturado `enviado` (nasce com os follow-ups do serviço). */
+export function criarRegistroOrcamento(
+  chave: string,
+  opts: {
+    por: string;
+    agora?: Date;
+    itens?: ItemOrcamento[];
+    totalCentavos?: number;
+    veiculoId?: string;
+  },
+  dataDir = DATA_DIR,
+): Promise<OrcamentoRegistro> {
+const agoraIso = (opts.agora ?? new Date()).toISOString();
+  const chaveNormalizada = chaveDeOrcamento(chave, dataDir);
+  return alterarOrcamentos((s) => {
+    const novo: OrcamentoRegistro = {
+      id: randomUUID(),
+      chave: chaveNormalizada,
+      ...(opts.veiculoId ? { veiculoId: opts.veiculoId } : {}),
+      ...(opts.itens?.length ? { itens: opts.itens } : {}),
+      ...(opts.totalCentavos !== undefined ? { totalCentavos: opts.totalCentavos } : {}),
+      status: 'enviado',
+      criadoEm: agoraIso,
+      atualizadoEm: agoraIso,
+      enviadoPor: opts.por,
+      historico: [{ em: agoraIso, para: 'enviado', por: opts.por }],
+      followups: {},
+    };
+    s.registros[novo.id] = novo;
+    // o registro vira o "manual" da detecção (contadores legados seguem iguais).
+    s.manual[chaveNormalizada] = agoraIso;
+    return novo;
+  }, dataDir).then((s) => {
+    const achado = Object.values(s.registros).filter((r) => r.chave === chaveNormalizada)
+      .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1))[0];
+    return achado as OrcamentoRegistro;
+  });
+}
+
+/**
+ * Transição de status do registro atual da conversa (ou por id).
+ * Lança com o motivo quando a transição é inválida (a rota responde 409).
+ */
+export function transicionarRegistroOrcamento(
+  chaveOuId: string,
+  para: StatusOrcamento,
+  opts: { por: string; motivo?: string; agoraIso: string; correcaoDono?: boolean },
+  dataDir = DATA_DIR,
+): Promise<OrcamentoRegistro> {
+  return alterarOrcamentos((s) => {
+    const reg =
+      s.registros[chaveOuId] ?? registroAtual(s, chaveOuId);
+    if (!reg) throw new Error('nenhum orçamento registrado nesta conversa');
+    s.registros[reg.id] = transicionarStatus(reg, para, opts);
+    return s.registros[reg.id] as OrcamentoRegistro;
+  }, dataDir).then((s) => {
+    // alterarOrcamentos devolve o store; o registro atualizado é o de maior criadoEm
+    // quando a busca foi por chave, ou o próprio id quando veio por id.
+    const porId = s.registros[chaveOuId];
+    return (porId ?? registroAtual(s, chaveOuId)) as OrcamentoRegistro;
+  });
+}
+
+export type { OrcamentoRegistro, StatusOrcamento, ItemOrcamento };

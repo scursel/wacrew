@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -21,7 +21,7 @@ const msg = (p: Partial<MsgOrcamento>): MsgOrcamento => ({
   ...p,
 });
 
-const vazio = (): StoreOrcamentos => ({ manual: {}, removidos: {}, visao: {} });
+const vazio = (): StoreOrcamentos => ({ manual: {}, removidos: {}, visao: {}, registros: {}, config: {} });
 
 describe('ehOrcamentoPorTexto', () => {
   it('reconhece o PDF do sistema pelo nome', () => {
@@ -109,5 +109,23 @@ describe('marcarOrcamento', () => {
     const s = await lerOrcamentos(dir);
     expect(s.manual['dm-1']).toBeUndefined();
     expect(s.removidos['dm-1']).toBe('2026-11-26T12:00:00.000Z');
+  });
+
+  it('multi-linha: marca sob a chave composta, sem tocar a chave legada da outra linha', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'orc-'));
+    await writeFile(join(dir, '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    await marcarOrcamento('oficina--dm-1', true, new Date('2026-11-25T12:00:00Z'), dir);
+    const s = await lerOrcamentos(dir);
+    expect(s.manual['oficina--dm-1']).toBe('2026-11-25T12:00:00.000Z');
+    expect(s.manual['dm-1']).toBeUndefined();
+    // E o resumo pela chave composta enxerga a marcação.
+    expect(resumirOrcamentos('dm-1', [], s).manual).toBe(false);
+    expect(resumirOrcamentos('oficina--dm-1', [], s).manual).toBe(true);
   });
 });

@@ -1,11 +1,11 @@
+import { readFileSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { slugify } from './slug';
 
 /**
- * Registro de linhas de WhatsApp (multi-linha, fatia 0) — ainda NÃO ligado ao
- * painel: nenhum outro módulo importa isto em runtime. As fatias seguintes
- * (leitura por linha, chaves nos sidecars, roteamento) consomem daqui.
+ * Registro de linhas de WhatsApp (multi-linha). Ligado ao painel desde a
+ * fatia 1 (leitura de dados por linha); as fatias seguintes consomem daqui.
  *
  * Desenho (L4-multilinha-design.md §2): um processo coletor por linha; o
  * painel agrega. A linha padrão mantém as chaves legadas byte a byte
@@ -13,11 +13,10 @@ import { slugify } from './slug';
  * padrão é sintetizada e o comportamento é o de 1 linha de hoje.
  *
  * DATA_DIR e a porta de controle são DUPLICADOS localmente (em vez de
- * importar de `./paths`) de propósito: `paths.ts` está sendo editado por
- * outra frente em paralelo e esta fatia não pode acoplar nela. Os valores
+ * importar de `./paths`) de propósito: `paths.ts` importa este módulo (para
+ * os caminhos por linha), então importar de volta criaria ciclo. Os valores
  * espelham `paths.ts` (DATA_DIR de WAC_DATA_DIR/path-data e a porta
- * WAC_CONTROL_PORT de CONTROL_URL); quando a fatia 1 tocar paths.ts, troque
- * estas cópias por imports.
+ * WAC_CONTROL_PORT de CONTROL_URL).
  */
 
 export const LINHA_PRINCIPAL_ID = 'principal';
@@ -131,6 +130,35 @@ export async function lerLinhas(base?: string): Promise<RegistroLinhas> {
   }
   const valor = validarRegistroLinhas(bruto);
   cache.set(arq, { mtimeMs: st.mtimeMs, size: st.size, valor });
+  return clonar(valor);
+}
+
+const cacheSincrono = new Map<string, { mtimeMs: number; size: number; valor: RegistroLinhas }>();
+
+/**
+ * Versão síncrona (cache por mtime+size, um stat por chamada) para os
+ * caminhos quentes que não são async (resolução de caminho/URL por linha em
+ * paths.ts e nas rotas). Mesmo contrato do `lerLinhas`: sem arquivo =
+ * sintetizado; arquivo inválido lança erro legível.
+ */
+export function lerLinhasSincrono(base?: string): RegistroLinhas {
+  const arq = caminhoRegistroLinhas(base);
+  let st;
+  try {
+    st = statSync(arq);
+  } catch {
+    return registroSintetizado();
+  }
+  const hit = cacheSincrono.get(arq);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return clonar(hit.valor);
+  let bruto: unknown;
+  try {
+    bruto = JSON.parse(readFileSync(arq, 'utf8'));
+  } catch (e) {
+    throw new Error(`registro de linhas inválido em ${arq}: JSON ilegível (${(e as Error).message})`);
+  }
+  const valor = validarRegistroLinhas(bruto);
+  cacheSincrono.set(arq, { mtimeMs: st.mtimeMs, size: st.size, valor });
   return clonar(valor);
 }
 

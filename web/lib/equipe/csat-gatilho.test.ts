@@ -42,7 +42,7 @@ describe('agendarCsatPosResolver', () => {
     vi.mocked(listarJobs).mockResolvedValue([]);
     vi.mocked(criarJob).mockResolvedValue({ id: 'job-1' } as never);
     vi.mocked(readTriage).mockResolvedValue(triageBase as never);
-    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: {}, removidos: {}, visao: {} });
+    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: {}, removidos: {}, visao: {}, registros: {}, config: {} } as never);
     vi.mocked(obterContatoCrm).mockResolvedValue({
       id: slug, nome: 'Cliente', telefone: '5511999999999', atualizadoEm: '',
       veiculos: [{ id: 'v1', placaNormalizada: 'ABC1D23', modelo: 'Civic', principal: true, atualizadoEm: '' }],
@@ -77,9 +77,14 @@ describe('agendarCsatPosResolver', () => {
     await expect(agendarCsatPosResolver(entrada)).resolves.toBe(false);
     vi.mocked(readTriage).mockResolvedValue(triageBase as never);
 
-    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: { [slug]: new Date().toISOString() }, removidos: {}, visao: {} });
+    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: { [slug]: new Date().toISOString() }, removidos: {}, visao: {}, registros: {}, config: {} } as never);
     await expect(agendarCsatPosResolver(entrada)).resolves.toBe(false);
-    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: {}, removidos: {}, visao: {} });
+    vi.mocked(lerOrcamentos).mockResolvedValue({
+      manual: {}, removidos: {}, visao: {}, config: {},
+      registros: { r1: { id: 'r1', chave: slug, status: 'enviado', criadoEm: new Date().toISOString(), atualizadoEm: new Date().toISOString(), enviadoPor: 'ana', historico: [], followups: {} } },
+    } as never);
+    await expect(agendarCsatPosResolver(entrada)).resolves.toBe(false);
+    vi.mocked(lerOrcamentos).mockResolvedValue({ manual: {}, removidos: {}, visao: {}, registros: {}, config: {} } as never);
 
     vi.mocked(lerEnviosCsat).mockResolvedValue([{ telefoneCanonico: '5511999999999', chave: slug, enviadoEm: new Date().toISOString(), jobId: 'j9' }]);
     await expect(agendarCsatPosResolver(entrada)).resolves.toBe(false);

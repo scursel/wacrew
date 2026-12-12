@@ -160,6 +160,32 @@ describe('setSinalIgnorado', () => {
   });
 });
 
+describe('multi-linha: chave composta nos mapas de triagem', () => {
+  it('setter não destrói o -- e grava sob a chave da linha (principal fica legado)', async () => {
+    await writeFile(join(tmp, 'data', '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    await mod.setAlert('oficina--dm-5511999999999', true);
+    await mod.setAutonomo('oficina--dm-5511999999999', true);
+    await mod.setMuted('oficina--dm-5511999999999', true);
+    await mod.setNote('oficina--dm-5511999999999', 'nota');
+    const s = await mod.readTriage();
+    expect(s.alertar['oficina--dm-5511999999999']).toBe(true);
+    expect(s.alertar['oficina-dm-5511999999999']).toBeUndefined();
+    expect(s.autonomo['oficina--dm-5511999999999']).toBe(true);
+    expect(s.muted['oficina--dm-5511999999999']).toBe(true);
+    expect(s.muted['dm-5511999999999']).toBeUndefined();
+    expect(s.notes['oficina--dm-5511999999999']).toBe('nota');
+    // A principal continua no slug puro, byte a byte como antes da feature.
+    await mod.setMuted('dm-5511999999999', true);
+    expect((await mod.readTriage()).muted['dm-5511999999999']).toBe(true);
+  });
+});
+
 describe('setEtiquetasPadrao', () => {
   it('default vazio e união sem duplicar', async () => {
     expect((await mod.readTriage()).etiquetasPadrao).toEqual([]);

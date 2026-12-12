@@ -95,6 +95,19 @@ export function InboxItem({
             {linha.placaPrincipal}
           </span>
         )}
+        {linha.slaNivel && linha.slaNivel !== "ok" && (
+          <span
+            title={`Meta de primeira resposta: ${linha.slaMetaMin ?? "?"} min de expediente — ${linha.slaPct ?? "?"}% consumido`}
+            className={cn(
+              "inline-flex h-5 shrink-0 items-center rounded-[5px] border px-1.5 text-[11px] font-medium",
+              linha.slaNivel === "estourada"
+                ? "border-danger/40 bg-danger-bg text-danger"
+                : "border-warn-mark/40 bg-warn-bg text-warn",
+            )}
+          >
+            {linha.slaNivel === "estourada" ? "SLA estourado" : `SLA ${linha.slaPct ?? "?"}%`}
+          </span>
+        )}
         {linha.aguardaOk !== null && linha.ia?.tipo !== "ok" && (
           <span
             title={`A triagem preparou uma pergunta para o cliente; responda "ok ${linha.aguardaOk}" no seu WhatsApp para enviar`}
@@ -109,7 +122,7 @@ export function InboxItem({
         {linha.ia ? (
           <EstadoDaIa ia={linha.ia} />
         ) : linha.esperaDesde ? (
-          <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} />
+          <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} />
         ) : (
           <>
             {linha.silenciada && <Icone nome="mute" tamanho={13} className="text-fg-mute" aria-label="Silenciada" />}

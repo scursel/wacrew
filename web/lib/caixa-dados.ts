@@ -12,9 +12,11 @@ import {
   OK_VALIDO_MS,
 } from './caixa';
 import { lerContatosCrm } from './contatos-crm';
-import { type GroupSummary, listGroups } from './data';
+import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
+import { lerExpedienteWeb } from './expediente-web';
 import { buildInbox, type InboxItem } from './inbox';
-import { CONTROL_URL, DATA_DIR } from './paths';
+import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
+import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
 import { classificarPendentes } from '@/lib/equipe/classificar-departamento';
 import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
@@ -58,7 +60,7 @@ export async function contextoAtribuicao(): Promise<ContextoAtribuicao> {
 
 /** A atribuição da conversa (chave = slug canônico) em nomes. Departamento apagado vira "nenhum". */
 export function atribuicaoDaConversa(chave: string, ctx: ContextoAtribuicao): AtribuicaoFila {
-  const a: Atribuicao | undefined = ctx.atribuicoes[chave];
+  const a: Atribuicao | undefined = ctx.atribuicoes[normalizarChave(chave, registroDeLinhas())];
   const dep = a?.departamento ? ctx.departamentos.find((d) => d.id === a.departamento) : undefined;
   const responsavel = a?.responsavel ?? null;
   return {
@@ -79,14 +81,15 @@ export function paraConversa(
   agoraMs: number = Date.now(),
   placas?: string[],
 ): ConversaFila {
-  const snoozedRaw = triage?.snoozedUntil[g.slug] ?? null;
+  const chaveCompleta = chaveDoGrupo(g);
+  const snoozedRaw = triage?.snoozedUntil[chaveCompleta] ?? null;
   const snoozeExpired =
     snoozedRaw !== null &&
     ((Number.isFinite(Date.parse(snoozedRaw)) && Date.parse(snoozedRaw) <= agoraMs) ||
       Boolean(g.lastTimestamp && g.lastTimestamp > snoozedRaw));
   const snoozedUntil = snoozeExpired ? null : snoozedRaw;
-  const rawStatus = triage?.status[g.slug];
-  const resolved = triage?.resolved[g.slug];
+  const rawStatus = triage?.status[chaveCompleta];
+  const resolved = triage?.resolved[chaveCompleta];
   const reopenedAfterResolve = Boolean(resolved && g.lastTimestamp && g.lastTimestamp > resolved);
   // 'pendente'/'aberta' explícitos vencem um corte `resolved` antigo ainda gravado ao lado
   // (estado legado de antes da sincronização em setStatus): quem pôs pendente já reabriu.
@@ -102,7 +105,7 @@ export function paraConversa(
             ? 'aberta'
             : 'resolvida'
           : rawStatus ?? 'aberta';
-  const markedUnread = Boolean(triage?.markedUnread[g.slug]);
+  const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
   return {
     slug: g.slug,
     nome: g.name,
@@ -132,23 +135,32 @@ export interface IaDaCaixa {
 const ESPERA_COLETOR_MS = 1500;
 
 async function entregasVivas(): Promise<EntregaViva[]> {
-  try {
-    const res = await fetch(`${CONTROL_URL}/entregas`, { cache: 'no-store', signal: AbortSignal.timeout(ESPERA_COLETOR_MS) });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entregas?: Array<Partial<EntregaViva>> };
-    return (data.entregas ?? [])
-      .filter((e): e is EntregaViva => typeof e.ticket === 'string' && typeof e.slug === 'string' && typeof e.estado === 'string')
-      .map((e) => ({
-        ticket: e.ticket,
-        slug: e.slug,
-        estado: e.estado,
-        enviados: Number(e.enviados) || 0,
-        total: Number(e.total) || 0,
-        entregarEm: String(e.entregarEm ?? ''),
-      }));
-  } catch {
-    return [];
-  }
+  // Uma consulta por linha ativa, fundidas: linha fora do ar some da lista
+  // (como o coletor único some hoje), sem derrubar as demais.
+  const registro = registroDeLinhas();
+  const porLinha = await Promise.all(
+    linhasAtivas(registro).map(async (linha): Promise<EntregaViva[]> => {
+      try {
+        const res = await fetch(`${controlUrlDaLinha(linha.id, registro)}/entregas`, { cache: 'no-store', signal: AbortSignal.timeout(ESPERA_COLETOR_MS) });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { entregas?: Array<Partial<EntregaViva>> };
+        return (data.entregas ?? [])
+          .filter((e): e is EntregaViva => typeof e.ticket === 'string' && typeof e.slug === 'string' && typeof e.estado === 'string')
+          .map((e) => ({
+            ticket: e.ticket,
+            // O coletor reporta o slug puro da linha dele; a Caixa trabalha com a chave.
+            slug: chaveDe(linha.id, e.slug, registro),
+            estado: e.estado,
+            enviados: Number(e.enviados) || 0,
+            total: Number(e.total) || 0,
+            entregarEm: String(e.entregarEm ?? ''),
+          }));
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return porLinha.flat();
 }
 
 async function perguntasPendentes(): Promise<AguardandoOk[]> {
@@ -203,6 +215,15 @@ async function placasDoCrm(): Promise<Map<string, string[]>> {
   return mapa;
 }
 
+/** Metas de SLA (min de expediente) por departamento id, só dos que têm meta. */
+function metasSla(deptos: ReadonlyArray<{ id: string; metaPrimeiraRespostaMin?: number }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const d of deptos) {
+    if (d.metaPrimeiraRespostaMin && d.metaPrimeiraRespostaMin > 0) out[d.id] = d.metaPrimeiraRespostaMin;
+  }
+  return out;
+}
+
 /** Fila do dono: quem espera, as conversas e o que a IA está fazendo. */
 /**
  * Quem olha a Caixa da área do dono: o dono (`@dono`) ou a conta com acesso de administrador
@@ -223,7 +244,7 @@ export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string 
 }
 
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
-  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId] = await Promise.all([
+  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
     buildInbox(),
     conversasDaRequisicao(),
     iaDaCaixa(),
@@ -231,18 +252,20 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     canonicoGlobal(),
     readTriage(),
     placasDoCrm(),
+    lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
-  const placasDe = (slug: string, canonico: string) => placasPorId.get(slug) ?? placasPorId.get(canonico);
+  const placasDe = (chave: string, slug: string, canonico: string) =>
+    placasPorId.get(chave) ?? placasPorId.get(slug) ?? placasPorId.get(canonico);
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // A lista do dono não agrupa DM partida, mas a atribuição mora no slug canônico (onde as rotas gravam):
     // os dois lados mostram o mesmo responsável e departamento.
     conversas: comEsperasSemConversa(
       grupos.map((g) => {
-        const canonico = canonicoDe(g.slug);
-        return paraConversa(g, ctx, canonico, triage, agora, placasDe(g.slug, canonico));
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico));
       }),
       inbox,
       ctx,
@@ -255,6 +278,8 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
     meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
     geradoEm: agora,
+    slaMetas: metasSla(ctx.departamentos),
+    expediente,
   };
   // A IA classifica em segundo plano: a fila não espera por ela (a função não lança).
   void classificarPendentes(slugsEmEspera);
@@ -272,11 +297,12 @@ export async function filaDaEquipe(
   lista: GroupSummary[],
   eu: string,
 ): Promise<DadosFila> {
-  const [inbox, ctx, triage, placasPorId] = await Promise.all([
+  const [inbox, ctx, triage, placasPorId, expediente] = await Promise.all([
     buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
     contextoAtribuicao(),
     readTriage(),
     placasDoCrm(),
+    lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
@@ -285,8 +311,8 @@ export async function filaDaEquipe(
     // Atribuição no slug canônico (o mesmo da espera): DM partida (telefone × LID) é uma conversa só.
     conversas: comEsperasSemConversa(
       lista.map((g) => {
-        const canonico = canonicoDe(g.slug);
-        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(g.slug) ?? placasPorId.get(canonico));
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(chaveDoGrupo(g)) ?? placasPorId.get(g.slug) ?? placasPorId.get(canonico));
       }),
       inbox,
       ctx,
@@ -298,6 +324,8 @@ export async function filaDaEquipe(
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     meusDepartamentos: departamentosDe(ctx.departamentos, eu),
     geradoEm: Date.now(),
+    slaMetas: metasSla(ctx.departamentos),
+    expediente,
   };
   // Slugs já canônicos (agruparConversas). A IA classifica em segundo plano, sem atrasar a fila.
   void classificarPendentes(slugsEmEspera);
@@ -369,22 +397,30 @@ function paraEvento(linha: string): EventoEntrega | null {
 }
 
 /** Leitura guardada até o registro mudar de tamanho ou de data: a conversa consulta a cada 10 s. */
-let registro: { mtimeMs: number; size: number; eventos: EventoEntrega[] } | null = null;
+const registrosPorCaminho = new Map<string, { mtimeMs: number; size: number; eventos: EventoEntrega[] }>();
 
-/** Transições das entregas da IA numa conversa, desde um instante (o registro que o coletor grava). */
-export async function eventosDaConversa(slug: string, desde = ''): Promise<EventoEntrega[]> {
-  const caminho = join(DATA_DIR, '.entregas.jsonl');
+/**
+ * Transições das entregas da IA numa conversa, desde um instante (o registro
+ * que o coletor grava). Aceita a chave completa ou o slug legado: lê o
+ * `.entregas.jsonl` da linha da conversa e filtra pelo slug puro dentro dele.
+ */
+export async function eventosDaConversa(chaveOuSlug: string, desde = ''): Promise<EventoEntrega[]> {
+  const registroLinhas = registroDeLinhas();
+  const { linha, slug } = separarChave(normalizarChave(chaveOuSlug, registroLinhas), registroLinhas);
+  const caminho = join(dirDaLinha(linha, registroLinhas), '.entregas.jsonl');
+  let cache = registrosPorCaminho.get(caminho);
   try {
     const st = await stat(caminho);
-    if (!registro || registro.mtimeMs !== st.mtimeMs || registro.size !== st.size) {
+    if (!cache || cache.mtimeMs !== st.mtimeMs || cache.size !== st.size) {
       const eventos = (await fimDoRegistro(caminho, st.size))
         .split('\n')
         .map(paraEvento)
         .filter((e): e is EventoEntrega => e !== null);
-      registro = { mtimeMs: st.mtimeMs, size: st.size, eventos };
+      cache = { mtimeMs: st.mtimeMs, size: st.size, eventos };
+      registrosPorCaminho.set(caminho, cache);
     }
   } catch {
     return [];
   }
-  return registro.eventos.filter((e) => e.slug === slug && (!desde || e.ts >= desde));
+  return cache.eventos.filter((e) => e.slug === slug && (!desde || e.ts >= desde));
 }

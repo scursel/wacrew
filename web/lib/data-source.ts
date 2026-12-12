@@ -15,7 +15,45 @@ import { readAgentSeen, setAgentSeenMany } from './agent-seen';
 import type { Dashboard } from './dashboard';
 import type { CaixaEntrada, OpcoesCaixa } from './caixa-de-entrada';
 import type { EntradaEvento, EstadoAgenda, Evento, PatchEvento } from './google/evento';
-import { CONTROL_URL } from './paths';
+import { chaveDe, normalizarChave, type RegistroLinhas } from './linhas';
+import { registroDeLinhas, slugPuroDoPedido, urlDeControleDoPedido } from './paths';
+import { canonicalSlug, matchGrupo, type GroupRef } from './resolve-grupo';
+import { slugify } from './slug';
+
+/** URL do controle da linha de uma conversa/ pedido (slug manda; `linha` explícita valida). */
+function controlePara(opts?: { slug?: string; linha?: string }): string {
+  return urlDeControleDoPedido(opts?.slug, opts?.linha);
+}
+
+export interface GrupoDeLinha {
+  linha: string;
+  grupos: GroupRef[];
+  /** Slugs puros (pastas) daquela linha. */
+  slugs: readonly string[];
+}
+
+/**
+ * Resolve um identificador (jid, nome, slug ou chave completa) para a chave
+ * da conversa certa (multi-linha, fatia 3). Chave composta conhecida volta
+ * normalizada. Identificador que existe em MAIS de uma linha é erro
+ * explícito listando as chaves — nunca uma escolha silenciosa. Sem match,
+ * devolve o slug legado (quem chama trata "não encontrado" como hoje).
+ */
+export function resolverChaveDoGrupo(grupo: string, deCadaLinha: GrupoDeLinha[], registro: RegistroLinhas): string {
+  const normalizada = normalizarChave(grupo, registro);
+  if (normalizada.includes('--')) return normalizada;
+  const candidatos = new Set<string>();
+  for (const { linha, grupos, slugs } of deCadaLinha) {
+    const ref = matchGrupo(grupo, grupos);
+    if (ref) candidatos.add(chaveDe(linha, canonicalSlug(ref), registro));
+    else if (slugs.includes(slugify(grupo))) candidatos.add(chaveDe(linha, slugify(grupo), registro));
+  }
+  if (candidatos.size === 1) return [...candidatos][0]!;
+  if (candidatos.size > 1) {
+    throw new Error(`"${grupo}" existe em mais de uma linha: ${[...candidatos].join(', ')} — use a chave completa`);
+  }
+  return normalizada;
+}
 
 /**
  * Fachada de acesso a dados do MCP. Em modo LOCAL (default) delega às libs de
@@ -65,8 +103,8 @@ export async function dsContacts(): Promise<Contacts> {
   };
 }
 
-export async function dsGroupsConfig(): Promise<GroupEntry[]> {
-  if (!mcpRemote()) return readGroupsConfig();
+export async function dsGroupsConfig(linha?: string): Promise<GroupEntry[]> {
+  if (!mcpRemote()) return readGroupsConfig(linha);
   // No remoto, a fonte é o /api/groups (config real): o `id` é o JID @g.us — o
   // responder usa esse id como DESTINO do envio, então slug no lugar quebra o
   // envio (Baileys não conhece slug). O matchGrupo casa slug slugificando o name.
@@ -121,6 +159,8 @@ export async function dsSetAgentSeen(updates: Record<string, string>): Promise<v
 export interface SendOpts {
   humano?: boolean;
   slug?: string;
+  /** Linha do envio quando não dá para derivar do slug (validada contra o registro). */
+  linha?: string;
   typos?: boolean;
   umBalao?: boolean;
   /** Balões explícitos (um item = um balão, na ordem) — quem chama já decidiu a quebra. */
@@ -203,12 +243,13 @@ export async function dsSend(
   opts: SendOpts = {},
   extra: SendExtra = {},
 ): Promise<SendResult> {
-  const body = { jid, text, ...opts };
   let res: Response;
   if (mcpRemote()) {
-    res = await cloudPost('/api/send', body, { signal: extra.signal });
+    // No remoto quem resolve a linha é o painel (a chave viaja no slug).
+    res = await cloudPost('/api/send', { jid, text, ...opts }, { signal: extra.signal });
   } else {
-    res = await fetch(`${CONTROL_URL}/send`, {
+    const body = { ...opts, slug: opts.slug ? slugPuroDoPedido(opts.slug) : opts.slug, linha: undefined };
+    res = await fetch(`${controlePara(opts)}/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -245,22 +286,24 @@ export async function dsSend(
 }
 
 /** Estado de uma entrega humanizada por ticket ou por chat (null = nenhuma registrada). */
-export async function dsStatusEntrega(ref: { jid?: string; ticket?: string }): Promise<EntregaResumo | null> {
+export async function dsStatusEntrega(ref: { jid?: string; ticket?: string; slug?: string; linha?: string }): Promise<EntregaResumo | null> {
   const q = ref.ticket ? `ticket=${encodeURIComponent(ref.ticket)}` : `jid=${encodeURIComponent(ref.jid ?? '')}`;
   let res: Response;
   if (mcpRemote()) {
     try {
-      res = await cloudFetch(`/api/entregas?${q}`);
+      const extraQ = ref.slug ? `&slug=${encodeURIComponent(ref.slug)}` : ref.linha ? `&linha=${encodeURIComponent(ref.linha)}` : '';
+      res = await cloudFetch(`/api/entregas?${q}${extraQ}`);
     } catch (e) {
       // cloudFetch lança em qualquer status ≠ 2xx; 404 aqui é "ticket desconhecido".
       if (e instanceof Error && /HTTP 404/.test(e.message)) return null;
       throw e;
     }
   } else {
+    const controle = controlePara(ref);
     res = await fetch(
       ref.ticket
-        ? `${CONTROL_URL}/entregas/${encodeURIComponent(ref.ticket)}`
-        : `${CONTROL_URL}/entregas?jid=${encodeURIComponent(ref.jid ?? '')}`,
+        ? `${controle}/entregas/${encodeURIComponent(ref.ticket)}`
+        : `${controle}/entregas?jid=${encodeURIComponent(ref.jid ?? '')}`,
     );
   }
   if (res.status === 404) return null;
@@ -271,11 +314,11 @@ export async function dsStatusEntrega(ref: { jid?: string; ticket?: string }): P
 
 /** Cancela a entrega humanizada agendada ou em andamento (o que já saiu fica). */
 export async function dsCancelarEnvio(
-  ref: { jid?: string; ticket?: string },
+  ref: { jid?: string; ticket?: string; slug?: string; linha?: string },
 ): Promise<{ cancelado: boolean; ticket?: string; enviados?: number }> {
   const res = mcpRemote()
     ? await cloudPost('/api/cancelar-envio', ref)
-    : await fetch(`${CONTROL_URL}/cancelar-envio`, {
+    : await fetch(`${controlePara(ref)}/cancelar-envio`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(ref),
@@ -292,10 +335,11 @@ export async function dsCancelarEnvio(
 /** Libera o envio automático num chat bloqueado pelo anti-flood ("todos" libera tudo; "__nenhum__" apenas lista). */
 export async function dsLiberarAntiFlood(
   alvo: string,
+  linha?: string,
 ): Promise<{ liberados: string[]; bloqueados: Array<{ jid: string; slug?: string; desde: number }> }> {
   const res = mcpRemote()
-    ? await cloudPost('/api/anti-flood', { alvo })
-    : await fetch(`${CONTROL_URL}/anti-flood/liberar`, {
+    ? await cloudPost('/api/anti-flood', { alvo, ...(linha ? { linha } : {}) })
+    : await fetch(`${urlDeControleDoPedido(alvo.includes('--') ? alvo : undefined, linha)}/anti-flood/liberar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ alvo }),
@@ -311,9 +355,9 @@ export async function dsLiberarAntiFlood(
 }
 
 /** Edita mensagem PRÓPRIA já enviada. */
-export async function dsEditMessage(jid: string, msgId: string, texto: string): Promise<void> {
-  if (mcpRemote()) { await cloudPost('/api/edit-message', { jid, msgId, text: texto }); return; }
-  const res = await fetch(`${CONTROL_URL}/edit`, {
+export async function dsEditMessage(jid: string, msgId: string, texto: string, linha?: string): Promise<void> {
+  if (mcpRemote()) { await cloudPost('/api/edit-message', { jid, msgId, text: texto, ...(linha ? { linha } : {}) }); return; }
+  const res = await fetch(`${urlDeControleDoPedido(null, linha)}/edit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jid, msgId, text: texto }),
@@ -329,10 +373,11 @@ export async function dsReact(
   emoji: string,
   participant?: string,
   fromMe?: boolean,
+  linha?: string,
 ): Promise<void> {
-  const body = { jid, msgId, emoji, participant, fromMe };
+  const body = { jid, msgId, emoji, participant, fromMe, ...(linha ? { linha } : {}) };
   if (mcpRemote()) { await cloudPost('/api/react', body); return; }
-  const res = await fetch(`${CONTROL_URL}/react`, {
+  const res = await fetch(`${urlDeControleDoPedido(null, linha)}/react`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -348,6 +393,8 @@ interface SendMediaArgs {
   caption?: string;
   fileName?: string;
   mimetype?: string;
+  slug?: string;
+  linha?: string;
 }
 /**
  * Caminho que o `responder_midia` manda pro `dsSendMedia`. Absoluto passa como veio.
@@ -378,6 +425,8 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
       const form = new FormData();
       form.set('jid', args.jid);
       form.set('kind', args.kind);
+      if (args.slug) form.set('slug', args.slug);
+      if (args.linha) form.set('linha', args.linha);
       if (args.caption) form.set('caption', args.caption);
       if (args.fileName) form.set('fileName', args.fileName);
       if (args.mimetype) form.set('mimetype', args.mimetype);
@@ -389,10 +438,10 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
     await cloudPost('/api/send-media-json', args, { signal: extra.signal });
     return;
   }
-  const res = await fetch(`${CONTROL_URL}/send-media`, {
+  const res = await fetch(`${controlePara(args)}/send-media`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(args),
+    body: JSON.stringify({ ...args, slug: args.slug ? slugPuroDoPedido(args.slug) : undefined, linha: undefined }),
     signal: extra.signal,
   });
   const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -406,11 +455,13 @@ interface PerfilArgs {
   name?: string;
   status?: string;
   picturePath?: string;
+  linha?: string;
 }
 export async function dsEditarPerfil(args: PerfilArgs): Promise<void> {
   if (mcpRemote()) { await cloudPost('/api/profile', args); return; }
+  const controle = controlePara(args);
   const fwd = async (rota: string, body: unknown): Promise<void> => {
-    const res = await fetch(`${CONTROL_URL}${rota}`, {
+    const res = await fetch(`${controle}${rota}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),

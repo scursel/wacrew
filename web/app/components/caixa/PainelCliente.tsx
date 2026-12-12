@@ -307,11 +307,13 @@ export function PainelCliente({
         </Secao>
       )}
 
-      {dono && (
-        <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
-          <BotaoOrcamento slug={dados.slug} aoMudar={onSalvo} />
-        </Secao>
-      )}
+<Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
+        <BotaoOrcamento
+          slug={dados.slug}
+          aoMudar={onSalvo}
+          rotaBase={dono ? "/api/orcamentos" : "/api/atendimento/orcamentos"}
+        />
+      </Secao>
 
       <Secao
         id="pessoas"

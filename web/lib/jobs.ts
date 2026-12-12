@@ -63,14 +63,14 @@ export interface NovoJobPainel {
   jid: string;
   texto: string;
   executarEm?: string;
-  estado?: "aguardando_aprovacao" | "agendada";
+  estado?: "agendada" | "aguardando_aprovacao";
   criadoPor?: string;
   payload?: Record<string, unknown>;
 }
 
 /** Cria um job no coletor (o envio continua sendo dele, pela fila humanizada). */
 export async function criarJob(novo: NovoJobPainel): Promise<JobPainel> {
-  const data = await chamarJobs<{ job: JobPainel }>('/jobs', {
+  const data = await chamarJobs<{ job: JobPainel }>("/jobs", {
     method: "POST",
     body: JSON.stringify(novo),
   });

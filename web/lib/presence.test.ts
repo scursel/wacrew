@@ -39,4 +39,24 @@ describe('readPresence', () => {
     await gravar({ g: { chatJid: '1@g.us', participant: '55@s.whatsapp.net', state: 'composing', lastSeen: 5, updatedAt: Date.now() - 60_000 } });
     expect(await mod.readPresence('g')).toEqual({ status: 'offline', lastSeen: 5, participante: '55' });
   });
+
+  it('chave composta lê o .presence.json da linha certa (slug puro dentro dele)', async () => {
+    const oficina = join(tmp, 'data', 'linhas', 'oficina');
+    await mkdir(oficina, { recursive: true });
+    await writeFile(join(tmp, 'data', '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    // Mesmo slug nas duas linhas, presenças diferentes: não podem cruzar.
+    await gravar({ d: { chatJid: '1@s.whatsapp.net', participant: '5511111111111@s.whatsapp.net', state: 'available', lastSeen: 1, updatedAt: Date.now() } });
+    await writeFile(join(oficina, '.presence.json'), JSON.stringify({
+      version: 1, updatedAt: '',
+      presences: { d: { chatJid: '1@s.whatsapp.net', participant: '5522222222222@s.whatsapp.net', state: 'composing', lastSeen: 2, updatedAt: Date.now() } },
+    }));
+    expect(await mod.readPresence('oficina--d')).toEqual({ status: 'typing', lastSeen: 2, participante: '5522222222222' });
+    expect(await mod.readPresence('d')).toEqual({ status: 'online', lastSeen: 1, participante: '5511111111111' });
+  });
 });

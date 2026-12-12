@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
 export async function POST(req: Request) {
-  let body: { number?: unknown };
+  let body: { number?: unknown; linha?: unknown };
   try {
-    body = (await req.json()) as { number?: unknown };
+    body = (await req.json()) as { number?: unknown; linha?: unknown };
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
@@ -16,8 +16,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Informe o número com DDI." }, { status: 400 });
   }
 
+  let controle: string;
   try {
-    const res = await fetch(`${CONTROL_URL}/check-number`, {
+    controle = urlDeControleDoPedido(null, typeof body.linha === "string" ? body.linha : null);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  try {
+    const res = await fetch(`${controle}/check-number`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ number }),
