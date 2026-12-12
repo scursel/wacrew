@@ -63,7 +63,9 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   const naCaixa = pathname === "/atendimento" || pathname.startsWith("/atendimento/");
 
   const [disp, setDisp] = useState<StatusDisponibilidade>("online");
+  const [dispErro, setDispErro] = useState<string | null>(null);
   const [notifs, setNotifs] = useState<NotificacaoInterna[]>([]);
+  const [notifErro, setNotifErro] = useState<string | null>(null);
   const [notifAberto, setNotifAberto] = useState(false);
   const [somAtivo, setSomAtivo] = useState(false);
   const prevNaoLidasRef = useRef<number | null>(null);
@@ -97,11 +99,20 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   useEffect(() => {
     let alive = true;
     fetch("/api/atendimento/disponibilidade", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { status?: StatusDisponibilidade } | null) => {
-        if (alive && d?.status) setDisp(d.status);
+      .then(async (r) => {
+        if (!r.ok) throw new Error("disponibilidade indisponível");
+        return (await r.json()) as { status?: StatusDisponibilidade };
       })
-      .catch(() => {});
+      .then((d) => {
+        if (alive && d?.status) {
+          setDisp(d.status);
+          setDispErro(null);
+        }
+      })
+      .catch(() => {
+        // Fica o "online" inicial (mesmo default do servidor), mas o aviso aparece no perfil.
+        if (alive) setDispErro("Não foi possível carregar sua disponibilidade agora.");
+      });
     return () => {
       alive = false;
     };
@@ -110,9 +121,10 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   const carregarNotifs = useCallback(async () => {
     try {
       const r = await fetch("/api/atendimento/notificacoes", { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) throw new Error("notificações indisponíveis");
       const d = (await r.json()) as { itens?: NotificacaoInterna[] };
-      if (!Array.isArray(d.itens)) return;
+      if (!Array.isArray(d.itens)) throw new Error("notificações indisponíveis");
+      setNotifErro(null);
       const naoLidasAgora = d.itens.filter((n) => !n.lida).length;
       if (prevNaoLidasRef.current !== null && naoLidasAgora > prevNaoLidasRef.current && somAtivo) {
         tocarAlertaSuave();
@@ -120,7 +132,8 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
       prevNaoLidasRef.current = naoLidasAgora;
       setNotifs(d.itens);
     } catch {
-      /* ignora erro transitório */
+      // A lista seguinte chega no próximo ciclo (15s); com o painel aberto o erro fica visível.
+      setNotifErro("Não foi possível carregar as notificações agora.");
     }
   }, [somAtivo]);
 
@@ -144,22 +157,35 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   async function mudarDisp(novo: StatusDisponibilidade) {
     const anterior = disp;
     setDisp(novo);
+    setDispErro(null);
     try {
       const r = await fetch("/api/atendimento/disponibilidade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: novo }),
       });
-      if (!r.ok) setDisp(anterior);
-    } catch {
+      const d = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) throw new Error(d.error ?? "Não foi possível salvar sua disponibilidade. Tente de novo.");
+    } catch (e) {
       setDisp(anterior);
+      setDispErro(e instanceof Error && e.message ? e.message : "Não foi possível salvar sua disponibilidade. Tente de novo.");
     }
   }
 
   async function marcarNotifsLidas() {
+    const anteriores = notifs;
     setNotifs((cur) => cur.map((n) => ({ ...n, lida: true })));
     prevNaoLidasRef.current = 0;
-    await fetch("/api/atendimento/notificacoes", { method: "POST" }).catch(() => {});
+    try {
+      const r = await fetch("/api/atendimento/notificacoes", { method: "POST" });
+      if (!r.ok) throw new Error("marcar lidas falhou");
+      setNotifErro(null);
+    } catch {
+      // Desfaz o otimista: sem isso o selo some aqui e volta no próximo ciclo, sem explicação.
+      setNotifs(anteriores);
+      prevNaoLidasRef.current = anteriores.filter((n) => !n.lida).length;
+      setNotifErro("Não foi possível marcar as notificações como lidas.");
+    }
   }
 
   function alternarSom() {
@@ -182,14 +208,16 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setNovaSenha("");
     try {
       const r = await fetch("/api/atendimento/perfil", { cache: "no-store" });
-      if (!r.ok) return;
+      if (!r.ok) throw new Error("perfil indisponível");
       const d = (await r.json()) as { nome?: string; assinatura?: string; temDepartamento?: boolean; assinarMensagens?: boolean };
       if (d.nome) setPerfilNome(d.nome);
       if (typeof d.assinatura === "string") setPerfilAssinatura(d.assinatura);
       if (typeof d.temDepartamento === "boolean") setTemDepartamento(d.temDepartamento);
       if (typeof d.assinarMensagens === "boolean") setAssinarMsgs(d.assinarMensagens);
     } catch {
-      /* usa valores locais */
+      // Os valores locais ficam na tela, mas quem edita precisa saber que podem estar velhos
+      // (salvar por cima de uma assinatura que ele não viu apagaria o texto atual).
+      setPerfilFeedback({ ok: false, msg: "Não foi possível carregar seu perfil agora — os valores abaixo podem estar desatualizados." });
     }
   }
 
@@ -334,8 +362,16 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
                   )}
                 </div>
               </div>
+              {notifErro && (
+                <p role="alert" className="mb-2 text-[12px] text-danger">
+                  {notifErro}{" "}
+                  <button type="button" onClick={() => void carregarNotifs()} className="underline underline-offset-2">
+                    Tentar de novo
+                  </button>
+                </p>
+              )}
               {notifs.length === 0 ? (
-                <p className="py-4 text-center text-[12.5px] text-fg-faint">Nenhuma menção ou delegação recente.</p>
+                !notifErro && <p className="py-4 text-center text-[12.5px] text-fg-faint">Nenhuma menção ou delegação recente.</p>
               ) : (
                 <ul className="max-h-72 divide-y divide-line overflow-y-auto">
                   {notifs.map((n) => (
@@ -497,6 +533,11 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
                   </button>
                 ))}
               </div>
+              {dispErro && (
+                <p role="alert" className="mt-1.5 text-[12px] text-danger">
+                  {dispErro}
+                </p>
+              )}
             </div>
 
             <Field label="Nome exibido" htmlFor="atend-perfil-nome">
