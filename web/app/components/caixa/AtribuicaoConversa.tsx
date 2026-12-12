@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { RotasPainel } from "@/lib/rotas-painel";
+import { ErroAtribuicao, erroDaRespostaAtribuicao, mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Button, Icone, Select, cn } from "../ui";
 
@@ -33,19 +34,26 @@ export type CorpoAtribuicao = {
   nota?: string;
 };
 
-/** Envia uma ação de atribuição. A rota também marca a conversa como resolvida quando a ação é "resolver". */
+/**
+ * Envia uma ação de atribuição. A rota também marca a conversa como resolvida quando a ação é "resolver".
+ * Falha nunca é muda: o erro carrega a mensagem do servidor (ex.: 409 "Esta conversa já
+ * está com Fulano") ou o aviso de conexão, para quem chamou mostrar na tela.
+ */
 export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rotas: RotasPainel): Promise<void> {
-  // Sessão vencida (ou conta desativada) na área da equipe leva ao login, como as outras rotas da conversa.
-  const res = checarSessao(
-    await fetch(ROTA, {
+  let res: Response;
+  try {
+    res = await fetch(ROTA, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug, ...corpo }),
-    }),
-    rotas,
-  );
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
-  if (!res.ok || !data.ok) throw new Error("falha");
+    });
+  } catch {
+    throw new ErroAtribuicao("Não foi possível salvar agora. Confira a conexão e tente de novo.", 0);
+  }
+  // Sessão vencida (ou conta desativada) na área da equipe leva ao login, como as outras rotas da conversa.
+  checarSessao(res, rotas);
+  const erro = erroDaRespostaAtribuicao(res.status, await res.json().catch(() => null));
+  if (erro) throw erro;
 }
 
 /**
@@ -86,9 +94,12 @@ export function AtribuicaoConversa({
       setDelegando(false);
       setNotaDelegar("");
       router.refresh();
-    } catch {
-      setErro("Não foi possível salvar. Tente de novo.");
+    } catch (e) {
+      setErro(mensagemDeErro(e, "Não foi possível salvar. Tente de novo."));
       setDeptoLocal(inicial.departamento ?? "");
+      // O servidor é a verdade sobre responsável e departamento: recarrega para o chip
+      // mostrar quem está com a conversa (ex.: o 409 do "assumir" ocupado).
+      router.refresh();
     } finally {
       setOcupado(false);
     }
