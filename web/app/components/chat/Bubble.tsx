@@ -56,10 +56,18 @@ function MessageActions({
 }) {
   const rotas = useRotas();
   const [copia, setCopia] = useState<ResultadoCopia | null>(null);
+  const [erroReacao, setErroReacao] = useState(false);
+  // No toque não há hover: um botão "⋯" sempre visível em ≤860px abre a barra.
+  const [abertoToque, setAbertoToque] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  const timerReacao = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      if (timerReacao.current) clearTimeout(timerReacao.current);
+    },
+    [],
+  );
 
   async function copiar() {
     const r = await copiarTexto(m.text, typeof navigator !== "undefined" ? navigator.clipboard : undefined);
@@ -68,9 +76,10 @@ function MessageActions({
     timer.current = setTimeout(() => setCopia(null), duracaoAvisoMs(r));
   }
   async function react(emoji: string) {
+    setErroReacao(false);
     try {
       const p = rotas.reagir(slug, m, emoji);
-      checarSessao(
+      const res = checarSessao(
         await fetch(p.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -78,97 +87,157 @@ function MessageActions({
         }),
         rotas,
       );
+      if (!res.ok) throw new Error("falha ao reagir");
     } catch {
-      /* coletor offline: ignora */
+      // Falha nunca silenciosa: o aviso fica na barra até o usuário tocar de novo.
+      setErroReacao(true);
+      setAbertoToque(true);
+      if (timerReacao.current) clearTimeout(timerReacao.current);
+      timerReacao.current = setTimeout(() => setErroReacao(false), 4000);
     }
   }
 
+  const botaoAcao =
+    "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[860px]:ml-0 max-[860px]:h-10 max-[860px]:w-10";
+  const visivel = Boolean(copia || erroReacao || abertoToque);
+
+  function fecharToque() {
+    setAbertoToque(false);
+    setErroReacao(false);
+  }
+
   return (
-    <div
-      className={cn(
-        "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100",
-        mine ? "left-2" : "right-2",
-        // Com feedback de cópia, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
-        copia && "opacity-100",
-      )}
-    >
-      {!m.deleted &&
-        QUICK_REACTIONS.map((e) => (
-          <button
-            key={e}
-            type="button"
-            onClick={() => react(e)}
-            title={`Reagir com ${e}`}
-            aria-label={`Reagir com ${e}`}
-            className="rounded-full px-1 text-sm leading-none transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 motion-reduce:hover:scale-100"
-          >
-            {e}
-          </button>
-        ))}
-      {onReply && !m.deleted && (
+    <>
+      {!abertoToque && (
         <button
           type="button"
-          onClick={() => onReply(m)}
-          title="Responder"
-          aria-label="Responder"
-          className="ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-        >
-          <Icone nome="reply" tamanho={13} />
-        </button>
-      )}
-      {m.text && !m.deleted && (
-        <button
-          type="button"
-onClick={() => void copiar()}
-          title={copia === "copiado" ? "Copiado" : "Copiar texto"}
-          aria-label={copia === "copiado" ? "Copiado" : "Copiar texto"}
+          onClick={() => setAbertoToque(true)}
+          aria-expanded={false}
+          aria-label="Ações da mensagem"
+          title="Ações da mensagem"
           className={cn(
-            "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
-            copia === "copiado" && "text-accent",
+            "absolute -top-2 z-10 grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden",
+            mine ? "left-2" : "right-2",
           )}
         >
-          <Icone nome={copia === "copiado" ? "check" : "copy"} tamanho={13} />
+          <span aria-hidden className="text-[15px] leading-none">
+            ⋯
+          </span>
         </button>
       )}
-{onForward && !m.deleted && (m.text || m.mediaPath) && (
-        <button
-          type="button"
-          onClick={() => onForward(m)}
-          title="Encaminhar"
-          aria-label="Encaminhar"
-          className="grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-        >
-          <Icone nome="forward" tamanho={13} />
-        </button>
-      )}
-      {mine && !m.deleted && m.text && onStartEdit && (
-        <button
-          type="button"
-          onClick={onStartEdit}
-          title="Editar mensagem"
-          aria-label="Editar mensagem"
-          className="grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-        >
-          <Icone nome="edit" tamanho={13} />
-        </button>
-      )}
-      {mine && !m.deleted && onAskDelete && (
-        <button
-          type="button"
-          onClick={onAskDelete}
-          title="Apagar para todos"
-          aria-label="Apagar para todos"
-          className="grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-        >
-          <Icone nome="trash" tamanho={13} />
-        </button>
-      )}
-      {copia && (
-        <span role="status" className="px-1 text-[11.5px] whitespace-nowrap text-fg-dim">
-          {textoCopia(copia)}
-        </span>
-      )}
-    </div>
+      <div
+        className={cn(
+          "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-[860px]:-top-4",
+          mine ? "left-2" : "right-2",
+          // Com feedback de cópia ou de erro, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
+          visivel && "opacity-100",
+          // Fechada no toque: sem ponteiro, para não interceptar o toque na bolha.
+          !abertoToque && "max-[860px]:pointer-events-none",
+        )}
+      >
+        {!m.deleted &&
+          QUICK_REACTIONS.map((e) => (
+            <button
+              key={e}
+              type="button"
+              onClick={() => react(e)}
+              title={`Reagir com ${e}`}
+              aria-label={`Reagir com ${e}`}
+              className="grid h-6 min-w-6 place-items-center rounded-full px-1 text-sm leading-none transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 motion-reduce:hover:scale-100 max-[860px]:h-10 max-[860px]:min-w-10 max-[860px]:w-10"
+            >
+              {e}
+            </button>
+          ))}
+        {onReply && !m.deleted && (
+          <button
+            type="button"
+            onClick={() => {
+              onReply(m);
+              fecharToque();
+            }}
+            title="Responder"
+            aria-label="Responder"
+            className={botaoAcao}
+          >
+            <Icone nome="reply" tamanho={13} />
+          </button>
+        )}
+        {m.text && !m.deleted && (
+          <button
+            type="button"
+            onClick={() => void copiar()}
+            title={copia === "copiado" ? "Copiado" : "Copiar texto"}
+            aria-label={copia === "copiado" ? "Copiado" : "Copiar texto"}
+            className={cn(botaoAcao, copia === "copiado" && "text-accent")}
+          >
+            <Icone nome={copia === "copiado" ? "check" : "copy"} tamanho={13} />
+          </button>
+        )}
+        {onForward && !m.deleted && (m.text || m.mediaPath) && (
+          <button
+            type="button"
+            onClick={() => {
+              onForward(m);
+              fecharToque();
+            }}
+            title="Encaminhar"
+            aria-label="Encaminhar"
+            className={botaoAcao}
+          >
+            <Icone nome="forward" tamanho={13} />
+          </button>
+        )}
+        {mine && !m.deleted && m.text && onStartEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              onStartEdit();
+              fecharToque();
+            }}
+            title="Editar mensagem"
+            aria-label="Editar mensagem"
+            className={botaoAcao}
+          >
+            <Icone nome="edit" tamanho={13} />
+          </button>
+        )}
+        {mine && !m.deleted && onAskDelete && (
+          <button
+            type="button"
+            onClick={() => {
+              onAskDelete();
+              fecharToque();
+            }}
+            title="Apagar para todos"
+            aria-label="Apagar para todos"
+            className={cn(botaoAcao, "hover:text-danger")}
+          >
+            <Icone nome="trash" tamanho={13} />
+          </button>
+        )}
+        {copia && (
+          <span role="status" className="px-1 text-[11.5px] whitespace-nowrap text-fg-dim">
+            {textoCopia(copia)}
+          </span>
+        )}
+        {erroReacao && (
+          <span role="alert" className="px-1 text-[11.5px] whitespace-nowrap text-danger">
+            Não foi possível reagir. Tente de novo.
+          </span>
+        )}
+        {abertoToque && (
+          <button
+            type="button"
+            onClick={fecharToque}
+            aria-label="Fechar ações da mensagem"
+            title="Fechar"
+            className="grid h-6 w-6 place-items-center rounded-full text-fg-faint hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[860px]:h-10 max-[860px]:w-10 min-[861px]:hidden"
+          >
+            <Icone nome="x" tamanho={13} />
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -753,7 +822,7 @@ function MediaLightbox({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="ml-1 grid h-6 w-6 place-items-center rounded-full text-fg-faint hover:bg-elevated hover:text-fg"
+            className="ml-1 grid h-6 w-6 place-items-center rounded-full text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
           >
             <Icone nome="x" tamanho={13} />
           </button>

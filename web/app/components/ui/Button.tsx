@@ -26,8 +26,9 @@ const VARIANTS: Record<Variant, string> = {
 };
 
 const SIZES: Record<Size, string> = {
-  sm: "h-7 gap-1.5 px-2.5 text-[12.5px]",
-  md: "h-8 gap-1.5 px-3 text-[13px]",
+  // ≤860px: altura de toque ≥40px (desktop inalterado).
+  sm: "h-7 gap-1.5 px-2.5 text-[12.5px] max-[860px]:h-10",
+  md: "h-8 gap-1.5 px-3 text-[13px] max-[860px]:h-10",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

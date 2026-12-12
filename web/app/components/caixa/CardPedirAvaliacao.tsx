@@ -28,13 +28,19 @@ export function CardPedirAvaliacao({ slug, aoMudar }: { slug: string; aoMudar?: 
     fetch(url, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { jobs?: JobPainel[] } | null) => {
-        if (!alive || !Array.isArray(d?.jobs)) return;
+        if (!alive) return;
+        if (!d || !Array.isArray(d.jobs)) {
+          setErro("Não foi possível verificar o pedido de avaliação.");
+          return;
+        }
         const achado =
           d.jobs.find((j) => j.tipo === "csat" && j.estado === "aguardando_aprovacao" && (j.slug === slug || j.chave === slug)) ??
           null;
         if (achado) setJob(achado);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setErro("Não foi possível verificar o pedido de avaliação.");
+      });
     return () => {
       alive = false;
     };
@@ -63,7 +69,16 @@ export function CardPedirAvaliacao({ slug, aoMudar }: { slug: string; aoMudar?: 
     }
   }
 
-  if (!job) return null;
+  if (!job && !erro) return null;
+  if (!job) {
+    return (
+      <div className="border-b border-line px-5 py-3">
+        <p role="alert" className="text-[12.5px] text-danger">
+          {erro}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="border-b border-line px-5 py-3">

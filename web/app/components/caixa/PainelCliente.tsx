@@ -3,7 +3,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type MidiaResumo, type PainelCliente as Dados, quandoCurto } from "@/lib/caixa";
 import { instanteLongo } from "@/lib/formatar-data";
-import { ContextoCard } from "../ContextoCard";
+import { ContextoCard, EtiquetasDoCliente } from "../ContextoCard";
 import { CardPassagem } from "./CardPassagem";
 import { CardPedirAvaliacao } from "./CardPedirAvaliacao";
 import { BotaoOrcamento } from "../BotaoOrcamento";
@@ -16,18 +16,21 @@ import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, placaValida } f
 import { veiculoPrincipal, veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
-type IdSecao = "veiculo" | "resumo" | "contato" | "servico" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
+type IdSecao = "veiculo" | "resumo" | "contato" | "servico" | "orcamento" | "etiquetas" | "pessoas" | "notas" | "copiloto" | "midia";
 
 const CHAVE_SECOES = "wac-painel-secoes";
+// Ordem de atendimento: o que abre por padrão é cliente/veículo, serviço
+// atual, etiquetas e notas; resumos, ficha, copiloto e mídia nascem recolhidos.
 const ABERTAS_PADRAO: Record<IdSecao, boolean> = {
   veiculo: true,
-  resumo: true,
-  contato: true,
+  resumo: false,
+  contato: false,
   servico: true,
   orcamento: true,
+  etiquetas: true,
   pessoas: true,
   notas: true,
-  copiloto: true,
+  copiloto: false,
   midia: false,
 };
 const PESSOAS_VISIVEIS = 6;
@@ -265,7 +268,7 @@ export function PainelCliente({
         </IconButton>
       )}
 
-      <ContextoCard dados={dados} onEtiquetas={onSalvo} />
+      <ContextoCard dados={dados} />
 
       <CardPassagem slug={dados.slug} eu={eu} />
 
@@ -293,26 +296,7 @@ export function PainelCliente({
         <SecaoVeiculos slug={dados.slug} nome={dados.nome} ehDono={dono !== null} iniciais={dados.veiculos} aoMudar={onSalvo} />
       </Secao>
 
-      {dono && (
-        <Secao
-          id="resumo"
-          titulo="Histórico de resumos"
-          fim={qtdResumos !== null && qtdResumos > 0 ? <span className="font-mono tabular-nums">{qtdResumos}</span> : undefined}
-          aberta={abertas.resumo}
-          onAlternar={alternar}
-          manterMontado
-        >
-          <ResumoConversa slug={dados.slug} gatilhoGerar={pedidoResumo} onQuantidade={setQtdResumos} />
-        </Secao>
-      )}
-
-      {dono && (
-        <Secao id="contato" titulo="Ficha CRM" aberta={abertas.contato} onAlternar={alternar}>
-          <FichaCrm slug={dados.slug} nome={dados.nome} />
-        </Secao>
-      )}
-
-<Secao id="servico" titulo="Serviço" aberta={abertas.servico} onAlternar={alternar}>
+      <Secao id="servico" titulo="Serviço atual" aberta={abertas.servico} onAlternar={alternar}>
         <SecaoOS slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} veiculos={dados.veiculos} />
       </Secao>
 
@@ -323,6 +307,21 @@ export function PainelCliente({
           rotaBase={dono ? "/api/orcamentos" : "/api/atendimento/orcamentos"}
         />
       </Secao>
+
+      <Secao id="etiquetas" titulo="Etiquetas" aberta={abertas.etiquetas} onAlternar={alternar}>
+        <EtiquetasDoCliente
+          slug={dados.slug}
+          etiquetasIniciais={dono?.etiquetas ?? []}
+          conhecidasIniciais={dono?.conhecidas ?? []}
+          onEtiquetas={onSalvo}
+        />
+      </Secao>
+
+      {dono && (
+        <Secao id="notas" titulo="Notas" fim={<EstadoNotas notas={notas} />} aberta={abertas.notas} onAlternar={alternar}>
+          <NotesPanel notas={notas} nome={dados.nome} />
+        </Secao>
+      )}
 
       <Secao
         id="pessoas"
@@ -381,8 +380,21 @@ export function PainelCliente({
       </Secao>
 
       {dono && (
-        <Secao id="notas" titulo="Notas" fim={<EstadoNotas notas={notas} />} aberta={abertas.notas} onAlternar={alternar}>
-          <NotesPanel notas={notas} nome={dados.nome} />
+        <Secao id="contato" titulo="Ficha CRM" aberta={abertas.contato} onAlternar={alternar}>
+          <FichaCrm slug={dados.slug} nome={dados.nome} />
+        </Secao>
+      )}
+
+      {dono && (
+        <Secao
+          id="resumo"
+          titulo="Histórico de resumos"
+          fim={qtdResumos !== null && qtdResumos > 0 ? <span className="font-mono tabular-nums">{qtdResumos}</span> : undefined}
+          aberta={abertas.resumo}
+          onAlternar={alternar}
+          manterMontado
+        >
+          <ResumoConversa slug={dados.slug} gatilhoGerar={pedidoResumo} onQuantidade={setQtdResumos} />
         </Secao>
       )}
 

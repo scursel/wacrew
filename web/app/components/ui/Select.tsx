@@ -11,8 +11,8 @@ export type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & {
 
 /** A largura vem com o tamanho: md ocupa o campo; sm se ajusta ao texto, para caber na linha. */
 const TAMANHOS = {
-  sm: "h-7 w-auto px-2 py-0 text-[12.5px]",
-  md: "w-full px-2.5 py-1.5 text-sm",
+  sm: "h-7 w-auto px-2 py-0 text-[12.5px] max-[860px]:h-10",
+  md: "w-full px-2.5 py-1.5 text-sm max-[860px]:min-h-10",
 };
 
 export function Select({ className = "", tamanho = "md", children, ...rest }: SelectProps) {

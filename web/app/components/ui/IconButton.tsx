@@ -11,6 +11,7 @@ type Size = "sm" | "md";
  * Tamanhos:
  *   sm — 32×32 px (h-8 w-8)  — ícone 14–16 px
  *   md — 36×36 px (h-9 w-9)  — ícone 16–18 px  (era h-10 w-10; alinhado ao Button md h-9)
+ *   Em viewport ≤860px os dois viram 40×40 (alvo de toque), desktop inalterado.
  *
  * Estados: default / hover / active (afunda) / focus-ring / disabled.
  * Anel de foco via .focus-ring.
@@ -19,8 +20,8 @@ type Size = "sm" | "md";
  */
 
 const SIZES: Record<Size, string> = {
-  sm: "h-8 w-8",
-  md: "h-9 w-9",
+  sm: "h-8 w-8 max-[860px]:h-10 max-[860px]:w-10",
+  md: "h-9 w-9 max-[860px]:h-10 max-[860px]:w-10",
 };
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

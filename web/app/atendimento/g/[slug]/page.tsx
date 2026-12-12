@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
 import { atribuicaoDaConversaAberta } from "@/lib/caixa-dados";
@@ -13,6 +14,21 @@ import { readTriage } from "@/lib/triage";
 import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Título da aba com o nome da conversa — só para quem tem acesso a ela.
+ * Sem acesso (ou página inexistente), o título fica genérico: o nome do
+ * cliente nunca vaza na aba de quem não pode abrir a conversa.
+ */
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const p = await paginaDoAtendente();
+  if (!p || !p.a.chats.has(slug)) return { title: "Conversa" };
+  const lista = await listaDaPagina();
+  const canonico = p.canonicoDe(slug);
+  const item = lista?.find((x) => (x.chave ?? x.slug) === canonico || x.slug === canonico);
+  return { title: item?.name ?? "Conversa" };
+}
 
 /** Conversa da equipe: o painel do cliente mostra só pessoas e mídia (sem notas, contrato nem copiloto). */
 export default async function AtendimentoChat({ params }: { params: Promise<{ slug: string }> }) {

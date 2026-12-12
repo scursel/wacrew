@@ -51,12 +51,16 @@ export function SecaoOS({
   const [veiculoSel, setVeiculoSel] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
+  const [erroCarga, setErroCarga] = useState(false);
 
   async function carregar() {
+    setCarregando(true);
+    setErroCarga(false);
     try {
       const r = await fetch(`${rotaOS}?chave=${encodeURIComponent(slug)}&slug=${encodeURIComponent(slug)}`);
-      if (!r.ok) return;
-const j = (await r.json()) as ContextoOS;
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = (await r.json()) as ContextoOS;
       setCtx(j);
       if (j.destinoJid) setDestinoJid(j.destinoJid);
       if (j.estado?.etapa) setEtapaSel(j.estado.etapa);
@@ -66,7 +70,10 @@ const j = (await r.json()) as ContextoOS;
       }
       if (j.avisoSugerido) setAvisoTexto(j.avisoSugerido);
     } catch {
-      /* seção some em silêncio: o resto do painel segue */
+      // Falha nunca silenciosa: sem o aviso, a seção parecia vazia e a etapa, inexistente.
+      setErroCarga(true);
+    } finally {
+      setCarregando(false);
     }
   }
 
@@ -179,17 +186,28 @@ async function agendar() {
 
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3">
+      {carregando && <p className="text-[12.5px] text-fg-faint">Carregando o serviço…</p>}
+      {erroCarga && !carregando && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-[12.5px] text-danger">
+            Não foi possível carregar o serviço desta conversa.
+          </p>
+          <Button variant="subtle" size="sm" onClick={() => void carregar()}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
       {/* Stepper (desktop) */}
       <div className="hidden flex-wrap gap-1 sm:flex" role="group" aria-label="Etapa do serviço">
         {ETAPAS_OFICINA.map((etapa) => (
           <button
             key={etapa}
             type="button"
-            disabled={salvando}
+            disabled={salvando || carregando}
             onClick={() => void definirEtapa(etapa)}
             aria-pressed={etapaSel === etapa}
             className={cn(
-              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors max-[860px]:min-h-10",
               etapaSel === etapa
                 ? "border-accent bg-accent-soft text-accent"
                 : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
@@ -204,7 +222,7 @@ async function agendar() {
         className="sm:hidden"
         value={etapaSel}
         aria-label="Etapa do serviço"
-        disabled={salvando}
+        disabled={salvando || carregando}
         onChange={(e) => {
           const v = e.target.value as EtapaOficina;
           if (v) void definirEtapa(v);
@@ -330,7 +348,11 @@ async function agendar() {
           </div>
         </div>
       )}
-      {erro && <p className="text-[12px] text-danger">{erro}</p>}
+      {erro && (
+        <p role="alert" className="text-[12px] text-danger">
+          {erro}
+        </p>
+      )}
     </div>
   );
 }
