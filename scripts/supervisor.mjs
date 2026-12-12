@@ -270,6 +270,16 @@ export function adquirirLock(arquivo) {
       let vivo = false;
       if (Number.isInteger(dono) && dono > 0) {
         try { process.kill(dono, 0); vivo = true; } catch { vivo = false; }
+        // O lock sobrevive ao volume entre VIDAS do container: o pid gravado pode
+        // ter sido reciclado por outro processo no namespace novo (o supervisor
+        // anterior morreu com o container antigo). Vivo de verdade = pid vivo E
+        // cmdline de supervisor (achado no smoke: pid 7 reciclado barraria o boot).
+        if (vivo) {
+          try {
+            const cmdline = readFileSync(`/proc/${dono}/cmdline`, 'utf8');
+            vivo = cmdline.includes('supervisor.mjs');
+          } catch { /* sem /proc legível: vale o kill 0 */ }
+        }
       }
       if (vivo) {
         throw new Error(`já existe um supervisor para ${dirname(arquivo)} (pid ${dono}) — lock em ${arquivo}`);
