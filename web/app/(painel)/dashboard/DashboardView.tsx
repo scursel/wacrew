@@ -12,11 +12,13 @@ import { rotasPainel } from "@/lib/rotas-painel";
 import { FOCO } from "../_hoje/pecas";
 
 async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug: string, value: string | boolean) {
-  await fetch("/api/triage", {
+  const res = await fetch("/api/triage", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, slug, value }),
   });
+  // fetch não lança em HTTP 500: sem esta checagem a falha era silenciosa na UI otimista.
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 type Coluna = "nome" | "msgs30d";
@@ -68,9 +70,11 @@ export function DashboardView({
   const [ordem, setOrdem] = useState<Ordem>("asc");
   const [todosSinais, setTodosSinais] = useState(false);
   const [listaSinais, setListaSinais] = useState<SinalDoDia[]>(sinais);
+  const [erroSinal, setErroSinal] = useState("");
 
   useEffect(() => {
     setListaSinais(sinais);
+    setErroSinal("");
   }, [sinais]);
 
   // Quem chega pelo "Ver no painel" do Hoje quer a lista inteira.
@@ -79,23 +83,30 @@ export function DashboardView({
   }, []);
 
   async function ignorarSinal(s: SinalDoDia) {
+    const anterior = listaSinais;
     setListaSinais((prev) => prev.filter((item) => item.chave !== s.chave));
+    setErroSinal("");
     try {
       if (s.chave.endsWith("|espera")) {
         await postarTriagem("resolved", s.slug, new Date().toISOString());
       }
       await postarTriagem("ignorarSinal", s.chave, true);
     } catch {
-      // falha silenciosa na UI otimista
+      // Falha nunca silenciosa: o item volta à lista e o aviso fica visível.
+      setListaSinais(anterior);
+      setErroSinal("Não foi possível ignorar o sinal. Tente de novo.");
     }
   }
 
   async function silenciarConversa(slug: string) {
+    const anterior = listaSinais;
     setListaSinais((prev) => prev.filter((item) => item.slug !== slug));
+    setErroSinal("");
     try {
       await postarTriagem("muted", slug, true);
     } catch {
-      // falha silenciosa na UI otimista
+      setListaSinais(anterior);
+      setErroSinal("Não foi possível silenciar a conversa. Tente de novo.");
     }
   }
 
@@ -147,6 +158,11 @@ export function DashboardView({
             </>
           }
         >
+          {erroSinal && (
+            <p role="alert" className="pb-1 text-[12.5px] text-danger">
+              {erroSinal}
+            </p>
+          )}
           {listaSinais.length === 0 ? (
             <p className="py-6 text-center text-[12.5px] text-fg-faint">
               Ninguém sem resposta há mais de 24 h.
@@ -179,7 +195,7 @@ export function DashboardView({
                       title="Ignorar este sinal"
                       aria-label={`Ignorar sinal de ${s.nome}`}
                       onClick={() => void ignorarSinal(s)}
-                      className="h-7 w-7 text-fg-faint hover:text-fg"
+                      className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
                     >
                       <Icone nome="x" tamanho={14} />
                     </IconButton>
@@ -188,7 +204,7 @@ export function DashboardView({
                       title="Silenciar conversa (ocultar de Sinais e da Caixa)"
                       aria-label={`Silenciar conversa ${s.nome}`}
                       onClick={() => void silenciarConversa(s.slug)}
-                      className="h-7 w-7 text-fg-faint hover:text-fg"
+                      className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
                     >
                       <Icone nome="mute" tamanho={14} />
                     </IconButton>
@@ -210,7 +226,7 @@ export function DashboardView({
         />
       </Card>
 
-      {sla.length > 0 && (
+      {sla.length > 0 ? (
         <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px] max-[860px]:min-w-0 max-[860px]:text-[12px]">
@@ -261,6 +277,10 @@ export function DashboardView({
               </tbody>
             </table>
           </div>
+        </Card>
+      ) : (
+        <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
+          <p className="py-6 text-center text-[12.5px] text-fg-faint">Nenhuma primeira resposta registrada ainda neste período.</p>
         </Card>
       )}
 

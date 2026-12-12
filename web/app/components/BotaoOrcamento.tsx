@@ -77,6 +77,8 @@ export function BotaoOrcamento({
   );
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
+  const [erroCarga, setErroCarga] = useState(false);
+  const [tentativa, setTentativa] = useState(0);
   const [recusando, setRecusando] = useState(false);
   const [motivoComum, setMotivoComum] = useState<string>("preço");
   const [motivoLivre, setMotivoLivre] = useState("");
@@ -87,16 +89,22 @@ export function BotaoOrcamento({
       return;
     }
     let vivo = true;
+    setErroCarga(false);
     fetch(`${rotaBase}?slug=${encodeURIComponent(slug)}&chave=${encodeURIComponent(slug)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j: Estado | null) => {
-        if (vivo && j) setEstado(j);
+        if (!vivo) return;
+        // Sem isto, falha de carga deixava "Carregando…" para sempre, sem explicação.
+        if (j) setEstado(j);
+        else setErroCarga(true);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (vivo) setErroCarga(true);
+      });
     return () => {
       vivo = false;
     };
-  }, [slug, total, ultimo, rotaBase]);
+  }, [slug, total, ultimo, rotaBase, tentativa]);
 
   async function postar(corpo: Record<string, unknown>): Promise<Estado> {
     const r = await fetch(rotaBase, {
@@ -162,13 +170,24 @@ export function BotaoOrcamento({
 
   return (
     <div className="flex flex-col gap-2 px-4 py-3">
-      <p className="text-[13px] text-fg-dim">
-        {estado === null
-          ? "Carregando…"
-          : n > 0
-            ? `${n} orçamento${n > 1 ? "s" : ""} enviado${n > 1 ? "s" : ""} · último em ${diaCurto(estado.ultimo)}`
-            : "Nenhum orçamento enviado ainda."}
-      </p>
+      {estado === null && erroCarga ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-[13px] text-danger">
+            Não foi possível carregar os orçamentos desta conversa.
+          </p>
+          <Button variant="subtle" size="sm" onClick={() => setTentativa((t) => t + 1)}>
+            Tentar de novo
+          </Button>
+        </div>
+      ) : (
+        <p className="text-[13px] text-fg-dim">
+          {estado === null
+            ? "Carregando…"
+            : n > 0
+              ? `${n} orçamento${n > 1 ? "s" : ""} enviado${n > 1 ? "s" : ""} · último em ${diaCurto(estado.ultimo)}`
+              : "Nenhum orçamento enviado ainda."}
+        </p>
+      )}
 
       {estado?.deteccaoSemRegistro && (
         <div className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface-2 px-3 py-2">

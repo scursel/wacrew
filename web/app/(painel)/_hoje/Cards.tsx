@@ -84,44 +84,57 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
 const VARIANTE_TOM: Record<TomSinal, "danger" | "warn" | "neutral"> = { perigo: "danger", atencao: "warn", neutro: "neutral" };
 
 async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug: string, value: string | boolean) {
-  await fetch("/api/triage", {
+  const res = await fetch("/api/triage", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, slug, value }),
   });
+  // fetch não lança em HTTP 500: sem esta checagem a UI otimista sumia com o item e a falha era silenciosa.
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 /** Quem espera há mais de 24 h: o que pede uma decisão hoje. */
 export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
   const [itens, setItens] = useState(sinais.itens);
   const [removidos, setRemovidos] = useState(0);
+  const [erro, setErro] = useState("");
 
   useEffect(() => {
     setItens(sinais.itens);
     setRemovidos(0);
+    setErro("");
   }, [sinais.itens]);
 
   async function ignorarSinal(s: DadosHoje["sinais"]["itens"][number]) {
+    const anterior = itens;
     setItens((prev) => prev.filter((item) => item.chave !== s.chave));
     setRemovidos((n) => n + 1);
+    setErro("");
     try {
       if (s.chave.endsWith("|espera")) {
         await postarTriagem("resolved", s.slug, new Date().toISOString());
       }
       await postarTriagem("ignorarSinal", s.chave, true);
     } catch {
-      // falha silenciosa na UI otimista
+      // Falha nunca silenciosa: o item volta à lista e o aviso fica visível.
+      setItens(anterior);
+      setRemovidos((n) => Math.max(0, n - 1));
+      setErro("Não foi possível ignorar o sinal. Tente de novo.");
     }
   }
 
   async function silenciarConversa(slug: string) {
+    const anterior = itens;
     const qtd = itens.filter((item) => item.slug === slug).length;
     setItens((prev) => prev.filter((item) => item.slug !== slug));
     if (qtd > 0) setRemovidos((n) => n + qtd);
+    setErro("");
     try {
       await postarTriagem("muted", slug, true);
     } catch {
-      // falha silenciosa na UI otimista
+      setItens(anterior);
+      if (qtd > 0) setRemovidos((n) => Math.max(0, n - qtd));
+      setErro("Não foi possível silenciar a conversa. Tente de novo.");
     }
   }
 
@@ -141,6 +154,11 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
         </>
       }
     >
+      {erro && (
+        <p role="alert" className="pb-2 text-[12.5px] text-danger">
+          {erro}
+        </p>
+      )}
       {itens.length === 0 ? (
         <Vazio titulo="Nada pedindo decisão">Ninguém sem resposta há mais de 24 h.</Vazio>
       ) : (
@@ -157,7 +175,7 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
                 title="Ignorar este sinal"
                 aria-label={`Ignorar sinal de ${s.nome}`}
                 onClick={() => void ignorarSinal(s)}
-                className="h-7 w-7 text-fg-faint hover:text-fg"
+                className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
               >
                 <Icone nome="x" tamanho={14} />
               </IconButton>
@@ -166,7 +184,7 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
                 title="Silenciar conversa (ocultar de Sinais e da Caixa)"
                 aria-label={`Silenciar conversa ${s.nome}`}
                 onClick={() => void silenciarConversa(s.slug)}
-                className="h-7 w-7 text-fg-faint hover:text-fg"
+                className="h-7 w-7 text-fg-faint hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
               >
                 <Icone nome="mute" tamanho={14} />
               </IconButton>
