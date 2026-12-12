@@ -58,6 +58,7 @@ export async function POST(req: Request) {
         adicionadas: inserir.length,
         semDepartamento,
         etiquetasPadrao,
+        aviso: "Revise os textos do pack antes de usar com clientes: horários, condições e formas de pagamento são os da sua loja — ajuste no editar de cada resposta.",
       });
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : "erro ao semear o pack" }, { status: 400 });
@@ -66,6 +67,12 @@ export async function POST(req: Request) {
 
   if (typeof body.atalho !== "string" || typeof body.titulo !== "string" || typeof body.texto !== "string") {
     return NextResponse.json({ error: '"atalho", "titulo" e "texto" são obrigatórios' }, { status: 400 });
+  }
+  if (typeof body.departamentoId === "string" && body.departamentoId.trim()) {
+    const deptos = await lerDepartamentos().catch(() => []);
+    if (!deptos.some((d) => d.id === body.departamentoId)) {
+      return NextResponse.json({ error: "departamento inválido" }, { status: 400 });
+    }
   }
   try {
     const lista = await upsertRespostaPronta({

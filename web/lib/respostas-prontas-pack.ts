@@ -37,14 +37,14 @@ export const PACK_AUTOCENTER: ItemPack[] = [
     titulo: 'Boas-vindas',
     departamentoNome: 'Recepção',
     texto:
-      'Olá, {{nome}}! Aqui é {{atendente}}, do atendimento. Me conta o que você precisa hoje — pneu, revisão, freio, orçamento — que eu já te passo o caminho.',
+      'Olá, tudo bem? Aqui é {{atendente}}, do atendimento. Me conta o que você precisa hoje — pneu, revisão, freio, orçamento — que eu já te passo o caminho.',
   },
   {
     atalho: 'horario',
     titulo: 'Horário da loja',
     departamentoNome: 'Recepção',
     texto:
-      'Nosso horário de atendimento é de segunda a sábado, das 8h às 18h. Fora desse horário a sua mensagem fica aqui com a gente e respondemos na próxima abertura.',
+      'Me confirma o melhor horário para você que eu já vejo um encaixe e te confirmo. Fora do horário de atendimento a sua mensagem fica aqui com a gente e respondemos na próxima abertura.',
   },
   {
     atalho: 'onde-fica',
@@ -65,14 +65,14 @@ export const PACK_AUTOCENTER: ItemPack[] = [
     titulo: 'Preço de pneu pela medida',
     departamentoNome: 'Vendas',
     texto:
-      'Consigo cotar para você na hora. Me manda a medida do pneu que está no seu carro (ex.: 205/55 R16) e a quantidade, que eu já te passo o valor. A troca aqui já sai com montagem e balanceamento inclusos.',
+      'Consigo cotar para você na hora. Me manda a medida do pneu que está no seu carro (ex.: 205/55 R16) e a quantidade, que eu já te passo o valor detalhado aqui.',
   },
   {
     atalho: 'orcamento-pneu',
     titulo: 'Orçamento de pneus',
     departamentoNome: 'Vendas',
     texto:
-      'Perfeito. Com a medida {{medida_pneu}} eu monto o orçamento dos pneus para você — me confirma se a medida é essa e quantos pneus quer trocar (um, o par ou os quatro), que já te mando o valor com a montagem inclusa.',
+      'Perfeito. Com a medida {{medida_pneu}} eu monto o orçamento dos pneus para você — me confirma se a medida é essa e quantos pneus quer trocar (um, o par ou os quatro), que já te mando o valor detalhado.',
   },
   {
     atalho: 'orcamento-peca',
@@ -86,7 +86,7 @@ export const PACK_AUTOCENTER: ItemPack[] = [
     titulo: 'Status do carro',
     departamentoNome: 'Oficina',
     texto:
-      'Oi, {{nome}}! Segue o resumo do seu atendimento:\nVeículo: {{veiculo}}\nPlaca: {{placa}}\nQualquer novidade eu te aviso por aqui assim que sair da avaliação.',
+      'Oi! Segue o resumo do seu atendimento sobre o veículo {{veiculo}} (placa {{placa}}). Qualquer novidade eu te aviso por aqui assim que sair da avaliação.',
   },
   {
     atalho: 'carro-pronto',
@@ -107,7 +107,7 @@ export const PACK_AUTOCENTER: ItemPack[] = [
     titulo: 'Formas de pagamento',
     departamentoNome: 'Financeiro',
     texto:
-      'Aceitamos pix, cartão de crédito e débito. Sobre parcelamento, confiro o valor final do seu serviço e já te confirmo aqui quantas vezes fica — sem taxa surpresa.',
+      'Me confirma como você prefere pagar que eu já te passo as opções disponíveis e confiro o valor final do seu serviço antes de fechar — sem surpresa.',
   },
   {
     atalho: 'followup-orcamento',
