@@ -46,13 +46,20 @@ async function fila(gw: ReturnType<typeof gatewayFalso>['gw']) {
   return FilaEnvio.carregar({ dataDir, gateway: gw, conectado: () => true, rng: () => 0.5 });
 }
 
+/** setTimeout de verdade, guardado antes de o vi.useFakeTimers trocar o global. */
+const setTimeoutReal = globalThis.setTimeout;
+const esperaReal = (ms: number) => new Promise((r) => setTimeoutReal(r, ms));
+
 /**
  * Deixa o I/O real (fs) andar entre os timers falsos. Só `setImmediate` não basta com a suíte
  * inteira rodando em paralelo: a leitura do disco passa das voltas e o teste avança antes dela.
+ * (O flush de 100×setImmediate do upstream flakou aqui sob carga; volta o do fork.)
  */
 async function flush() {
-  // Folga para disco lento (sandbox/CI): com 10 voltas o tick às vezes não terminava a gravação.
-  for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setImmediate(r));
+    await esperaReal(2);
+  }
 }
 async function avancar(ms: number) {
   let restante = ms;
