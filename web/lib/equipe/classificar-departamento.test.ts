@@ -178,6 +178,13 @@ describe('classificarPendentes', () => {
     const a = (await atrib.lerAtribuicoes())['grupo-com-chave'];
     expect(a).toMatchObject({ departamento: 'suporte', origemDepartamento: 'ia' });
     expect(a?.iaTentouEm).toBeTruthy();
+    // O mesmo registro entra no histórico append-only, no formato de sempre.
+    const { readFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const historico = await readFile(join(tmp, 'data', '.equipe', 'atribuicoes.jsonl'), 'utf8');
+    expect(historico).toContain('"slug":"grupo-com-chave"');
+    expect(historico).toContain('"tipo":"sugestao"');
+    expect(historico).toContain('"departamento":"suporte"');
   });
 
   it('conversa que já tem departamento ou já foi tentada não é reclassificada', async () => {

@@ -30,6 +30,8 @@ export interface RotasPainel {
   caixa: string;
   /** Dados da fila, para a Caixa se atualizar sem refazer a página. */
   fila: string;
+  /** POST explícito que dispara a sugestão de departamento da IA (o GET da fila só lê). */
+  classificar: string;
   chat(slug: string): string;
   status: string;
   respostasProntas: string;
@@ -71,6 +73,7 @@ const DONO: RotasPainel = {
   inicio: '/',
   caixa: '/inbox',
   fila: '/api/caixa/fila',
+  classificar: '/api/caixa/classificar',
   chat: (slug) => `/g/${slug}`,
   status: '/api/status',
   respostasProntas: '/api/respostas-prontas',
@@ -118,6 +121,7 @@ const ATENDIMENTO: RotasPainel = {
   inicio: '/atendimento',
   caixa: '/atendimento',
   fila: `${BASE}/fila`,
+  classificar: `${BASE}/classificar`,
   chat: (slug) => `/atendimento/g/${slug}`,
   status: `${BASE}/status`,
   respostasProntas: `${BASE}/respostas-prontas`,
