@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -9,9 +9,9 @@ export const runtime = "nodejs";
  * - `novo_qr`: encerra a sessão atual, arquiva credenciais antigas e gera um QR novo.
  */
 export async function POST(req: Request) {
-  let body: { acao?: unknown };
+  let body: { acao?: unknown; linha?: unknown };
   try {
-    body = (await req.json()) as { acao?: unknown };
+    body = (await req.json()) as { acao?: unknown; linha?: unknown };
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
@@ -23,8 +23,14 @@ export async function POST(req: Request) {
 
   const rota = acao === "reconectar" ? "/reconnect" : "/reset-session";
 
+  let controle: string;
   try {
-    const res = await fetch(`${CONTROL_URL}${rota}`, {
+    controle = urlDeControleDoPedido(null, typeof body.linha === "string" ? body.linha : null);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  try {
+    const res = await fetch(`${controle}${rota}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",

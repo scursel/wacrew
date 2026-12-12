@@ -349,15 +349,19 @@ export function slugValido(slug: string): boolean {
 const RESERVADOS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString', 'valueOf']);
 
 /**
- * Resolve o slug de um chat no jid usado para enviar. Grupo vem do
- * groups.config (slug estável por jid); DM é derivada do próprio slug.
+ * Resolve a chave de um chat no jid usado para enviar. Aceita a chave
+ * completa (`<linha>--<slug>`): grupo vem do groups.config DA LINHA (slug
+ * estável por jid); DM é derivada do slug puro. Slug cru é a padrão, como hoje.
  */
-export async function jidDoSlug(slug: string): Promise<string | null> {
+export async function jidDoSlug(chaveOuSlug: string): Promise<string | null> {
+  const { separarChave } = await import("@/lib/linhas");
+  const { registroDeLinhas } = await import("@/lib/paths");
+  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
   const dm = /^dm-(\d+)$/.exec(slug);
   if (dm?.[1]) return `${dm[1]}@s.whatsapp.net`;
   const { readGroupsConfig } = await import("@/lib/config");
   const { slugify } = await import("@/lib/slug");
-  const config = await readGroupsConfig().catch(() => []);
+  const config = await readGroupsConfig(linha).catch(() => []);
   const achado = config.find((g) => (g.slug ?? slugify(g.name)) === slug);
   return achado?.id ?? null;
 }

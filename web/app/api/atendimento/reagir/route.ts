@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
 import { atendenteDoPedido, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { registrosDaConversa } from "@/lib/equipe/envio";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     const registros = await registrosDaConversa(await irmaosLiberados(a, slug), readGroupRecords);
     const alvo = registros.find((r) => r.id === body.msgId);
     if (!alvo) throw new ErroHttp(404, "mensagem não encontrada neste chat");
-    const res = await fetch(`${CONTROL_URL}/react`, {
+    const res = await fetch(`${urlDeControleDoPedido(slug)}/react`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid: alvo.groupJid, msgId: alvo.id, participant: alvo.sender, fromMe: Boolean(alvo.fromMe), emoji: body.emoji }),

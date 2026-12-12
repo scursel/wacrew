@@ -145,3 +145,43 @@ describe('atendentePeloToken: atendente vê todas as conversas existentes', () =
     }
   });
 });
+
+describe('multi-linha: irmãos de DM não cruzam linhas', () => {
+  const c = contatos([['98200000000001', '5511999999999']]);
+  const existentes = new Set([
+    'dm-5511999999999', 'dm-98200000000001',
+    'oficina--dm-5511999999999', 'oficina--dm-98200000000001',
+  ]);
+
+  async function comRegistro() {
+    await mkdir(dados.data, { recursive: true });
+    await writeFile(join(dados.data, '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+  }
+
+  it('chatsEfetivos da Oficina só abre irmãos da Oficina', async () => {
+    await comRegistro();
+    expect(chatsEfetivos(['oficina--dm-5511999999999'], c, existentes)).toEqual(
+      new Set(['oficina--dm-5511999999999', 'oficina--dm-98200000000001']),
+    );
+    expect(chatsEfetivos(['dm-5511999999999'], c, existentes)).toEqual(
+      new Set(['dm-5511999999999', 'dm-98200000000001']),
+    );
+  });
+
+  it('irmaosPermitidos e exigirChat são pela chave completa', async () => {
+    await comRegistro();
+    const chats = new Set(['oficina--dm-98200000000001', 'dm-5511999999999']);
+    expect(irmaosPermitidos(chats, 'oficina--dm-98200000000001', c, existentes))
+      .toEqual(['oficina--dm-98200000000001']);
+    const a = { chats } as unknown as Parameters<typeof exigirChat>[0];
+    expect(() => exigirChat(a, 'oficina--dm-98200000000001')).not.toThrow();
+    // Liberado na padrão não libera o mesmo slug na Oficina.
+    expect(() => exigirChat(a, 'oficina--dm-5511999999999')).toThrow(/não encontrado/);
+  });
+});

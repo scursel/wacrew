@@ -8,9 +8,10 @@ import { carimboDoPainel, credenciaisDoDono, SESSION_COOKIE } from "@/lib/equipe
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { chaveDeSessao } from "@/lib/equipe/sessao";
 import { DONO } from "@/lib/equipe/atribuicoes";
+import { jidConfereComChave } from "@/lib/equipe/destino";
 import { registrarResposta } from "@/lib/equipe/quem";
 import { mimeDoNome, nomeSeguro } from "@/lib/nome-arquivo";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -36,6 +37,7 @@ export async function POST(req: Request) {
   const caption = form.get("caption");
   const file = form.get("file");
   const slug = form.get("slug");
+  const linhaForm = form.get("linha");
   const quotedId = form.get("quotedId");
 
   if (typeof jid !== "string" || !jid) {
@@ -58,6 +60,18 @@ export async function POST(req: Request) {
     chaveDeSessao(),
   );
 
+  // Multi-linha (fatia 3): linha da chave no servidor + conferência do jid,
+  // antes de gravar o arquivo temporário.
+  let controle: string;
+  try {
+    controle = urlDeControleDoPedido(typeof slug === "string" ? slug : null, typeof linhaForm === "string" ? linhaForm : null);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  if (typeof slug === "string" && slug && !(await jidConfereComChave(slug, jid).catch(() => true))) {
+    return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
+  }
+
   const dir = join(tmpdir(), "wa-outbox");
   await mkdir(dir, { recursive: true });
   const fileName = nomeSeguro(file.name, `arquivo-${randomUUID()}`);
@@ -71,7 +85,7 @@ export async function POST(req: Request) {
     meta && (await deveAssinar(meta.usuario)) ? assinar(legenda, await nomeDeQuemEnvia(meta.usuario)) : legenda;
 
   try {
-    const res = await fetch(`${CONTROL_URL}/send-media`, {
+    const res = await fetch(`${controle}/send-media`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

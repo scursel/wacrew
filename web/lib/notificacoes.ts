@@ -1,7 +1,7 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { conversasDaRequisicao } from './caixa-dados';
-import { conversationName, type MessageRecord } from './data';
+import { chaveDoGrupo, conversationName, type MessageRecord } from './data';
 import { DATA_DIR, safeDataPath } from './paths';
 import { readTriage } from './triage';
 
@@ -222,7 +222,7 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
     const grupos = await conversasDaRequisicao();
     for (const g of grupos) {
       nomesPorSlug.set(g.slug, g.name);
-      if (!muted[g.slug] && !g.muted) {
+      if (!muted[chaveDoGrupo(g)] && !g.muted) {
         try {
           safeDataPath(g.slug, 'messages.jsonl');
           slugsAtivos.push(g.slug);

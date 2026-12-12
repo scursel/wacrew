@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { conversasDaRequisicao } from './caixa-dados';
 import { buildContacts, numberFromJid, roleOf } from './contacts';
-import { readGroupRecords } from './data';
+import { chaveDoGrupo, readGroupRecords } from './data';
 import { cachedByStat } from './file-cache';
 import {
   autorDaMensagem,
@@ -68,9 +68,9 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
   const daFila = janelasDaFila(transicoes);
   const valor = await Promise.all(
     grupos
-      .filter((g) => conversaDeTrabalho(g, triagem.muted[g.slug] === true, contatos.ownIds))
+      .filter((g) => conversaDeTrabalho(g, triagem.muted[chaveDoGrupo(g)] === true, contatos.ownIds))
       .map(async (g): Promise<ConversaPainel> => {
-        const msgs = (await readGroupRecords(g.slug))
+        const msgs = (await readGroupRecords(chaveDoGrupo(g)))
           .map((r) => {
             const ms = Date.parse(r.timestamp);
             const autor = autorDaMensagem(

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -9,17 +9,23 @@ export const runtime = "nodejs";
  * "cancela" e o que o MCP usa por ticket.
  */
 export async function POST(req: Request) {
-  let body: { jid?: string; ticket?: string };
+  let body: { jid?: string; ticket?: string; slug?: string; linha?: string };
   try {
-    body = (await req.json()) as { jid?: string; ticket?: string };
+    body = (await req.json()) as { jid?: string; ticket?: string; slug?: string; linha?: string };
   } catch {
     return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
   }
   if (!body.jid && !body.ticket) {
     return NextResponse.json({ error: "jid ou ticket é obrigatório" }, { status: 400 });
   }
+  let controle: string;
   try {
-    const res = await fetch(`${CONTROL_URL}/cancelar-envio`, {
+    controle = urlDeControleDoPedido(body.slug, body.linha);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  try {
+    const res = await fetch(`${controle}/cancelar-envio`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid: body.jid, ticket: body.ticket }),

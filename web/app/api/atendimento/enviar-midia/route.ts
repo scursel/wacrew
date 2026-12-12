@@ -6,11 +6,11 @@ import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
 import { atendenteDoPedido, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
-import { destinoDoSlug } from "@/lib/equipe/destino";
+import { destinoDaChave } from "@/lib/equipe/destino";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
 import { registrarResposta } from "@/lib/equipe/quem";
 import { mimeDoNome, nomeSeguro } from "@/lib/nome-arquivo";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       const recusa = motivoDeRecusa(caption, recentesDaConta(registros, Date.now()));
       if (recusa) return NextResponse.json({ error: recusa }, { status: 422 });
     }
-    const jid = await destinoDoSlug(slug);
+    const jid = await destinoDaChave(slug);
     if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
     const dir = join(tmpdir(), "wa-outbox");
     await mkdir(dir, { recursive: true });
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
     const legenda = (await deveAssinar(a.usuario.login))
       ? assinar(caption, await nomeDeQuemEnvia(a.usuario.login))
       : caption;
-    const res = await fetch(`${CONTROL_URL}/send-media`, {
+    const res = await fetch(`${urlDeControleDoPedido(slug)}/send-media`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

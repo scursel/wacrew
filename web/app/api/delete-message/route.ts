@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { jidConfereComChave } from "@/lib/equipe/destino";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -8,6 +9,8 @@ interface Body {
   msgId?: string;
   participant?: string;
   fromMe?: boolean;
+  slug?: string;
+  linha?: string;
 }
 
 async function apagar(req: Request) {
@@ -20,8 +23,17 @@ async function apagar(req: Request) {
   if (!body.jid || !body.msgId) {
     return NextResponse.json({ error: "jid e msgId são obrigatórios" }, { status: 400 });
   }
+  let controle: string;
   try {
-    const res = await fetch(`${CONTROL_URL}/message`, {
+    controle = urlDeControleDoPedido(body.slug, body.linha);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  if (body.slug && !(await jidConfereComChave(body.slug, body.jid).catch(() => true))) {
+    return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
+  }
+  try {
+    const res = await fetch(`${controle}/message`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
