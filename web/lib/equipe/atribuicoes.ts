@@ -19,7 +19,7 @@ export type Atribuicoes = Record<string, Atribuicao>;
 export type EventoAtribuicao =
   | { tipo: 'assumir'; por: string }
   | { tipo: 'responder'; por: string }
-  | { tipo: 'delegar'; por: string; para: string | null; departamento?: string | null; nota?: string }
+  | { tipo: 'delegar'; por: string; para: string | null; departamento?: string | null; nota?: string; resumo?: string; motivo?: string }
   | { tipo: 'soltar'; por: string }
   | { tipo: 'departamento'; por: string; departamento: string | null }
   | { tipo: 'sugestao'; departamento: string | null; viuAte?: string }
@@ -33,6 +33,10 @@ export interface RegistroEventoAtribuicao {
   para?: string | null;
   departamento?: string | null;
   nota?: string;
+  /** Resumo da passagem (F8): o que quem recebe precisa saber sem reler a conversa. */
+  resumo?: string;
+  /** Motivo curto da delegação (F8): "precisa de pneu — só Oficina". */
+  motivo?: string;
 }
 
 export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao, agoraIso: string): Atribuicoes {
