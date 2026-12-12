@@ -95,7 +95,11 @@ const ORDEM_TOM: Record<TomSinal, number> = { perigo: 0, atencao: 1, neutro: 2 }
 export interface OpcoesSinaisDoDia {
   sinaisIgnorados?: Record<string, string>;
   muted?: Record<string, boolean>;
+  /** Notas baixas do CSAT (F7) dos últimos 7 dias, para o selo "nota baixa sem retorno". */
+  csatBaixas?: Array<{ slug: string; nome?: string; nota: number; timestamp: string }>;
 }
+
+const JANELA_CSAT_BAIXA_MS = 7 * 24 * 60 * 60_000;
 
 function extrairOpcoesSinais(
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
@@ -103,7 +107,8 @@ function extrairOpcoesSinais(
   if (!opcoes) return {};
   if (
     ('sinaisIgnorados' in opcoes && typeof opcoes.sinaisIgnorados === 'object') ||
-    ('muted' in opcoes && typeof opcoes.muted === 'object')
+    ('muted' in opcoes && typeof opcoes.muted === 'object') ||
+    ('csatBaixas' in opcoes && Array.isArray(opcoes.csatBaixas))
   ) {
     return opcoes as OpcoesSinaisDoDia;
   }
@@ -129,8 +134,7 @@ export function sinaisDoDia(
   agoraMs: number,
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): SinalDoDia[] {
-  const { sinaisIgnorados, muted } = extrairOpcoesSinais(opcoes);
-  void agoraMs;
+  const { sinaisIgnorados, muted, csatBaixas } = extrairOpcoesSinais(opcoes);
   const out: SinalDoDia[] = [];
   for (const e of esperando) {
     if (e.waitingMs <= DIA_MS || e.waitingMs > ESPERA_PARADA_MS) continue;
@@ -141,6 +145,20 @@ export function sinaisDoDia(
     const texto = horas < 48 ? `sem resposta há ${horas} h` : `sem resposta há ${Math.floor(e.waitingMs / DIA_MS)} dias`;
     const explicacao = explicacaoEspera(e);
     out.push({ chave, slug: e.slug, nome: e.groupName, texto, explicacao, tom: 'perigo' });
+  }
+  for (const baixa of csatBaixas ?? []) {
+    const t = Date.parse(baixa.timestamp);
+    if (!Number.isFinite(t) || agoraMs - t > JANELA_CSAT_BAIXA_MS) continue;
+    const chave = `${baixa.slug}|csat-baixa`;
+    if (Boolean(sinaisIgnorados?.[chave])) continue;
+    out.push({
+      chave,
+      slug: baixa.slug,
+      nome: baixa.nome ?? baixa.slug,
+      texto: `nota baixa na avaliação (${baixa.nota}/5)`,
+      explicacao: 'Cliente deu nota baixa na pesquisa de satisfação: retornar para entender e resolver',
+      tom: 'perigo',
+    });
   }
   return out.map((s, i) => ({ s, i })).sort((a, b) => ORDEM_TOM[a.s.tom] - ORDEM_TOM[b.s.tom] || a.i - b.i).map(({ s }) => s);
 }

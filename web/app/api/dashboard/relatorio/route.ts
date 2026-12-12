@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { lerCsat, resumoCsat } from '@/lib/csat';
 import { DONO, lerHistoricoAtribuicoes } from '@/lib/equipe/atribuicoes';
-import { lerNomeDono } from '@/lib/equipe/departamentos';
+import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { lerUsuarios } from '@/lib/equipe/usuarios';
 import { periodoDe } from '@/lib/painel';
 
@@ -32,11 +32,12 @@ export async function GET(req: Request) {
   const formato = url.searchParams.get('formato');
   const corteIso = new Date(Date.now() - periodo * 86_400_000).toISOString();
 
-  const [eventos, usuarios, nomeDono, csatLista] = await Promise.all([
+  const [eventos, usuarios, nomeDono, csatLista, deptos] = await Promise.all([
     lerHistoricoAtribuicoes(),
     lerUsuarios(),
     lerNomeDono(),
     lerCsat(),
+    lerDepartamentos(),
   ]);
 
   const csatPeriodo = csatLista.filter((c) => c.timestamp >= corteIso);
@@ -92,9 +93,14 @@ export async function GET(req: Request) {
     });
   }
 
+  const depNome = new Map(deptos.map((d) => [d.id, d.nome]));
+  const porDepartamento = Object.fromEntries(
+    Object.entries(resumo.porDepartamento).map(([id, v]) => [id, { ...v, nome: depNome.get(id) ?? id }]),
+  );
+
   return NextResponse.json({
     periodoDias: periodo,
     agentes,
-    csat: resumo,
+    csat: { ...resumo, porDepartamento },
   });
 }

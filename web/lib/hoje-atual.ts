@@ -2,6 +2,8 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readStatus } from './config';
 import { conversasDaRequisicao } from './caixa-dados';
+import { lerCsat } from './csat';
+import { lerConfigDono } from './equipe/departamentos';
 import {
   dataPorExtenso,
   type EstadoWhatsApp,
@@ -94,12 +96,14 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-  const [inbox, status, triagem, conversas, transicoes] = await Promise.all([
+  const [inbox, status, triagem, conversas, transicoes, csatLista, configDono] = await Promise.all([
     buildInbox({ grupos }),
     readStatus(),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),
+    lerCsat().catch(() => []),
+    lerConfigDono().catch(() => null),
   ]);
 
   const chats: Record<string, ChatHoje> = {};
@@ -107,9 +111,13 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const porSlug = new Map(grupos.map((g) => [g.slug, g]));
   const chat = (slug: string, nome?: string): ChatHoje => chats[slug] ?? { nome: nome ?? slug, avatarPath: null };
 
+  const corteCsat = configDono?.csatNotaBaixaMax ?? 2;
   const sinais = sinaisDoDia(inbox, agoraMs, {
     sinaisIgnorados: triagem.sinaisIgnorados,
     muted: triagem.muted,
+    csatBaixas: csatLista
+      .filter((c) => c.nota <= corteCsat)
+      .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
 
