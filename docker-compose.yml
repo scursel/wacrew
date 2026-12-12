@@ -42,7 +42,7 @@ services:
     volumes:
       - wacrew-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:3000/login && curl -fsS -o /dev/null http://127.0.0.1:${WAC_CONTROL_PORT:-4310}/health"]
+      test: ["CMD-SHELL", "sh /app/scripts/healthcheck.sh"]
       interval: 30s
       timeout: 5s
       start_period: 60s

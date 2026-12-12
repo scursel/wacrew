@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,6 +61,43 @@ let dataDir = '';
 let supervisores: SupervisorHandle[] = [];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('planoAtual: contenção por realpath (symlink para fora do volume)', () => {
+  it('linha cujo dataDir é symlink para fora do DATA_DIR do painel é pulada', async () => {
+    const ctx = await mkdtemp(join(tmpdir(), 'wac-sup-real-'));
+    try {
+      const painel = join(ctx, 'painel');
+      const fora = join(ctx, 'fora');
+      mkdirSync(join(painel, 'linhas'), { recursive: true });
+      mkdirSync(join(fora, 'oficina'), { recursive: true });
+      symlinkSync(join(fora, 'oficina'), join(painel, 'linhas', 'oficina'), 'dir');
+      writeFileSync(
+        join(painel, '.linhas.json'),
+        JSON.stringify({
+          versao: 1,
+          linhas: [
+            {
+              id: 'oficina', rotulo: 'Oficina', padrao: true, ativa: true, controlPort: 4325,
+              dataDir: 'linhas/oficina', authDir: '../auth-oficina', groupsConfig: '../groups-oficina.json',
+            },
+          ],
+        }),
+        'utf8',
+      );
+      const { planoAtual } = (await import('./supervisor.mjs')) as unknown as {
+        planoAtual: (env?: Record<string, string | undefined>) => {
+          coletores: Array<{ id: string }>;
+          erros: string[];
+        };
+      };
+      const plano = planoAtual({ WAC_DATA_DIR: painel });
+      expect(plano.coletores.map((c) => c.id)).not.toContain('oficina');
+      expect(plano.erros.join(' ')).toMatch(/realpath|fora/);
+    } finally {
+      await rm(ctx, { recursive: true, force: true });
+    }
+  });
+});
 
 async function esperarAte(cond: () => boolean, ms = 8000): Promise<void> {
   const t0 = Date.now();
