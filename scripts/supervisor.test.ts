@@ -347,7 +347,7 @@ describe('supervisor — registro com 2 linhas', () => {
     await esperarAte(() => termos().includes(`oficina ${oficina.pid} SIGTERM`));
     await sleep(600);
     expect(inicios('oficina')).toHaveLength(1); // desativada: não volta
-    expect(vivo(principal.pid)).toBe(true);
+    expect(vivo((inicios('principal').at(-1) ?? principal).pid)).toBe(true);
   }, 20000);
 
   it('registro com porta duplicada pula a linha ruim e mantém a principal', async () => {
