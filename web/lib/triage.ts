@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alterarJsonAtomico } from './json-store';
-import { DATA_DIR } from './paths';
-import { slugify } from './slug';
+import { normalizarChave } from './linhas';
+import { DATA_DIR, registroDeLinhas } from './paths';
 
 /** Ciclo de vida explícito da conversa na inbox. */
 export type StatusConversa = 'aberta' | 'pendente' | 'adiada' | 'resolvida';
 
-/** Estado de triagem do painel (slug = grupo). Arquivo do painel; o coletor não toca. */
+/** Estado de triagem do painel (chave = slug na padrão, `<linha>--<slug>` nas demais). Arquivo do painel; o coletor não toca. */
 const TRIAGE_FILE = join(DATA_DIR, '.triage.json');
 
 export interface TriageState {
@@ -100,16 +100,28 @@ async function alterarTriage(fn: (state: TriageState) => void): Promise<void> {
   await alterarJsonAtomico(TRIAGE_FILE, emptyState, fn, { normalizar: normalizeTriage });
 }
 
+/**
+ * Chave canônica da conversa nos mapas de triagem (multi-linha, fatia 2):
+ * linha padrão fica com o slug legado byte a byte; as demais gravam
+ * `<linha>--<slug>`. `normalizarChave` separa o prefixo ANTES do slugify —
+ * slugificar a chave inteira destruiria `oficina--dm-...`. Nome cru de
+ * grupo continua virando o slug da pasta, como os setters faziam.
+ */
+function chaveDe(slugOuChave: string): string {
+  return normalizarChave(slugOuChave, registroDeLinhas());
+}
+
 /** Marca resolvido até o timestamp; passe '' para desfazer (remove a entrada). */
 export async function setResolved(slug: string, isoTimestamp: string): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
     if (isoTimestamp) {
-      state.resolved[slug] = isoTimestamp;
-      state.status[slug] = 'resolvida';
-      delete state.snoozedUntil[slug];
+      state.resolved[chave] = isoTimestamp;
+      state.status[chave] = 'resolvida';
+      delete state.snoozedUntil[chave];
     } else {
-      delete state.resolved[slug];
-      if (state.status[slug] === 'resolvida') delete state.status[slug];
+      delete state.resolved[chave];
+      if (state.status[chave] === 'resolvida') delete state.status[chave];
     }
   });
 }
@@ -122,58 +134,63 @@ export async function setResolved(slug: string, isoTimestamp: string): Promise<v
  * apaga o corte, senão a Caixa volta a mostrar "resolvida" por cima da escolha.
  */
 export async function setStatus(slug: string, status: StatusConversa | null): Promise<void> {
+  const chave = chaveDe(slug);
   const agoraIso = status === 'resolvida' ? new Date().toISOString() : null;
   await alterarTriage((state) => {
     if (!status || status === 'aberta') {
-      delete state.status[slug];
-      delete state.snoozedUntil[slug];
-      delete state.resolved[slug];
+      delete state.status[chave];
+      delete state.snoozedUntil[chave];
+      delete state.resolved[chave];
     } else if (status === 'resolvida') {
-      state.status[slug] = 'resolvida';
-      state.resolved[slug] = agoraIso as string;
-      delete state.snoozedUntil[slug];
+      state.status[chave] = 'resolvida';
+      state.resolved[chave] = agoraIso as string;
+      delete state.snoozedUntil[chave];
     } else {
-      state.status[slug] = status;
-      if (status !== 'adiada') delete state.snoozedUntil[slug];
-      if (status === 'pendente') delete state.resolved[slug];
+      state.status[chave] = status;
+      if (status !== 'adiada') delete state.snoozedUntil[chave];
+      if (status === 'pendente') delete state.resolved[chave];
     }
   });
 }
 
 /** Adia a conversa até `untilIso`; passe null/vazio para remover o adiamento. */
 export async function setSnooze(slug: string, untilIso: string | null): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
     if (untilIso) {
-      state.snoozedUntil[slug] = untilIso;
-      state.status[slug] = 'adiada';
+      state.snoozedUntil[chave] = untilIso;
+      state.status[chave] = 'adiada';
     } else {
-      delete state.snoozedUntil[slug];
-      if (state.status[slug] === 'adiada') delete state.status[slug];
+      delete state.snoozedUntil[chave];
+      if (state.status[chave] === 'adiada') delete state.status[chave];
     }
   });
 }
 
 /** Marca/desmarca manualmente a conversa como não lida. */
 export async function setMarkedUnread(slug: string, unread: boolean): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
-    if (unread) state.markedUnread[slug] = true;
-    else delete state.markedUnread[slug];
+    if (unread) state.markedUnread[chave] = true;
+    else delete state.markedUnread[chave];
   });
 }
 
 /** Silencia/dessilencia um grupo (coleta mas não alerta). */
 export async function setMuted(slug: string, muted: boolean): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
-    if (muted) state.muted[slug] = true;
-    else delete state.muted[slug];
+    if (muted) state.muted[chave] = true;
+    else delete state.muted[chave];
   });
 }
 
 /** Liga/desliga o copiloto de IA de um grupo (opt-in por grupo; default = ausente = desligado). */
 export async function setCopilot(slug: string, enabled: boolean): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
-    if (enabled) state.copilot[slug] = true;
-    else delete state.copilot[slug];
+    if (enabled) state.copilot[chave] = true;
+    else delete state.copilot[chave];
   });
 }
 
@@ -182,7 +199,7 @@ export async function setCopilot(slug: string, enabled: boolean): Promise<void> 
  * grupo cru ("Acme Corp") como chave geraria ENOENT. slugify é idempotente sobre slugs
  * e dm-<id> já válidos, e converte nome→slug (acme-corp), batendo com a pasta real. */
 export async function setAlert(slug: string, enabled: boolean): Promise<void> {
-  const key = slugify(slug);
+  const key = chaveDe(slug);
   await alterarTriage((state) => {
     if (enabled) state.alertar[key] = true;
     else delete state.alertar[key];
@@ -194,7 +211,7 @@ export async function setAlert(slug: string, enabled: boolean): Promise<void> {
  * pela IA + estado persistido — NÃO é trava de código (o handler não recusa envio). Mesma
  * normalização de chave do setAlert (slugify idempotente). */
 export async function setAutonomo(slug: string, enabled: boolean): Promise<void> {
-  const key = slugify(slug);
+  const key = chaveDe(slug);
   await alterarTriage((state) => {
     if (enabled) state.autonomo[key] = true;
     else delete state.autonomo[key];
@@ -205,7 +222,7 @@ export async function setAutonomo(slug: string, enabled: boolean): Promise<void>
  * às vezes). Default ausente = OFF. Mesma normalização de chave do setAlert/setAutonomo (slugify
  * idempotente). */
 export async function setTypos(slug: string, enabled: boolean): Promise<void> {
-  const key = slugify(slug);
+  const key = chaveDe(slug);
   await alterarTriage((state) => {
     if (enabled) state.typos[key] = true;
     else delete state.typos[key];
@@ -214,7 +231,7 @@ export async function setTypos(slug: string, enabled: boolean): Promise<void> {
 
 /** Teto (segundos) da latência humana das entregas do chat; null volta ao padrão. */
 export async function setLatenciaMaxima(slug: string, segundos: number | null): Promise<void> {
-  const key = slugify(slug);
+  const key = chaveDe(slug);
   await alterarTriage((state) => {
     if (segundos && segundos > 0) state.latenciaMaxima[key] = Math.round(segundos);
     else delete state.latenciaMaxima[key];
@@ -223,38 +240,43 @@ export async function setLatenciaMaxima(slug: string, segundos: number | null): 
 
 /** Define a nota livre de um grupo; nota vazia remove a entrada. */
 export async function setNote(slug: string, note: string): Promise<void> {
+  const chave = chaveDe(slug);
   const clean = note.trim();
   await alterarTriage((state) => {
-    if (clean) state.notes[slug] = clean;
-    else delete state.notes[slug];
+    if (clean) state.notes[chave] = clean;
+    else delete state.notes[chave];
   });
 }
 
 /** Registra a última visita ao grupo; passe '' para limpar. */
 export async function setLastSeen(slug: string, isoTimestamp: string): Promise<void> {
+  const chave = chaveDe(slug);
   await alterarTriage((state) => {
     if (isoTimestamp) {
-      state.lastSeen[slug] = isoTimestamp;
-      delete state.markedUnread[slug];
+      state.lastSeen[chave] = isoTimestamp;
+      delete state.markedUnread[chave];
     } else {
-      delete state.lastSeen[slug];
+      delete state.lastSeen[chave];
     }
   });
 }
 
 /** Define as etiquetas de um chat (empresa/contrato). Lista vazia remove. */
 export async function setEtiquetas(slug: string, etiquetas: string[]): Promise<void> {
+  const chave = chaveDe(slug);
   const limpas = [...new Set(etiquetas.map((e) => e.trim()).filter(Boolean))];
   await alterarTriage((state) => {
-    if (limpas.length > 0) state.etiquetas[slug] = limpas;
-    else delete state.etiquetas[slug];
+    if (limpas.length > 0) state.etiquetas[chave] = limpas;
+    else delete state.etiquetas[chave];
   });
 }
 
-/** Ignora/designora um sinal do dia (chave `${slug}|${tipo}`). */
+/** Ignora/designora um sinal do dia (chave `${slug}|${tipo}`; a parte do slug é normalizada como as demais). */
 export async function setSinalIgnorado(chave: string, ignorado: boolean): Promise<void> {
+  const idx = chave.lastIndexOf('|');
+  const key = idx > 0 ? `${chaveDe(chave.slice(0, idx))}|${chave.slice(idx + 1)}` : chaveDe(chave);
   await alterarTriage((state) => {
-    if (ignorado) state.sinaisIgnorados[chave] = new Date().toISOString();
-    else delete state.sinaisIgnorados[chave];
+    if (ignorado) state.sinaisIgnorados[key] = new Date().toISOString();
+    else delete state.sinaisIgnorados[key];
   });
 }

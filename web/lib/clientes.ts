@@ -172,8 +172,9 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
 
   const cards = await Promise.all(
     groups.map(async (g: GroupSummary): Promise<ClienteLinha> => {
-      const messages = await readGroupRecords(chaveDoGrupo(g));
-      const sla = esperaDoChat(evaluateGroup(messages, contacts), triage.resolved[g.slug], now);
+      const chave = chaveDoGrupo(g);
+      const messages = await readGroupRecords(chave);
+      const sla = esperaDoChat(evaluateGroup(messages, contacts), triage.resolved[chave], now);
       const aguardando = sla !== null;
       // Papel de quem mandou: a equipe conversando no grupo não é demanda do cliente.
       const comPapel = messages.map((m) => ({
@@ -186,7 +187,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
       const irmaos = slugsIrmaosDeDm(g.slug, contacts, existentes);
       const msgsOrc = irmaos.length > 1 ? fundirMensagens(await Promise.all(irmaos.map((s) => readGroupRecords(s)))) : messages;
       const orc = resumirOrcamentos(irmaos, msgsOrc, orcStore);
-      const etiquetas = triage.etiquetas[g.slug] ?? [];
+      const etiquetas = triage.etiquetas[chave] ?? [];
       // Foto enviada em chat pessoal não vai para a IA.
       if (!(etiquetas.includes('Pessoal') && etiquetas.length === 1)) {
         for (const m of messages) {
@@ -205,14 +206,14 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         ultimaTimestamp,
         atividadeLabel: rotuloTempo(ultimaTimestamp, now),
         mensagens: g.messageCount,
-        nota: primeiraLinha(triage.notes[g.slug]),
+        nota: primeiraLinha(triage.notes[chave]),
         naoLidas: g.unread,
         desatualizado:
           g.lastActivity != null &&
           g.lastActivity * 1000 - (ultimaTimestamp ? new Date(ultimaTimestamp).getTime() : 0) >
             5 * 60_000,
         etiquetas,
-        silenciado: Boolean(triage.muted[g.slug]),
+        silenciado: Boolean(triage.muted[chave]),
         aguardando,
         waitingMs: sla?.waitingMs ?? 0,
         band: sla?.band ?? null,

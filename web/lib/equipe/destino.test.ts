@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Contacts } from '../contacts';
-import { destinoDoSlug } from './destino';
+import type { RegistroLinhas } from '../linhas';
+import { destinoDaChave, destinoDoSlug } from './destino';
+
+const REGISTRO2: RegistroLinhas = {
+  versao: 1,
+  linhas: [
+    { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+    { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+  ],
+};
 
 const contatos = async () =>
   ({ phones: new Map([['98200000000001', '5511999999999']]), lids: new Set(['98200000000001', '98200000000002']) }) as unknown as Contacts;
@@ -78,6 +87,45 @@ describe('destinoDoSlug', () => {
     });
     it('sem registros e sem config → null', async () => {
       expect(await destinoDoSlug('grupo-z', { contatos, grupos: semRegistros, registros: semRegistros })).toBeNull();
+    });
+  });
+
+  describe('destinoDaChave (multi-linha)', () => {
+    it('DM da Oficina resolve pelos contatos DA OFICINA, não pelos da padrão', async () => {
+      const linhasPedidas: string[] = [];
+      const contatosDaLinha = async (linha: string) => {
+        linhasPedidas.push(linha);
+        // O sidecar da padrão conhece o LID com OUTRO telefone; o da Oficina, com o certo.
+        return ({
+          phones: new Map([['98200000000001', linha === 'oficina' ? '5511777777777' : '5511666666666']]),
+          lids: new Set(['98200000000001']),
+        }) as unknown as Contacts;
+      };
+      const deps = { contatos, grupos, registros: semRegistros, contatosDaLinha, registro: REGISTRO2 };
+      expect(await destinoDaChave('oficina--dm-98200000000001', deps)).toBe('5511777777777@s.whatsapp.net');
+      expect(await destinoDaChave('dm-98200000000001', deps)).toBe('5511666666666@s.whatsapp.net');
+      expect(linhasPedidas).toEqual(['oficina', 'principal']);
+    });
+
+    it('grupo da Oficina lê registros pela chave e config da linha', async () => {
+      const chavesLidas: string[] = [];
+      const linhasConfig: string[] = [];
+      const registros = async (slug: string) => {
+        chavesLidas.push(slug);
+        return slug === 'oficina--grupo-b'
+          ? [{ groupJid: '120363999@g.us', timestamp: '2026-10-01T10:00:00.000Z' }]
+          : [];
+      };
+      const gruposDaLinha = async (linha: string) => {
+        linhasConfig.push(linha);
+        return [{ id: '120363888@g.us', name: 'Grupo B', slug: 'grupo-b' }];
+      };
+      const deps = { contatos, grupos, registros, gruposDaLinha, registro: REGISTRO2 };
+      expect(await destinoDaChave('oficina--grupo-b', deps)).toBe('120363999@g.us');
+      expect(chavesLidas).toEqual(['oficina--grupo-b']);
+      expect(linhasConfig).toEqual([]); // registro bastou, config nem foi lido
+      expect(await destinoDaChave('oficina--grupo-sem-registro', { ...deps, registros: semRegistros })).toBeNull();
+      expect(linhasConfig).toEqual(['oficina']);
     });
   });
 });

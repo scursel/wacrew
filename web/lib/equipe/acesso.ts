@@ -2,12 +2,30 @@ import { cookies } from 'next/headers';
 import { cache } from 'react';
 import type { Contacts } from '../contacts';
 import { slugCanonicoDm, slugsIrmaosDeDm } from '../dm-irmaos';
+import { chaveDe, separarChave } from '../linhas';
+import { registroDeLinhas } from '../paths';
 import { credenciaisDoDono } from './autenticar';
 import { lerAtribuicoes } from './atribuicoes';
 import { departamentosDe, lerDepartamentos } from './departamentos';
 import { contatosDeIdentidade, slugsExistentes } from './identidade';
 import { chaveDeSessao, lerSessao, SESSION_COOKIE } from './sessao';
 import { acharUsuario, type Usuario } from './usuarios';
+
+/**
+ * Multi-linha (fatia 2): os conjuntos de chats guardam CHAVES completas
+ * (slug legado na padrão, `<linha>--<slug>` nas demais) e os irmãos de DM
+ * só são irmãos dentro da mesma linha — o mesmo `dm-<tel>` na outra linha
+ * é outra conversa, nunca liberada por tabela.
+ */
+function purosDaLinha(linha: string, existentes: ReadonlySet<string>): Set<string> {
+  const registro = registroDeLinhas();
+  const out = new Set<string>();
+  for (const e of existentes) {
+    const s = separarChave(e, registro);
+    if (s.linha === linha) out.add(s.slug);
+  }
+  return out;
+}
 
 export class ErroHttp extends Error {
   constructor(
@@ -24,23 +42,32 @@ export interface Atendente {
   chats: Set<string>;
 }
 
-/** O WhatsApp às vezes parte o privado da mesma pessoa em telefone e LID: os dois valem. */
+/** O WhatsApp às vezes parte o privado da mesma pessoa em telefone e LID: os dois valem (só na mesma linha). */
 export function chatsEfetivos(chats: string[], c: Contacts, existentes: ReadonlySet<string>): Set<string> {
+  const registro = registroDeLinhas();
   const out = new Set<string>();
-  for (const slug of chats) for (const s of slugsIrmaosDeDm(slug, c, existentes)) out.add(s);
-  for (const slug of chats) out.add(slug);
+  for (const entrada of chats) {
+    const { linha, slug } = separarChave(entrada, registro);
+    out.add(chaveDe(linha, slug, registro));
+    for (const s of slugsIrmaosDeDm(slug, c, purosDaLinha(linha, existentes))) out.add(chaveDe(linha, s, registro));
+  }
   return out;
 }
 
-/** Slugs da mesma conversa (DM partida em telefone × LID) que o atendente pode ver, o próprio incluído. */
+/** Chaves da mesma conversa (DM partida em telefone × LID) que o atendente pode ver, a própria incluída. */
 export function irmaosPermitidos(
   chats: ReadonlySet<string>,
-  slug: string,
+  chaveOuSlug: string,
   c: Contacts,
   existentes: ReadonlySet<string>,
 ): string[] {
-  const out = slugsIrmaosDeDm(slug, c, existentes).filter((s) => s === slug || chats.has(s));
-  return out.includes(slug) ? out : [slug, ...out];
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  const propria = chaveDe(linha, slug, registro);
+  const out = slugsIrmaosDeDm(slug, c, purosDaLinha(linha, existentes))
+    .map((s) => chaveDe(linha, s, registro))
+    .filter((ch) => ch === propria || chats.has(ch));
+  return out.includes(propria) ? out : [propria, ...out];
 }
 
 export const slugCanonico = slugCanonicoDm;
@@ -65,11 +92,15 @@ export async function atendentePeloToken(token: string | undefined): Promise<Ate
   ]);
   const meus = new Set(departamentosDe(deptos, usuario.login));
   const permitidos = new Set<string>();
-  for (const slug of todos) {
-    const canonico = /^dm-\d+$/.test(slug) ? slugCanonico(slugsIrmaosDeDm(slug, contatos, todos), contatos) : slug;
+  const registro = registroDeLinhas();
+  for (const chave of todos) {
+    const { linha, slug } = separarChave(chave, registro);
+    const canonico = /^dm-\d+$/.test(slug)
+      ? chaveDe(linha, slugCanonico(slugsIrmaosDeDm(slug, contatos, purosDaLinha(linha, todos)), contatos), registro)
+      : chaveDe(linha, slug, registro);
     const atrib = atribuicoes[canonico];
     if (atrib?.responsavel === usuario.login || (atrib?.departamento && meus.has(atrib.departamento))) {
-      permitidos.add(slug);
+      permitidos.add(chave);
     }
   }
   return { usuario, chats: permitidos };
@@ -91,14 +122,19 @@ export const atendenteDaPagina = cache(async (): Promise<Atendente | null> => {
 });
 
 /** `irmaosPermitidos` com contatos e diretórios do coletor (em cache); grupo não paga a leitura. */
-export async function irmaosLiberados(a: Atendente, slug: string): Promise<string[]> {
-  if (!/^dm-\d+$/.test(slug)) return [slug];
-  return irmaosPermitidos(a.chats, slug, await contatosDeIdentidade(), await slugsExistentes());
+export async function irmaosLiberados(a: Atendente, chaveOuSlug: string): Promise<string[]> {
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  const chave = chaveDe(linha, slug, registro);
+  if (!/^dm-\d+$/.test(slug)) return [chave];
+  return irmaosPermitidos(a.chats, chave, await contatosDeIdentidade(), await slugsExistentes());
 }
 
-/** Chat fora da lista responde como inexistente. */
-export function exigirChat(a: Atendente, slug: string): void {
-  if (!a.chats.has(slug)) throw new ErroHttp(404, 'não encontrado');
+/** Chat fora da lista responde como inexistente. A comparação é pela chave completa da conversa. */
+export function exigirChat(a: Atendente, chaveOuSlug: string): void {
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  if (!a.chats.has(chaveDe(linha, slug, registro))) throw new ErroHttp(404, 'não encontrado');
 }
 
 export function respostaDeErro(e: unknown): Response {
@@ -107,9 +143,17 @@ export function respostaDeErro(e: unknown): Response {
   return Response.json({ error: 'erro interno' }, { status: 500 });
 }
 
-/** Slug canônico de cada chat liberado (agrupa a DM partida na lista e no aguardando). */
-export async function canonicoDoAtendente(a: Atendente): Promise<(slug: string) => string> {
-  if (![...a.chats].some((s) => s.startsWith('dm-'))) return (s) => s;
+/** Chave canônica de cada chat liberado (agrupa a DM partida na lista e no aguardando; irmãos só na mesma linha). */
+export async function canonicoDoAtendente(a: Atendente): Promise<(chaveOuSlug: string) => string> {
+  const registro = registroDeLinhas();
+  const ehDm = (entrada: string) => /^dm-\d+$/.test(separarChave(entrada, registro).slug);
+  if (![...a.chats].some(ehDm)) return (s) => s;
   const [c, existentes] = await Promise.all([contatosDeIdentidade(), slugsExistentes()]);
-  return (slug) => (/^dm-\d+$/.test(slug) ? slugCanonico(irmaosPermitidos(a.chats, slug, c, existentes), c) : slug);
+  return (entrada) => {
+    const { linha, slug } = separarChave(entrada, registro);
+    if (!/^dm-\d+$/.test(slug)) return chaveDe(linha, slug, registro);
+    const irmaos = irmaosPermitidos(a.chats, entrada, c, existentes);
+    const puros = irmaos.map((ch) => separarChave(ch, registro).slug);
+    return chaveDe(linha, slugCanonico(puros, c), registro);
+  };
 }

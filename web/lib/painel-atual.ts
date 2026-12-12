@@ -68,7 +68,7 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
   const daFila = janelasDaFila(transicoes);
   const valor = await Promise.all(
     grupos
-      .filter((g) => conversaDeTrabalho(g, triagem.muted[g.slug] === true, contatos.ownIds))
+      .filter((g) => conversaDeTrabalho(g, triagem.muted[chaveDoGrupo(g)] === true, contatos.ownIds))
       .map(async (g): Promise<ConversaPainel> => {
         const msgs = (await readGroupRecords(chaveDoGrupo(g)))
           .map((r) => {

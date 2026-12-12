@@ -1,8 +1,18 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DATA_DIR } from '../paths';
+import { DATA_DIR, registroDeLinhas } from '../paths';
+import { normalizarChave, separarChave } from '../linhas';
 import { writeJsonAtomic } from '../json-store';
 import { escolherProximoRoundRobin } from './disponibilidade';
+
+/**
+ * Multi-linha (fatia 2): a chave do mapa é a chave completa da conversa —
+ * slug legado na linha padrão, `<linha>--<slug>` nas demais. A função pura
+ * `aplicar` não muda (quem chama normaliza na fronteira, em `registrar*`).
+ */
+function chaveDe(slugOuChave: string): string {
+  return normalizarChave(slugOuChave, registroDeLinhas());
+}
 
 export const DONO = '@dono';
 export interface Atribuicao {
@@ -29,7 +39,14 @@ export type EventoAtribuicao =
 
 export interface RegistroEventoAtribuicao {
   ts: string;
+  /** Chave completa da conversa (campo histórico: quem lê por `slug` continua funcionando). */
   slug: string;
+  /** Idem `slug`, com nome explícito (multi-linha). Ausente em eventos antigos. */
+  chave?: string;
+  /** Linha da conversa. Ausente em eventos antigos (= padrão). */
+  linha?: string;
+  /** Slug puro dentro da linha. Ausente em eventos antigos (= `slug`/`chave`). */
+  slugPuro?: string;
   tipo: EventoAtribuicao['tipo'];
   por?: string;
   para?: string | null;
@@ -83,7 +100,8 @@ let fila: Promise<unknown> = Promise.resolve();
 function serializar<T>(fn: () => Promise<T>): Promise<T> { const passo = fila.then(fn); fila = passo.catch(() => {}); return passo; }
 async function gravarEstado(estado: Atribuicoes, slug: string, ev: EventoAtribuicao, ts: string): Promise<void> {
   await writeJsonAtomic(arquivo(), estado);
-  await appendFile(join(DATA_DIR, '.equipe', 'atribuicoes.jsonl'), `${JSON.stringify({ ts, slug, ...ev })}\n`);
+  const { linha, slug: slugPuro } = separarChave(slug, registroDeLinhas());
+  await appendFile(join(DATA_DIR, '.equipe', 'atribuicoes.jsonl'), `${JSON.stringify({ ts, slug, chave: slug, linha, slugPuro, ...ev })}\n`);
 }
 
 export interface ResultadoRegistro {
@@ -101,18 +119,19 @@ export interface ResultadoRegistro {
  * cima de uma atribuição que não aconteceu.
  */
 export function registrarComResultado(slug: string, ev: EventoAtribuicao): Promise<ResultadoRegistro> {
+  const chave = chaveDe(slug);
   return serializar(async () => {
     const ts = new Date().toISOString();
     const estado = await lerStrict();
-    const proximo = aplicar(estado, slug, ev, ts);
+    const proximo = aplicar(estado, chave, ev, ts);
     if (proximo === estado) {
-      const atual: Atribuicao = estado[slug] ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
+      const atual: Atribuicao = estado[chave] ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
       const conflito =
         (ev.tipo === 'assumir' || ev.tipo === 'responder') && atual.responsavel !== null && atual.responsavel !== ev.por;
       return { atribuicao: atual, aplicou: false, conflito };
     }
-    await gravarEstado(proximo, slug, ev, ts);
-    return { atribuicao: proximo[slug]!, aplicou: true, conflito: false };
+    await gravarEstado(proximo, chave, ev, ts);
+    return { atribuicao: proximo[chave]!, aplicou: true, conflito: false };
   });
 }
 
@@ -138,18 +157,19 @@ export function atribuirRoundRobinSeLivre(
   departamentoId: string,
   membros: string[],
 ): Promise<ResultadoRoundRobin> {
+  const chave = chaveDe(slug);
   return serializar(async () => {
     const estado = await lerStrict();
-    const atual = estado[slug];
+    const atual = estado[chave];
     if (atual?.responsavel) return { atribuicao: atual, aplicou: false, escolhido: null };
     const escolhido = await escolherProximoRoundRobin(departamentoId, membros);
     const base: Atribuicao = atual ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
     if (!escolhido) return { atribuicao: base, aplicou: false, escolhido: null };
     const ts = new Date().toISOString();
     const ev: EventoAtribuicao = { tipo: 'delegar', por, para: escolhido };
-    const proximo = aplicar(estado, slug, ev, ts);
-    await gravarEstado(proximo, slug, ev, ts);
-    return { atribuicao: proximo[slug]!, aplicou: true, escolhido };
+    const proximo = aplicar(estado, chave, ev, ts);
+    await gravarEstado(proximo, chave, ev, ts);
+    return { atribuicao: proximo[chave]!, aplicou: true, escolhido };
   });
 }
 export function liberarLogin(login: string): Promise<void> {
@@ -160,6 +180,7 @@ export function limparDepartamento(id: string): Promise<void> {
 }
 
 export async function lerHistoricoAtribuicoes(slug?: string): Promise<RegistroEventoAtribuicao[]> {
+  const chave = slug ? chaveDe(slug) : undefined;
   try {
     const raw = await readFile(join(DATA_DIR, '.equipe', 'atribuicoes.jsonl'), 'utf8');
     const out: RegistroEventoAtribuicao[] = [];
@@ -167,7 +188,7 @@ export async function lerHistoricoAtribuicoes(slug?: string): Promise<RegistroEv
       if (!line.trim()) continue;
       try {
         const ev = JSON.parse(line) as RegistroEventoAtribuicao;
-        if ((!slug || ev.slug === slug) && typeof ev.ts === 'string' && typeof ev.tipo === 'string') out.push(ev);
+        if ((!chave || ev.slug === chave || ev.chave === chave) && typeof ev.ts === 'string' && typeof ev.tipo === 'string') out.push(ev);
       } catch {
         /* linha corrompida */
       }

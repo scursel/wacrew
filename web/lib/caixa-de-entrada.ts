@@ -209,7 +209,7 @@ export async function caixaDeEntrada(opts: OpcoesCaixa = {}): Promise<CaixaEntra
   const filtro = opts.grupos?.length ? new Set(opts.grupos) : null;
   const [todosGrupos, triage] = await Promise.all([listGroups(), readTriage()]);
   // Silenciado some da fila do painel; aqui também, nos dois modos.
-  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[g.slug]);
+  const grupos = todosGrupos.filter((g) => (!filtro || filtro.has(g.slug)) && !triage.muted[chaveDoGrupo(g)]);
   const fila = await buildInbox({ grupos, ...(filtro ? { slugs: filtro } : {}) });
   const agora = Date.now();
   const { recentes: inbox, antigos, encerrados } = separarEspera(fila, opts.dias ?? 7, agora);

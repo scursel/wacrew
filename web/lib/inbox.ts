@@ -226,7 +226,7 @@ export function candidatosDoInbox<T extends { slug: string }>(
   opts: OpcoesInbox = {},
 ): T[] {
   return groups.filter(
-    (g) => (!opts.slugs || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[g.slug]),
+    (g) => (!opts.slugs || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[(g as unknown as GroupSummary).chave ?? g.slug]),
   );
 }
 
@@ -248,7 +248,7 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
       if (!g) return null;
 
       // Resolvido até aqui? (lastResolved >= timestamp do gatilho) → some.
-      const resolvedAt = membros.map((m) => triage.resolved[m.slug] ?? "").reduce((a, b) => (b > a ? b : a), "");
+      const resolvedAt = membros.map((m) => triage.resolved[chaveDoGrupo(m as GroupSummary)] ?? "").reduce((a, b) => (b > a ? b : a), "");
       if (resolvedAt && resolvedAt >= verdict.timestamp) return null;
 
       const sla = buildSlaInfo(verdict.waitingSince, now);
