@@ -6,17 +6,19 @@ import { canonicoGlobal } from './quem';
 
 /**
  * "Resolvido" pelo painel do dono (`/api/triage`): grava o corte em todos os lados da conversa
- * (DM partida em telefone × LID) e solta o responsável. `iso` vazio desfaz o resolvido e não mexe
- * no responsável. O corte é o que importa; falha ao soltar o responsável só loga.
+ * (DM partida em telefone × LID) e solta o responsável. `iso` vazio desfaz o resolvido e não
+ * mexe no responsável, mas registra a reabertura (que limpa o `resolvidoEm` da atribuição).
+ * `por` é quem chamou — o dono (`@dono`, padrão) ou o login do admin que está na área do
+ * dono: o histórico nunca assina como dono em nome de outra conta.
+ * O corte é o que importa; falha ao registrar a atribuição só loga.
  */
-export async function resolverConversa(slug: string, iso: string): Promise<void> {
+export async function resolverConversa(slug: string, iso: string, por: string = DONO): Promise<void> {
   const existentes = await slugsExistentes();
   const irmaos = existentes.has(slug) ? slugsIrmaosDeDm(slug, await contatosDeIdentidade(), existentes) : [slug];
   for (const s of irmaos.includes(slug) ? irmaos : [slug, ...irmaos]) await setResolved(s, iso);
-  if (!iso) return;
   try {
-    await registrar((await canonicoGlobal())(slug), { tipo: 'resolver', por: DONO });
+    await registrar((await canonicoGlobal())(slug), iso ? { tipo: 'resolver', por } : { tipo: 'reabrir', por });
   } catch (e) {
-    console.error('[atribuição] não foi possível soltar o responsável', e);
+    console.error('[atribuição] não foi possível registrar a mudança de responsáveis', e);
   }
 }

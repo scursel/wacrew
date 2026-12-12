@@ -66,6 +66,9 @@ export async function POST(req: Request) {
       case 'reabrir': {
         const contatos = await contatosDeIdentidade();
         for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, '');
+        // O histórico da conversa mostra quem reabriu — e o `resolvidoEm` sai junto,
+        // para a IA não tratar a reabertura manual como atendimento novo.
+        await registrarComResultado((await canonicoGlobal())(slug), { tipo: 'reabrir', por: quem.id });
         return NextResponse.json({ ok: true });
       }
       case 'assumir':

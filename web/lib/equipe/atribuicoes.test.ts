@@ -52,6 +52,15 @@ describe('atribuições', () => {
     expect(a.aplicar(daIA, 'x', { tipo: 'resolver', por: 'ana' }, 'depois').x).toMatchObject({ resolvidoEm: 'depois', departamento: 'financeiro' });
     expect(a.aplicar(daIA, 'x', { tipo: 'soltar', por: 'ana' }, 'depois').x.resolvidoEm).toBeUndefined();
   });
+  it('reabrir limpa o resolvidoEm sem mexer no departamento (item 6)', () => {
+    let estado = a.aplicar({}, 'x', { tipo: 'departamento', por: 'ana', departamento: 'oficina' }, 'antes');
+    estado = a.aplicar(estado, 'x', { tipo: 'resolver', por: 'ana' }, 'resolveu');
+    expect(estado.x).toMatchObject({ resolvidoEm: 'resolveu', departamento: 'oficina', responsavel: null });
+    estado = a.aplicar(estado, 'x', { tipo: 'reabrir', por: 'bia' }, 'reabriu');
+    expect(estado.x?.resolvidoEm).toBeUndefined();
+    expect(estado.x).toMatchObject({ departamento: 'oficina', responsavel: null });
+  });
+
   it('assumir/responder com responsável vigente é no-op de verdade (F8)', async () => {
     await a.registrar('ocupado', { tipo: 'delegar', por: 'ana', para: 'ana' });
     const linhas = async () => (await readFile(join(tmp, '.equipe', 'atribuicoes.jsonl'), 'utf8')).trim().split('\n')

@@ -24,7 +24,8 @@ export type EventoAtribuicao =
   | { tipo: 'soltar'; por: string }
   | { tipo: 'departamento'; por: string; departamento: string | null }
   | { tipo: 'sugestao'; departamento: string | null; viuAte?: string }
-  | { tipo: 'resolver'; por: string };
+  | { tipo: 'resolver'; por: string }
+  | { tipo: 'reabrir'; por: string };
 
 export interface RegistroEventoAtribuicao {
   ts: string;
@@ -48,6 +49,10 @@ export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao,
       break;
     case 'soltar': atual.responsavel = null; atual.desde = null; break;
     case 'resolver': atual.responsavel = null; atual.desde = null; atual.resolvidoEm = agoraIso; break;
+    // Reabrir é o inverso do resolver: sem ressuscitar responsável, mas o atendimento
+    // volta a ser o mesmo — sem o carimbo antigo, a IA não reclassifica por "resolver
+    // depois do que leu" quem acabou de ser reaberto à mão.
+    case 'reabrir': delete atual.resolvidoEm; break;
     // Tirar o departamento na mão também é escolha manual: a IA não volta a preencher.
     case 'departamento': atual.departamento = ev.departamento; atual.origemDepartamento = 'manual'; break;
     case 'sugestao':

@@ -106,6 +106,15 @@ describe('rota de atribuição', () => {
     expect(vi.mocked(registrarComResultado).mock.calls.filter((c) => (c[1] as { tipo?: string }).tipo === 'delegar')).toEqual([]);
   });
 
+  it('reabrir limpa o corte dos irmãos e registra o evento no slug canônico (item 6)', async () => {
+    const res = await POST(pedido({ slug: lid, acao: 'reabrir' }));
+    expect(res.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(2);
+    expect(setResolved).toHaveBeenCalledWith(telefone, '');
+    expect(setResolved).toHaveBeenCalledWith(lid, '');
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'reabrir', por: 'ana' });
+  });
+
   it('valida responsável ativo e departamento antes de delegar', async () => {
     vi.mocked(acharUsuario).mockResolvedValue(null);
     expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'ausente' }))).status).toBe(400);

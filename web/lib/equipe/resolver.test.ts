@@ -32,10 +32,20 @@ describe('resolverConversa', () => {
     expect(registrar).toHaveBeenCalledWith('dm-5511999999999', { tipo: 'resolver', por: '@dono' });
   });
 
-  it('valor vazio desfaz o resolvido e não solta ninguém', async () => {
+  it('valor vazio desfaz o resolvido, registra reabrir e não solta ninguém (item 6)', async () => {
     await resolverConversa('grupo', '');
     expect(setResolved).toHaveBeenCalledWith('grupo', '');
-    expect(registrar).not.toHaveBeenCalled();
+    expect(registrar).toHaveBeenCalledTimes(1);
+    expect(registrar).toHaveBeenCalledWith('grupo', { tipo: 'reabrir', por: '@dono' });
+  });
+
+  it('quem chamou é quem assina: admin logado não vira @dono no histórico (item 6)', async () => {
+    await resolverConversa('grupo', '2026-11-25T12:00:00.000Z', 'ana-admin');
+    expect(registrar).toHaveBeenCalledWith('grupo', { tipo: 'resolver', por: 'ana-admin' });
+
+    vi.mocked(registrar).mockClear();
+    await resolverConversa('grupo', '', 'ana-admin');
+    expect(registrar).toHaveBeenCalledWith('grupo', { tipo: 'reabrir', por: 'ana-admin' });
   });
 
   it('falha ao soltar o responsável não derruba o resolvido', async () => {
