@@ -114,15 +114,28 @@ export async function setResolved(slug: string, isoTimestamp: string): Promise<v
   });
 }
 
-/** Define o status explícito da conversa (null volta ao padrão 'aberta'). */
+/**
+ * Define o status explícito da conversa (null volta ao padrão 'aberta').
+ * Regra única com o corte `resolved` (o botão Resolvida/Reabrir passa por `setResolved`):
+ * marcar 'resolvida' grava o corte em agora — e limpa o snooze — para a Caixa não reabrir
+ * por causa de uma mensagem anterior ao clique; reabrir ('aberta'/null) ou pôr 'pendente'
+ * apaga o corte, senão a Caixa volta a mostrar "resolvida" por cima da escolha.
+ */
 export async function setStatus(slug: string, status: StatusConversa | null): Promise<void> {
+  const agoraIso = status === 'resolvida' ? new Date().toISOString() : null;
   await alterarTriage((state) => {
     if (!status || status === 'aberta') {
       delete state.status[slug];
       delete state.snoozedUntil[slug];
+      delete state.resolved[slug];
+    } else if (status === 'resolvida') {
+      state.status[slug] = 'resolvida';
+      state.resolved[slug] = agoraIso as string;
+      delete state.snoozedUntil[slug];
     } else {
       state.status[slug] = status;
       if (status !== 'adiada') delete state.snoozedUntil[slug];
+      if (status === 'pendente') delete state.resolved[slug];
     }
   });
 }
