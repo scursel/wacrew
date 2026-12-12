@@ -56,16 +56,20 @@ export async function listarJobs(estado?: EstadoJob): Promise<JobPainel[]> {
   }
 }
 
-export async function criarJob(novo: {
+export interface NovoJobPainel {
   tipo: JobPainel["tipo"];
   chave: string;
   slug: string;
   jid: string;
   texto: string;
-  executarEm: string;
+  executarEm?: string;
   estado?: "agendada" | "aguardando_aprovacao";
+  criadoPor?: string;
   payload?: Record<string, unknown>;
-}): Promise<JobPainel> {
+}
+
+/** Cria um job no coletor (o envio continua sendo dele, pela fila humanizada). */
+export async function criarJob(novo: NovoJobPainel): Promise<JobPainel> {
   const data = await chamarJobs<{ job: JobPainel }>("/jobs", {
     method: "POST",
     body: JSON.stringify(novo),

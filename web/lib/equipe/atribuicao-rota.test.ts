@@ -7,8 +7,9 @@ vi.mock('./acesso', async () => {
 });
 vi.mock('./identidade', () => ({ slugsExistentes: vi.fn(), contatosDeIdentidade: vi.fn() }));
 vi.mock('./usuarios', () => ({ acharUsuario: vi.fn() }));
-vi.mock('./departamentos', () => ({ lerDepartamentos: vi.fn() }));
-vi.mock('./atribuicoes', () => ({ DONO: '@dono', registrarComResultado: vi.fn(), atribuirRoundRobinSeLivre: vi.fn() }));
+vi.mock('./departamentos', () => ({ lerDepartamentos: vi.fn(), lerNomeDono: vi.fn().mockResolvedValue('Dono') }));
+vi.mock('./atribuicoes', () => ({ DONO: '@dono', registrarComResultado: vi.fn(), atribuirRoundRobinSeLivre: vi.fn(), lerAtribuicoes: vi.fn() }));
+vi.mock('./csat-gatilho', () => ({ agendarCsatPosResolver: vi.fn().mockResolvedValue(false) }));
 vi.mock('../triage', () => ({ setAutonomo: vi.fn(), setResolved: vi.fn() }));
 vi.mock('@/lib/notas-internas', () => ({ adicionarNotaInterna: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../webhooks', () => ({ dispararWebhook: vi.fn(async () => {}) }));
@@ -16,7 +17,8 @@ vi.mock('./notificacoes-internas', () => ({ notificarAgente: vi.fn(async () => {
 
 import { POST } from '../../app/api/atendimento/atribuicao/route';
 import { atendenteDoPedido } from './acesso';
-import { atribuirRoundRobinSeLivre, registrarComResultado } from './atribuicoes';
+import { atribuirRoundRobinSeLivre, lerAtribuicoes, registrarComResultado } from './atribuicoes';
+import { agendarCsatPosResolver } from './csat-gatilho';
 import { lerDepartamentos } from './departamentos';
 import { contatosDeIdentidade, slugsExistentes } from './identidade';
 import { notificarAgente } from './notificacoes-internas';
@@ -45,6 +47,31 @@ describe('rota de atribuição', () => {
     vi.mocked(canonicoGlobal).mockResolvedValue(() => telefone);
     vi.mocked(lerDepartamentos).mockResolvedValue([{ id: 'suporte', nome: 'Suporte', descricao: '', membros: [] }]);
     vi.mocked(registrarComResultado).mockResolvedValue({ atribuicao: { ...ATRIB_LIVRE }, aplicou: true, conflito: false });
+    vi.mocked(lerAtribuicoes).mockResolvedValue({});
+    vi.mocked(agendarCsatPosResolver).mockResolvedValue(false);
+  });
+
+  it('resolver aplicado agenda o CSAT com o responsável/departamento de antes (F7)', async () => {
+    vi.mocked(lerAtribuicoes).mockResolvedValue({
+      [telefone]: { departamento: 'suporte', origemDepartamento: 'manual', responsavel: 'bia', desde: '2026-11-25T10:00:00.000Z' },
+    });
+    expect((await POST(pedido({ slug: lid, acao: 'resolver' }))).status).toBe(200);
+    expect(agendarCsatPosResolver).toHaveBeenCalledWith(expect.objectContaining({
+      slug: lid,
+      canonico: telefone,
+      agente: 'bia',
+      departamentoId: 'suporte',
+    }));
+  });
+
+  it('resolver que não aplicou não agenda CSAT (F7)', async () => {
+    vi.mocked(registrarComResultado).mockResolvedValue({
+      atribuicao: { departamento: null, origemDepartamento: null, responsavel: null, desde: null },
+      aplicou: false,
+      conflito: false,
+    });
+    expect((await POST(pedido({ slug: lid, acao: 'resolver' }))).status).toBe(200);
+    expect(agendarCsatPosResolver).not.toHaveBeenCalled();
   });
 
   it('resolve os dois irmãos e solta a atribuição canônica', async () => {

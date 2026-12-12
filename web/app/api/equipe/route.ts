@@ -18,6 +18,8 @@ export async function GET() {
     departamentos,
     nomeDono: configDono.nomeDono,
     donoAssinar: configDono.assinarMensagens,
+    csatAtivo: configDono.csatAtivo,
+    csatNotaBaixaMax: configDono.csatNotaBaixaMax,
     chats: grupos.map((g) => ({ slug: g.slug, nome: g.name, etiquetas: triage.etiquetas[g.slug] ?? [] })),
   });
 }

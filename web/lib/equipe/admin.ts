@@ -24,7 +24,7 @@ export type Comando =
   | { acao: 'dep-editar'; id: string; nome: string; descricao?: string; roundRobin?: boolean; metaPrimeiraRespostaMin?: number | null }
   | { acao: 'dep-apagar'; id: string }
   | { acao: 'dep-membros'; id: string; membros: string[] }
-  | { acao: 'nome-dono'; nome: string; assinarMensagens?: boolean };
+  | { acao: 'nome-dono'; nome: string; assinarMensagens?: boolean; csatAtivo?: boolean; csatNotaBaixaMax?: number };
 
 const SENHA_MIN = 8;
 
@@ -64,7 +64,13 @@ function validarComando(c: unknown): asserts c is Comando {
       case 'dep-editar': return typeof x.id === 'string' && typeof x.nome === 'string' && (x.descricao === undefined || typeof x.descricao === 'string') && metaOk(x.metaPrimeiraRespostaMin);
       case 'dep-apagar': return typeof x.id === 'string';
       case 'dep-membros': return typeof x.id === 'string' && Array.isArray(x.membros) && x.membros.every((s) => typeof s === 'string');
-      case 'nome-dono': return typeof x.nome === 'string' && (x.assinarMensagens === undefined || typeof x.assinarMensagens === 'boolean');
+      case 'nome-dono':
+        return (
+          typeof x.nome === 'string' &&
+          (x.assinarMensagens === undefined || typeof x.assinarMensagens === 'boolean') &&
+          (x.csatAtivo === undefined || typeof x.csatAtivo === 'boolean') &&
+          (x.csatNotaBaixaMax === undefined || typeof x.csatNotaBaixaMax === 'number')
+        );
       default:
         return true;
     }
@@ -122,6 +128,8 @@ export async function executar(
     await gravarConfigDono({
       nomeDono: c.nome,
       ...(typeof c.assinarMensagens === 'boolean' ? { assinarMensagens: c.assinarMensagens } : {}),
+      ...(typeof c.csatAtivo === 'boolean' ? { csatAtivo: c.csatAtivo } : {}),
+      ...(typeof c.csatNotaBaixaMax === 'number' ? { csatNotaBaixaMax: c.csatNotaBaixaMax } : {}),
     });
     return {};
   }
