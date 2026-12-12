@@ -52,9 +52,41 @@ describe('atribuições', () => {
     expect(a.aplicar(daIA, 'x', { tipo: 'resolver', por: 'ana' }, 'depois').x).toMatchObject({ resolvidoEm: 'depois', departamento: 'financeiro' });
     expect(a.aplicar(daIA, 'x', { tipo: 'soltar', por: 'ana' }, 'depois').x.resolvidoEm).toBeUndefined();
   });
+  it('assumir/responder com responsável vigente é no-op de verdade (F8)', async () => {
+    await a.registrar('ocupado', { tipo: 'delegar', por: 'ana', para: 'ana' });
+    const linhas = async () => (await readFile(join(tmp, '.equipe', 'atribuicoes.jsonl'), 'utf8')).trim().split('\n')
+      .map((l) => JSON.parse(l) as { slug: string }).filter((e) => e.slug === 'ocupado');
+
+    const deOutra = await a.registrarComResultado('ocupado', { tipo: 'assumir', por: 'bia' });
+    expect(deOutra.aplicou).toBe(false);
+    expect(deOutra.conflito).toBe(true);
+    expect(deOutra.atribuicao.responsavel).toBe('ana');
+
+    const minhaMesma = await a.registrarComResultado('ocupado', { tipo: 'responder', por: 'ana' });
+    expect(minhaMesma.aplicou).toBe(false);
+    expect(minhaMesma.conflito).toBe(false);
+
+    // Sem reescrever o histórico: continua só a delegação que ocupou a conversa.
+    expect(await linhas()).toHaveLength(1);
+    expect((await a.lerAtribuicoes())['ocupado']?.responsavel).toBe('ana');
+  });
+
+  it('round-robin delegado dentro da operação serializada não rouba quem assumiu no meio (F8)', async () => {
+    const [assumiu, rr] = await Promise.all([
+      a.registrarComResultado('corrida', { tipo: 'assumir', por: 'bia' }),
+      a.atribuirRoundRobinSeLivre('corrida', 'ana', 'oficina', ['ana', 'bia']),
+    ]);
+    expect(assumiu.aplicou).toBe(true);
+    expect(rr.aplicou).toBe(false);
+    expect(rr.escolhido).toBeNull();
+    expect((await a.lerAtribuicoes())['corrida']?.responsavel).toBe('bia');
+  });
+
   it('serializa registros e limpa responsáveis e departamentos', async () => {
     await Promise.all([a.registrar('x', { tipo: 'delegar', por: 'ana', para: 'ana', departamento: 'fin' }), a.registrar('y', { tipo: 'delegar', por: 'bia', para: 'bia', departamento: 'fin' })]);
-    expect((await readFile(join(tmp, '.equipe', 'atribuicoes.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(2);
+    const linhasXY = (await readFile(join(tmp, '.equipe', 'atribuicoes.jsonl'), 'utf8')).trim().split('\n')
+      .map((l) => JSON.parse(l) as { slug: string }).filter((e) => e.slug === 'x' || e.slug === 'y');
+    expect(linhasXY).toHaveLength(2);
     await a.liberarLogin('ana');
     expect((await a.lerAtribuicoes()).x?.responsavel).toBeNull();
     expect((await a.lerAtribuicoes()).y?.responsavel).toBe('bia');
