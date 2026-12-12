@@ -6,6 +6,7 @@ import { writeJsonAtomic } from '@/lib/json-store';
 import {
   idDaLinhaPadrao,
   lerLinhas,
+  portasReservadasDoAmbiente,
   validarRegistroLinhas,
   type Linha,
   type RegistroLinhas,
@@ -60,28 +61,46 @@ export async function GET() {
     const registro = await lerLinhas(DATA_DIR);
     return NextResponse.json({ linhas: await comSaude(registro) });
   } catch (e) {
+    // F10: registro presente mas inválido = 503 legível (nunca sintetizar por cima).
     return NextResponse.json(
       { error: e instanceof Error ? e.message : 'registro de linhas inválido' },
-      { status: 500 },
+      { status: 503 },
     );
   }
 }
 
 function proximoPortaLivre(registro: RegistroLinhas): number {
   const usadas = new Set(registro.linhas.map((l) => l.controlPort));
+  const reservadas = portasReservadasDoAmbiente();
   let porta = (registro.linhas.find((l) => l.padrao)?.controlPort ?? 4310) + 1;
-  while (porta <= 65535 && usadas.has(porta)) porta += 1;
+  while (porta <= 65535 && (usadas.has(porta) || reservadas.has(porta))) porta += 1;
   return porta;
 }
 
 function proximoId(registro: RegistroLinhas, rotulo: string): string {
-  const base = slugify(rotulo).slice(0, 32) || 'linha';
+  // F12: aparar hífen final do corte (id terminando em "-" destruiria a chave).
+  const base = slugify(rotulo).slice(0, 32).replace(/-+$/, '') || 'linha';
   const ids = new Set(registro.linhas.map((l) => l.id));
   if (!ids.has(base)) return base;
   for (let n = 2; ; n += 1) {
-    const candidato = `${base.slice(0, 30)}-${n}`;
+    const candidato = `${base.slice(0, 30).replace(/-+$/, '')}-${n}`;
     if (!ids.has(candidato)) return candidato;
   }
+}
+
+/**
+ * F11 (CAS): leituras+escritas do registro serializadas neste processo —
+ * dois POSTs simultâneos não leem o mesmo registro e se apagam. O supervisor
+ * só lê; quem escreve é só esta rota.
+ */
+let cadeiaRegistro: Promise<unknown> = Promise.resolve();
+function serializarRegistro<T>(fn: () => Promise<T>): Promise<T> {
+  const exec = cadeiaRegistro.then(fn, fn);
+  cadeiaRegistro = exec.then(
+    () => undefined,
+    () => undefined,
+  );
+  return exec;
 }
 
 async function gravarRegistro(registro: RegistroLinhas): Promise<RegistroLinhas> {
@@ -106,48 +125,50 @@ export async function POST(req: Request) {
   const rotulo = typeof body.rotulo === 'string' ? body.rotulo.trim() : '';
   if (!rotulo) return NextResponse.json({ error: 'informe o nome da linha (ex.: Oficina)' }, { status: 400 });
 
-  let registro: RegistroLinhas;
-  try {
-    registro = await lerLinhas(DATA_DIR);
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'registro de linhas inválido' },
-      { status: 500 },
-    );
+  // F11: ler→criar pastas→gravar serializado; pastas/arquivo ANTES do registro
+  // (o supervisor pode subir o filho assim que o registro aparece).
+  const resultado = await serializarRegistro(async () => {
+    let registro: RegistroLinhas;
+    try {
+      registro = await lerLinhas(DATA_DIR);
+    } catch (e) {
+      return { status: 503 as const, erro: e instanceof Error ? e.message : 'registro de linhas inválido' };
+    }
+    const id = proximoId(registro, rotulo);
+    const controlPort = proximoPortaLivre(registro);
+    if (controlPort > 65535) {
+      return { status: 400 as const, erro: 'sem porta de controle livre para a nova linha' };
+    }
+    const nova: Linha = {
+      id,
+      rotulo,
+      cor: typeof body.cor === 'string' && body.cor.trim() ? body.cor.trim() : 'accent',
+      ultimos4: typeof body.ultimos4 === 'string' ? body.ultimos4.trim() : '',
+      controlPort,
+      dataDir: `linhas/${id}`,
+      authDir: `../auth/${id}`,
+      groupsConfig: `../groups-${id}.config.json`,
+      padrao: false,
+      ativa: true,
+    };
+    // Pastas/arquivo inicial ANTES de gravar o registro (o filho cria o resto no boot).
+    await mkdir(resolve(DATA_DIR, nova.dataDir), { recursive: true }).catch(() => {});
+    await mkdir(resolve(DATA_DIR, nova.authDir), { recursive: true }).catch(() => {});
+    const grupos = resolve(DATA_DIR, nova.groupsConfig);
+    await writeFile(grupos, '[]\n', { flag: 'wx' }).catch(() => {});
+    let validado: RegistroLinhas;
+    try {
+      validado = await gravarRegistro({ versao: 1, linhas: [...registro.linhas, nova] });
+    } catch (e) {
+      return { status: 400 as const, erro: e instanceof Error ? e.message : 'linha inválida' };
+    }
+    const criada = validado.linhas.find((l) => l.id === id) ?? nova;
+    return { status: 201 as const, linha: criada };
+  });
+  if (resultado.status === 201) {
+    return NextResponse.json({ linha: { ...resultado.linha, saude: 'aguardando' as SaudeLinha } }, { status: 201 });
   }
-  const id = proximoId(registro, rotulo);
-  const controlPort = proximoPortaLivre(registro);
-  if (controlPort > 65535) {
-    return NextResponse.json({ error: 'sem porta de controle livre para a nova linha' }, { status: 400 });
-  }
-  const nova: Linha = {
-    id,
-    rotulo,
-    cor: typeof body.cor === 'string' && body.cor.trim() ? body.cor.trim() : 'accent',
-    ultimos4: typeof body.ultimos4 === 'string' ? body.ultimos4.trim() : '',
-    controlPort,
-    dataDir: `linhas/${id}`,
-    authDir: `../auth/${id}`,
-    groupsConfig: `../groups-${id}.config.json`,
-    padrao: false,
-    ativa: true,
-  };
-  let validado: RegistroLinhas;
-  try {
-    validado = await gravarRegistro({ versao: 1, linhas: [...registro.linhas, nova] });
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'linha inválida' },
-      { status: 400 },
-    );
-  }
-  // Pastas/arquivo inicial da linha (o coletor filho cria o resto no boot).
-  await mkdir(resolve(DATA_DIR, nova.dataDir), { recursive: true }).catch(() => {});
-  await mkdir(resolve(DATA_DIR, nova.authDir), { recursive: true }).catch(() => {});
-  const grupos = resolve(DATA_DIR, nova.groupsConfig);
-  await writeFile(grupos, '[]\n', { flag: 'wx' }).catch(() => {});
-  const criada = validado.linhas.find((l) => l.id === id) ?? nova;
-  return NextResponse.json({ linha: { ...criada, saude: 'aguardando' as SaudeLinha } }, { status: 201 });
+  return NextResponse.json({ error: resultado.erro }, { status: resultado.status });
 }
 
 interface CorpoEditar {
@@ -168,39 +189,38 @@ export async function PATCH(req: Request) {
   const id = typeof body.id === 'string' ? body.id : '';
   if (!id) return NextResponse.json({ error: 'id da linha é obrigatório' }, { status: 400 });
 
-  let registro: RegistroLinhas;
-  try {
-    registro = await lerLinhas(DATA_DIR);
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'registro de linhas inválido' },
-      { status: 500 },
-    );
+  const resultado = await serializarRegistro(async () => {
+    let registro: RegistroLinhas;
+    try {
+      registro = await lerLinhas(DATA_DIR);
+    } catch (e) {
+      return { status: 503 as const, erro: e instanceof Error ? e.message : 'registro de linhas inválido' };
+    }
+    const atual = registro.linhas.find((l) => l.id === id);
+    if (!atual) return { status: 404 as const, erro: `linha desconhecida: "${id}"` };
+    if (body.ativa === false && atual.id === idDaLinhaPadrao(registro)) {
+      return { status: 400 as const, erro: 'a linha padrão não pode ser desativada' };
+    }
+    const editada: Linha = {
+      ...atual,
+      ...(typeof body.rotulo === 'string' && body.rotulo.trim() ? { rotulo: body.rotulo.trim() } : {}),
+      ...(typeof body.cor === 'string' && body.cor.trim() ? { cor: body.cor.trim() } : {}),
+      ...(typeof body.ultimos4 === 'string' ? { ultimos4: body.ultimos4.trim() } : {}),
+      ...(typeof body.ativa === 'boolean' ? { ativa: body.ativa } : {}),
+    };
+    let validado: RegistroLinhas;
+    try {
+      validado = await gravarRegistro({
+        versao: 1,
+        linhas: registro.linhas.map((l) => (l.id === id ? editada : l)),
+      });
+    } catch (e) {
+      return { status: 400 as const, erro: e instanceof Error ? e.message : 'linha inválida' };
+    }
+    return { status: 200 as const, linha: validado.linhas.find((l) => l.id === id) ?? editada };
+  });
+  if (resultado.status !== 200) {
+    return NextResponse.json({ error: resultado.erro }, { status: resultado.status });
   }
-  const atual = registro.linhas.find((l) => l.id === id);
-  if (!atual) return NextResponse.json({ error: `linha desconhecida: "${id}"` }, { status: 404 });
-  if (body.ativa === false && atual.id === idDaLinhaPadrao(registro)) {
-    return NextResponse.json({ error: 'a linha padrão não pode ser desativada' }, { status: 400 });
-  }
-  const editada: Linha = {
-    ...atual,
-    ...(typeof body.rotulo === 'string' && body.rotulo.trim() ? { rotulo: body.rotulo.trim() } : {}),
-    ...(typeof body.cor === 'string' && body.cor.trim() ? { cor: body.cor.trim() } : {}),
-    ...(typeof body.ultimos4 === 'string' ? { ultimos4: body.ultimos4.trim() } : {}),
-    ...(typeof body.ativa === 'boolean' ? { ativa: body.ativa } : {}),
-  };
-  let validado: RegistroLinhas;
-  try {
-    validado = await gravarRegistro({
-      versao: 1,
-      linhas: registro.linhas.map((l) => (l.id === id ? editada : l)),
-    });
-  } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : 'linha inválida' },
-      { status: 400 },
-    );
-  }
-  const resposta = validado.linhas.find((l) => l.id === id) ?? editada;
-  return NextResponse.json({ linha: { ...resposta, saude: await saudeDaLinha(resposta) } });
+  return NextResponse.json({ linha: { ...resultado.linha, saude: await saudeDaLinha(resultado.linha) } });
 }

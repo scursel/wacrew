@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
   }
-  if (body.slug && !(await jidConfereComChave(body.slug, body.jid).catch(() => true))) {
+  if (body.slug && !(await jidConfereComChave(body.slug, body.jid).catch(() => false))) {
     return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
 

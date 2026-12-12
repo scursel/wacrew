@@ -125,7 +125,7 @@ export async function GET(req: Request) {
               const slugs: string[] = [];
               for (const e of entries) {
                 if (!e.isDirectory() || e.name.startsWith('.')) continue;
-                if (linha.padrao && e.name === 'linhas') continue;
+                if (linha.padrao && e.name === 'linhas' && registro.linhas.some((l) => !l.padrao)) continue;
                 const chave = linha.padrao ? e.name : `${linha.id}--${e.name}`;
                 if (t?.muted[chave]) continue;
                 try {

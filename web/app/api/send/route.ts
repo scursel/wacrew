@@ -63,7 +63,7 @@ export async function POST(req: Request) {
   // linha numa conversa existente é impossível por construção.
   const chave = typeof body.slug === "string" && body.slug ? body.slug : undefined;
   const linhaId = linhaIdDoPedido(chave);
-  if (chave && !(await jidConfereComChave(chave, body.jid).catch(() => true))) {
+  if (chave && !(await jidConfereComChave(chave, body.jid).catch(() => false))) {
     return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
   const controle = urlDeControleDoPedido(chave);

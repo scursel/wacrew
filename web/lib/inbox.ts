@@ -230,8 +230,12 @@ export function candidatosDoInbox<T extends { slug: string }>(
   muted: Record<string, boolean | undefined>,
   opts: OpcoesInbox = {},
 ): T[] {
+  // F4: só a CHAVE completa libera — slug puro da outra linha nunca entra
+  // (a chave da padrão já é o slug puro, então não há fallback legítimo).
   return groups.filter(
-    (g) => (!opts.slugs || opts.slugs.has((g as unknown as GroupSummary).chave ?? g.slug) || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[(g as unknown as GroupSummary).chave ?? g.slug]),
+    (g) =>
+      (!opts.slugs || opts.slugs.has(chaveDoGrupo(g as unknown as GroupSummary))) &&
+      (opts.ignorarSilenciados || !muted[chaveDoGrupo(g as unknown as GroupSummary)]),
   );
 }
 

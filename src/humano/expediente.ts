@@ -167,10 +167,18 @@ export function minutosUteisEntre(inicioMs: number, fimMs: number, cfg: Expedien
   return acumuladoMs / 60_000;
 }
 
-/** Config crua (validada) ou null: arquivo ausente/inválido. Nunca lança. */
-export async function lerExpediente(dataDir: string): Promise<ExpedienteConfig | null> {
+/**
+ * Config crua (validada) ou null: arquivo ausente/inválido. Nunca lança.
+ * F7: `WAC_EXPEDIENTE_FILE` (injetado pelo supervisor) aponta para o
+ * expediente GLOBAL do painel — vale para todas as linhas. Sem a env, o
+ * `<dataDir>/expediente.json` de sempre (1 linha byte-idêntica).
+ */
+export async function lerExpediente(
+  dataDir: string,
+  arquivo: string = process.env.WAC_EXPEDIENTE_FILE?.trim() || join(dataDir, 'expediente.json'),
+): Promise<ExpedienteConfig | null> {
   try {
-    const cfg: unknown = JSON.parse(await readFile(join(dataDir, 'expediente.json'), 'utf8'));
+    const cfg: unknown = JSON.parse(await readFile(arquivo, 'utf8'));
     return isExpedienteConfig(cfg) ? cfg : null;
   } catch {
     return null;
@@ -185,8 +193,9 @@ export async function lerExpediente(dataDir: string): Promise<ExpedienteConfig |
 export async function foraDoExpediente(
   dataDir: string,
   agora: Date = new Date(),
+  arquivo?: string,
 ): Promise<boolean> {
-  const cfg = await lerExpediente(dataDir);
+  const cfg = await lerExpediente(dataDir, arquivo);
   if (!cfg || cfg.ativo !== true) return false;
   return foraDaFaixa(agora, cfg);
 }

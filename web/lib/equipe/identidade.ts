@@ -139,7 +139,7 @@ export const slugsExistentes: () => Promise<ReadonlySet<string>> = cacheComChave
         const entries = await readdir(dirDaLinha(linha.id, registro), { withFileTypes: true });
         for (const e of entries) {
           if (!e.isDirectory() || e.name.startsWith('.')) continue;
-          if (linha.padrao && e.name === 'linhas') continue;
+          if (linha.padrao && e.name === 'linhas' && registro.linhas.some((l) => !l.padrao)) continue;
           out.add(chaveDe(linha.id, e.name, registro));
         }
       } catch {

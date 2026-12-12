@@ -1222,6 +1222,17 @@ async function resolveDestino(
     : { jid: null, label: g, slug: chave, linha: linhaId };
 }
 
+/** Linha-dona de um ticket (F3): consulta o status nas linhas ativas em vez de assumir a padrão. */
+async function linhaDonaDoTicket(ticket: string): Promise<string | undefined> {
+  const registro = await dsLinhas().catch(() => undefined);
+  const candidatas = registro ? linhasAtivas(registro).map((l) => l.id) : ["principal"];
+  for (const linhaId of candidatas) {
+    const e = await dsStatusEntrega({ ticket, linha: linhaId }).catch(() => null);
+    if (e) return linhaId;
+  }
+  return undefined;
+}
+
 function linhaParamPadrao(pedida: string | undefined, padraoId: string): string {
   return pedida ?? padraoId;
 }
@@ -1240,7 +1251,7 @@ registrarTool(
   },
   async ({ grupo }) => {
     try {
-      const { slug, label, jid, ctx, modo, historico, trava } = await contextoDoChat(grupo);
+      const { slug, label, jid, ctx, modo, historico, trava, linha } = await contextoDoChat(grupo);
       const estilo = resumirEstilo(ctx.ultimasMinhas, ctx.baseline);
       const travaIdentidade = trava?.regra === "perguntou_ia" ? trava : null;
       const postura = await avaliarPostura({ historico: travaIdentidade ? [] : historico });
@@ -1266,7 +1277,7 @@ registrarTool(
         catalogoItens,
       );
       if (catalogoRelevante.length) instrucoes.push(REGRA_PRECOS_IA);
-      const pendente = jid ? await dsStatusEntrega({ jid }).catch(() => null) : null;
+      const pendente = jid ? await dsStatusEntrega({ jid, slug, linha }).catch(() => null) : null;
       const entrega_pendente =
         pendente && (pendente.estado === "agendado" || pendente.estado === "entregando") ? pendente : null;
       if (entrega_pendente) {
@@ -1579,7 +1590,7 @@ registrarTool(
       // período seguinte ("bom dia" às 12h40) é cancelada antes do primeiro balão.
       const avisoSaudacao = r.ticket && aguardar !== true ? saudacaoNaEntrega(texto, r.entregarEm) : null;
       if (avisoSaudacao && r.ticket) {
-        const c = await dsCancelarEnvio({ ticket: r.ticket }).catch(() => null);
+        const c = await dsCancelarEnvio({ ticket: r.ticket, linha }).catch(() => null);
         void registrarRevisao(DATA_DIR, {
           ts: new Date().toISOString(),
           slug,
@@ -1693,14 +1704,15 @@ registrarTool(
   },
   async ({ grupo, kind, path, caption, fileName, mimetype, operador_pediu }, extra) => {
     try {
-      const { ctx, modo, trava } = await contextoDoChat(grupo);
+      const { ctx, modo, trava, slug, linha } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "enviado", operador_pediu === true);
       if (travado) return travado;
       if (caption?.trim()) {
         const rev = revisar({ ...ctx, agora: new Date(), baloes: [caption.trim()] });
         if (!rev.ok) return fail(`revisão recusou a legenda (${rev.resumo}); nada foi enviado. Sugestões: ${rev.sugestoes.join("; ")}.`);
       }
-      const { jid, label } = await resolveDestino(grupo);
+      const destinoMidia = await resolveDestino(grupo);
+      const { jid, label } = destinoMidia;
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       // path absoluto = arquivo no disco; relativo = mediaPath dentro de DATA_DIR.
 // Absoluto = arquivo novo no disco: passa, mas dotfile/dot-dir continua recusado
@@ -1710,7 +1722,11 @@ registrarTool(
         ? bloquearDotfile(path)
         : caminhoEnvioMidia(path, (rel) => safeDataPath(rel), existsSync);
       if (kind === "document" && !fileName) return fail("fileName é obrigatório para document");
-      await dsSendMedia({ jid, kind, path: abs, caption, fileName, mimetype }, { signal: extra.signal });
+      // F2: slug/linha do destino viajam junto — sem eles a mídia saía pela principal.
+      await dsSendMedia(
+        { jid, kind, path: abs, caption, fileName, mimetype, slug: destinoMidia.slug ?? slug, linha: destinoMidia.linha ?? linha },
+        { signal: extra.signal },
+      );
       return ok({ destino: label, jid, kind }, `Arquivo (${kind}) enviado para "${label}".`);
     } catch (e) {
       return falhaEnvio(e);
@@ -1735,13 +1751,23 @@ registrarTool(
       if (!grupo && !ticket) return fail("passe grupo ou ticket");
       let jid: string | undefined;
       let label = ticket ?? "";
+      let slugDest: string | undefined;
+      let linhaDest: string | undefined;
       if (grupo) {
         const d = await resolveDestino(grupo);
         if (!d.jid) return fail(`destino não encontrado: ${grupo}`);
         jid = d.jid;
         label = d.label;
+        slugDest = d.slug;
+        linhaDest = d.linha;
+      } else if (ticket) {
+        // F3: ticket sem grupo — resolve a linha-dona em vez de assumir a padrão
+        // (um "não achou" na principal deixaria a entrega da Oficina sair).
+        linhaDest = await linhaDonaDoTicket(ticket);
       }
-      const r = await dsCancelarEnvio(ticket ? { ticket } : { jid });
+      const r = await dsCancelarEnvio(
+        ticket ? { ticket, ...(linhaDest ? { linha: linhaDest } : {}) } : { jid, ...(slugDest ? { slug: slugDest } : {}), ...(linhaDest ? { linha: linhaDest } : {}) },
+      );
       return ok(
         { destino: label, jid, cancelado: r.cancelado, ...(r.ticket ? { ticket: r.ticket } : {}), ...(r.enviados !== undefined ? { enviados: r.enviados } : {}) },
         r.cancelado
@@ -1772,23 +1798,52 @@ registrarTool(
   async ({ grupo }) => {
     try {
       if (!grupo) {
-        const r = await dsLiberarAntiFlood("__nenhum__");
+        // F3: listar varre todas as linhas ativas (a Oficina também bloqueia).
+        const registro = await dsLinhas().catch(() => undefined);
+        const candidatas = registro ? linhasAtivas(registro).map((l) => l.id) : [undefined];
+        const bloqueados: Array<{ jid: string; slug?: string; desde: number }> = [];
+        for (const linhaId of candidatas) {
+          const r = await dsLiberarAntiFlood("__nenhum__", linhaId).catch(() => null);
+          if (r) bloqueados.push(...r.bloqueados);
+        }
         return ok(
-          { bloqueados: r.bloqueados },
-          r.bloqueados.length
-            ? `Bloqueados: ${r.bloqueados.map((b) => b.slug ?? b.jid).join(", ")}.`
+          { bloqueados },
+          bloqueados.length
+            ? `Bloqueados: ${bloqueados.map((b) => b.slug ?? b.jid).join(", ")}.`
             : "Nenhum chat bloqueado pelo anti-flood.",
         );
       }
       let alvo = grupo;
       let label = grupo;
-      if (grupo.trim().toLowerCase() !== "todos") {
-        const d = await resolveDestino(grupo);
-        if (!d.jid) return fail(`destino não encontrado: ${grupo}`);
-        alvo = d.jid;
-        label = d.label;
+      let linhaAlvo: string | undefined;
+      if (grupo.trim().toLowerCase() === "todos") {
+        // F3: "todos" libera em TODAS as linhas ativas, não só na principal.
+        const registro = await dsLinhas().catch(() => undefined);
+        const candidatas = registro ? linhasAtivas(registro).map((l) => l.id) : [undefined];
+        const liberados: string[] = [];
+        const bloqueados: Array<{ jid: string; slug?: string; desde: number }> = [];
+        for (const linhaId of candidatas) {
+          const r = await dsLiberarAntiFlood("todos", linhaId).catch(() => null);
+          if (r) {
+            liberados.push(...r.liberados);
+            bloqueados.push(...r.bloqueados);
+          }
+        }
+        return ok(
+          { liberados, bloqueados },
+          liberados.length
+            ? `Anti-flood liberado em ${liberados.join(", ")}. As regras de ritmo continuam valendo: mande uma mensagem só.`
+            : "Nenhum chat estava bloqueado.",
+        );
       }
-      const r = await dsLiberarAntiFlood(alvo);
+      const d = await resolveDestino(grupo);
+      if (!d.jid) return fail(`destino não encontrado: ${grupo}`);
+      // Alvo continua o jid (contrato do coletor); a linha viaja separada e
+      // roteia o pedido ao coletor certo.
+      alvo = d.jid;
+      label = d.label;
+      linhaAlvo = d.linha;
+      const r = await dsLiberarAntiFlood(alvo, linhaAlvo);
       return ok(
         { liberados: r.liberados, bloqueados: r.bloqueados },
         r.liberados.length
@@ -1818,12 +1873,20 @@ registrarTool(
     try {
       if (!grupo && !ticket) return fail("passe grupo ou ticket");
       let jid: string | undefined;
+      let slugDest: string | undefined;
+      let linhaDest: string | undefined;
       if (!ticket && grupo) {
         const d = await resolveDestino(grupo);
         if (!d.jid) return fail(`destino não encontrado: ${grupo}`);
         jid = d.jid;
+        slugDest = d.slug;
+        linhaDest = d.linha;
+      } else if (ticket) {
+        linhaDest = await linhaDonaDoTicket(ticket);
       }
-      const e = await dsStatusEntrega(ticket ? { ticket } : { jid });
+      const e = await dsStatusEntrega(
+        ticket ? { ticket, ...(linhaDest ? { linha: linhaDest } : {}) } : { jid, ...(slugDest ? { slug: slugDest } : {}), ...(linhaDest ? { linha: linhaDest } : {}) },
+      );
       if (!e) return ok({ entrega: null }, "Nenhuma entrega registrada pra esse chat/ticket.");
       return ok({ entrega: e }, descreverEntrega(e));
     } catch (e) {
@@ -1852,14 +1915,15 @@ registrarTool(
   },
   async ({ grupo, msgId, texto, operador_pediu }) => {
     try {
-      const { ctx, modo, trava } = await contextoDoChat(grupo);
+      const { ctx, modo, trava, linha } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "editado", operador_pediu === true);
       if (travado) return travado;
       const rev = revisar({ ...ctx, agora: new Date(), baloes: [texto.trim()] });
       if (!rev.ok) return fail(`revisão recusou (${rev.resumo}); nada foi editado. Sugestões: ${rev.sugestoes.join("; ")}.`);
-      const { jid, label } = await resolveDestino(grupo);
+      const destinoEdit = await resolveDestino(grupo);
+      const { jid, label } = destinoEdit;
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
-      await dsEditMessage(jid, msgId, texto);
+      await dsEditMessage(jid, msgId, texto, destinoEdit.linha ?? linha);
       return ok({ destino: label, msgId }, `Mensagem editada em "${label}".`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "coletor offline?");
@@ -1904,7 +1968,7 @@ registrarTool(
         fromMe = alvo.fromMe;
         participant = alvo.participant;
       }
-      await dsReact(jid, msgId, emoji, participant, fromMe);
+      await dsReact(jid, msgId, emoji, participant, fromMe, destino.linha);
       return ok({ destino: label, msgId, emoji }, emoji ? `Reação ${emoji} enviada.` : "Reação removida.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "coletor offline?");
@@ -1928,9 +1992,13 @@ registrarTool(
         .string()
         .optional()
         .describe("caminho absoluto de uma imagem OU mediaPath relativo (de uma mensagem recebida)"),
+      linha: z
+        .string()
+        .optional()
+        .describe("linha de WhatsApp a editar (id do registro, ex.: 'oficina'); sem ela, vale a padrão"),
     },
   },
-  async ({ nome, recado, foto }) => {
+  async ({ nome, recado, foto, linha }) => {
     if (!nome && !recado && !foto) {
       return fail("nada para editar: passe nome, recado e/ou foto");
     }
@@ -1941,6 +2009,7 @@ registrarTool(
         name: nome,
         status: recado,
         picturePath,
+        linha: linha ?? linhaDoPedido.getStore(),
       });
       if (nome) aplicado.push("nome");
       if (recado) aplicado.push("recado");
