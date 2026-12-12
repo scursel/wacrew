@@ -55,7 +55,6 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
   {
     href: "/escritorio",
     rotulo: "Escritório",
-    mobileOculto: true,
     ativa: (p) => p.startsWith("/escritorio"),
     icone: icone(
       <>
@@ -67,7 +66,6 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
   {
     href: "/agenda",
     rotulo: "Agenda",
-    mobileOculto: true,
     ativa: (p) => p.startsWith("/agenda"),
     icone: icone(
       <>
@@ -90,7 +88,7 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
 ];
 
 const ITEM_BASE =
-  "relative flex flex-col items-center gap-1 rounded-[10px] text-[11px] font-medium leading-none transition-colors " +
+  "relative flex flex-col items-center gap-1 rounded-[10px] text-[11px] font-medium leading-none transition-colors max-[860px]:min-h-10 max-[860px]:justify-center max-[860px]:text-[10px] " +
   "before:absolute before:left-[-6px] before:top-1/2 before:-mt-3.5 before:h-7 before:w-1 before:origin-center before:rounded-r before:bg-ink " +
   "before:scale-y-0 before:transition-transform before:duration-200 hover:before:scale-y-[.36] motion-reduce:before:transition-none " +
   "max-[860px]:before:hidden";
@@ -149,7 +147,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
             }`}
           >
             {s.icone}
-            {s.rotulo}
+            <span className="max-w-full truncate">{s.rotulo}</span>
             {s.href === "/inbox" && naoLidas > 0 && (
               <span className="absolute right-[9px] top-[3px] min-w-[18px] rounded-full bg-accent px-[5px] font-mono text-[10.5px] font-medium leading-[18px] text-accent-ink shadow-[0_0_0_2px_var(--color-rail)] max-[860px]:right-[calc(50%-22px)]">
                 {naoLidas > 99 ? "99+" : naoLidas}
@@ -196,7 +194,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
         type="button"
         onClick={() => window.dispatchEvent(new Event("cmdk:open"))}
         aria-label="Buscar ou ir para, atalho Command K"
-        className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:hidden`}
+        className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:w-auto max-[860px]:max-w-[76px] max-[860px]:flex-1`}
       >
         {icone(
           <>
@@ -204,7 +202,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
             <path d="m21 21-4.3-4.3" />
           </>,
         )}
-        Buscar
+        <span className="max-w-full truncate max-[860px]:hidden">Buscar</span>
       </button>
 
       <Notificacoes groups={groups} />

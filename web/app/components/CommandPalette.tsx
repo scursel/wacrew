@@ -213,7 +213,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
             }}
             onKeyDown={onKeyDown}
             placeholder="Buscar grupo ou ação…"
-            className="w-full bg-transparent py-3.5 text-sm text-fg placeholder:text-fg-faint focus:outline-none"
+            className="w-full bg-transparent py-3.5 text-sm text-fg placeholder:text-fg-faint focus:outline-none max-[860px]:text-[16px]"
           />
           <Kbd>esc</Kbd>
         </div>
@@ -242,7 +242,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
                         type="button"
                         onMouseMove={() => setActive(idx)}
                         onClick={() => c.run()}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors ${
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors max-[860px]:min-h-10 ${
                           isActive ? "bg-accent/12" : "hover:bg-surface-2"
                         }`}
                       >

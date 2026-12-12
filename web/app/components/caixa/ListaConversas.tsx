@@ -393,6 +393,15 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
               >
                 {modoBulk ? "Cancelar" : "Selecionar"}
               </Button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new Event("cmdk:open"))}
+                aria-label="Buscar conversa ou mensagem"
+                title="Buscar conversa ou mensagem"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-fg-dim transition-colors hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10 min-[861px]:hidden"
+              >
+                <Icone nome="search" />
+              </button>
               <Link
                 href="/novo"
                 title="Nova conversa"
