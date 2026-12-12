@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { casaBusca } from "@/lib/busca";
+import { atributosDoCampo } from "@/lib/campo-envio";
 import { extensaoDoAudio } from "@/lib/caixa";
 import type { NotaInterna } from "@/lib/notas-internas";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
@@ -167,6 +168,15 @@ export function Composer({
     setError(null);
   }, [draftKey]);
 
+// A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
+// biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
+  useEffect(() => {
+    setPending((prev) => {
+      for (const item of prev) if (item.url) URL.revokeObjectURL(item.url);
+      return [];
+    });
+  }, [slug, groupJid]);
+
   // Ao abrir/trocar de conversa, o cursor já fica na caixa de texto pra digitar na hora.
   useEffect(() => {
     const id = requestAnimationFrame(() => taRef.current?.focus({ preventScroll: true }));
@@ -296,6 +306,7 @@ export function Composer({
   }, [recState]);
 
   function onPaste(e: React.ClipboardEvent) {
+    if (sending) return;
     const files = Array.from(e.clipboardData.items)
       .filter((it) => it.kind === "file")
       .map((it) => it.getAsFile())
@@ -556,9 +567,9 @@ export function Composer({
         const cap = item.caption.trim() || (i === 0 ? fallbackCaption : "");
         const ok = await sendSingleFile(item.file, cap, i === 0 ? replyTo?.id : undefined);
         if (!ok) return;
-        removePending(item.id);
+removePending(item.id);
       }
-      setText("");
+      setText((prev) => (prev.trim() === fallbackCaption ? "" : prev));
       onCancelReply?.();
       setTimeout(onSent, 1200);
       return;
@@ -570,7 +581,8 @@ export function Composer({
     const body = text.trim();
     const mentions = body ? activeMentions(body) : undefined;
     const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId: replyTo?.id }) : null;
-    if (!pedido || sending) return;
+if (!pedido || sending) return;
+    const focoNoCampo = document.activeElement === taRef.current;
     setSending(true);
     setError(null);
     try {
@@ -584,7 +596,7 @@ export function Composer({
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
-      setText("");
+      setText((prev) => (prev.trim() === body ? "" : prev));
       mentionsRef.current.clear();
       onCancelReply?.();
       setTimeout(onSent, 1000);
@@ -595,11 +607,12 @@ export function Composer({
         setText("");
         mentionsRef.current.clear();
         onCancelReply?.();
-      } else {
+} else {
         setError(errMsg);
       }
     } finally {
       setSending(false);
+      if (focoNoCampo && !semDestino) requestAnimationFrame(() => taRef.current?.focus());
     }
   }
 
@@ -881,7 +894,7 @@ export function Composer({
                 ? "Ainda não há mensagem nesta conversa para responder"
                 : "Responder… (digite / para respostas prontas)"
           }
-          disabled={(!modoNota && semDestino) || sending}
+{...atributosDoCampo({ sending, semDestino: !modoNota && semDestino })}
           className="block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-mute disabled:opacity-60 max-[860px]:text-[16px]"
         />
 
