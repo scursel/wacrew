@@ -50,6 +50,7 @@ const triageVazio: TriageState = {
   typos: {},
   memorySources: {},
   etiquetas: {},
+  etiquetasPadrao: [],
   latenciaMaxima: {},
   sinaisIgnorados: {},
 };

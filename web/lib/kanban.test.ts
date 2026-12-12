@@ -77,4 +77,20 @@ describe('salvarComRollback', () => {
     expect(r.ok).toBe(false);
     expect(r.state).toBe(anterior);
   });
+
+  it('com getter, o rollback usa o confirmado no momento da falha, não o do início do save', async () => {
+    const inicial = estadoInicial();
+    let confirmado = inicial;
+    let falhar!: () => void;
+    const pendente = salvarComRollback(
+      () => confirmado,
+      () => new Promise<KanbanState | null>((resolve) => { falhar = () => resolve(null); }),
+    );
+    // Outro save sobreposto confirma neste intervalo: o confirmado avança.
+    confirmado = criarColuna(inicial, 'Confirmada no meio');
+    falhar();
+    const r = await pendente;
+    expect(r.ok).toBe(false);
+    expect(r.state).toBe(confirmado);
+  });
 });

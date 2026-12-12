@@ -1,6 +1,7 @@
 import { unlink } from "node:fs/promises";
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { jidConfereComChave } from "@/lib/equipe/destino";
+import { urlDeControleDoPedido } from "@/lib/paths";
 import { resolveOutboundMedia } from "@/lib/outbound-media";
 
 export const runtime = "nodejs";
@@ -18,6 +19,8 @@ export async function POST(req: Request) {
   let fileName: string | undefined;
   let mimetype: string | undefined;
   let input: { path?: string; bytes?: Uint8Array };
+  let slug: string | undefined;
+  let linha: string | undefined;
 
   if (ct.includes("multipart/form-data")) {
     // Arquivo novo do operador: bytes crus no multipart (sem base64/JSON gigante).
@@ -27,6 +30,8 @@ export async function POST(req: Request) {
     caption = str(form.get("caption"));
     fileName = str(form.get("fileName"));
     mimetype = str(form.get("mimetype"));
+    slug = str(form.get("slug"));
+    linha = str(form.get("linha"));
     const file = form.get("file");
     if (!(file instanceof Blob)) {
       return NextResponse.json({ error: "arquivo (file) ausente no multipart" }, { status: 400 });
@@ -37,6 +42,7 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       jid?: string; kind?: string; path?: string;
       caption?: string; fileName?: string; mimetype?: string;
+      slug?: string; linha?: string;
     };
     jid = body.jid;
     kind = body.kind;
@@ -44,10 +50,22 @@ export async function POST(req: Request) {
     fileName = body.fileName;
     mimetype = body.mimetype;
     input = { path: body.path };
+    slug = body.slug;
+    linha = body.linha;
   }
 
   if (!jid || !kind) {
     return NextResponse.json({ error: "jid e kind são obrigatórios" }, { status: 400 });
+  }
+
+  let controle: string;
+  try {
+    controle = urlDeControleDoPedido(slug, linha);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  if (slug && !(await jidConfereComChave(slug, jid).catch(() => true))) {
+    return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
 
   let abs: string;
@@ -59,7 +77,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const res = await fetch(`${CONTROL_URL}/send-media`, {
+    const res = await fetch(`${controle}/send-media`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid, kind, path: abs, caption, fileName, mimetype }),

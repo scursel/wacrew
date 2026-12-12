@@ -3,6 +3,9 @@
  * servem ao servidor, ao cliente e aos testes. Datas sempre no fuso de Brasília,
  * para o HTML do servidor bater com o do navegador.
  */
+import { formatarPlaca, normalizarPlaca } from './placa';
+import type { Veiculo } from './veiculos';
+
 const FUSO = 'America/Sao_Paulo';
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const MESES_LONGOS = [
@@ -71,6 +74,8 @@ export interface ConversaFila extends AtribuicaoFila {
   silenciada: boolean;
   arquivada: boolean;
   etiquetas: string[];
+  /** Placas normalizadas dos veículos do cliente (busca da lista aceita placa). */
+  placas?: string[];
   status?: StatusConversa;
   snoozedUntil?: string | null;
   markedUnread?: boolean;
@@ -124,6 +129,8 @@ export interface LinhaFila extends AtribuicaoFila {
   avatarPath: string | null;
   /** A primeira etiqueta do chat (a linha mostra uma só). */
   etiqueta: string | null;
+  /** Placa formatada do veículo principal, para o chip da linha; null sem veículo com placa. */
+  placaPrincipal?: string | null;
   mencao: boolean;
   /** ISO do começo da espera; o anel é calculado com o relógio de quem mostra. */
   esperaDesde: string | null;
@@ -273,6 +280,7 @@ export function montarFila(
       tipo: slug.startsWith('dm-') ? 'dm' : 'grupo',
       avatarPath: c?.avatarPath ?? null,
       etiqueta: c?.etiquetas[0] ?? null,
+      placaPrincipal: c?.placas?.[0] ? formatarPlaca(c.placas[0]) : null,
       mencao: false,
       esperaDesde: null,
       ia: null,
@@ -345,6 +353,7 @@ export function montarFila(
   const q = normalizar(opts.filtro ?? '');
   const tipoFiltro = opts.tipo ?? 'todos';
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
+  const qPlaca = normalizarPlaca(opts.filtro ?? '');
   const casa = (l: LinhaFila) => {
     if (tipoFiltro !== 'todos' && l.tipo !== tipoFiltro) return false;
     const convTags = porSlug.get(l.slug)?.etiquetas ?? [];
@@ -352,6 +361,7 @@ export function montarFila(
       const set = new Set(convTags.map(normalizar));
       if (!tagsFiltro.every((t) => set.has(t))) return false;
     }
+    if (qPlaca.length >= 3 && (porSlug.get(l.slug)?.placas ?? []).some((p) => p.includes(qPlaca))) return true;
     return !q || normalizar(l.nome).includes(q) || convTags.some((et) => normalizar(et).includes(q));
   };
 
@@ -841,6 +851,8 @@ export interface PainelCliente {
   desde: string | null;
   pessoas: Pessoa[];
   midia: { total: number; recentes: MidiaResumo[] };
+  /** Veículos do cliente na ficha (visível aos dois papéis). */
+  veiculos: Veiculo[];
   /** O que só o dono vê: organização da conversa. Nulo na área da equipe. */
   dono: null | {
     etiquetas: string[];

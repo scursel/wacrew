@@ -81,4 +81,25 @@ describe('buscarMensagens', () => {
     expect(pag.total).toBe(2);
     expect(pag.resultados.map((r) => r.id)).toEqual(['m1']);
   });
+
+  it('acha veículo por placa parcial e respeita o filtro de slug', async () => {
+    await writeFile(
+      join(dataDir, '.contatos-crm.json'),
+      JSON.stringify({
+        'dm-5511999999999': {
+          id: 'dm-5511999999999',
+          nome: 'Carlos',
+          telefone: '5511999999999',
+          veiculos: [{ id: 'v1', placaNormalizada: 'ABC1D23', modelo: 'Civic', atualizadoEm: '2026-01-01T00:00:00.000Z' }],
+          atualizadoEm: '2026-01-01T00:00:00.000Z',
+        },
+      }),
+    );
+    const res = await buscarMensagens({ q: 'abc-1d', dataDir });
+    expect(res.veiculos).toEqual([
+      { id: 'dm-5511999999999', slug: 'dm-5511999999999', nome: 'Carlos', placa: 'ABC1D23', modelo: 'Civic' },
+    ]);
+    const filtrado = await buscarMensagens({ q: 'ABC1D23', slug: 'oficina', dataDir });
+    expect(filtrado.veiculos).toEqual([]);
+  });
 });

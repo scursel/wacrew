@@ -80,6 +80,7 @@ export function Composer({
   onTypingChange,
   atendente,
   departamento,
+  variaveisResposta,
   droppedFiles,
   onSendFailed,
   acoesBarra,
@@ -100,6 +101,8 @@ export function Composer({
   onTypingChange?: (typing: boolean) => void;
   atendente?: string | null;
   departamento?: string | null;
+  /** Variáveis {{veiculo}}/{{placa}}/{{medida_pneu}}/{{proxima_revisao}} das respostas prontas. */
+  variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   droppedFiles?: { files: File[]; nonce: number } | null;
   onSendFailed?: (item: { text: string; quotedId?: string; mentions?: string[]; error: string }) => void;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
@@ -170,13 +173,14 @@ export function Composer({
   }, [draftKey]);
 
 // A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
+// (Só o slug: o groupJid pode resolver de null para o jid depois que a imagem já foi colada.)
 // biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
   useEffect(() => {
     setPending((prev) => {
       for (const item of prev) if (item.url) URL.revokeObjectURL(item.url);
       return [];
     });
-  }, [slug, groupJid]);
+  }, [slug]);
 
   // Ao abrir/trocar de conversa, o cursor já fica na caixa de texto pra digitar na hora.
   useEffect(() => {
@@ -307,7 +311,10 @@ export function Composer({
   }, [recState]);
 
   function onPaste(e: React.ClipboardEvent) {
-    if (sending) return;
+    if (sending) {
+      setError("o envio anterior ainda está saindo — cole a imagem de novo em instantes.");
+      return;
+    }
     const files = Array.from(e.clipboardData.items)
       .filter((it) => it.kind === "file")
       .map((it) => it.getAsFile())
@@ -377,6 +384,10 @@ export function Composer({
       nome,
       atendente: atendente ?? "",
       departamento: departamento ?? "",
+      veiculo: variaveisResposta?.veiculo ?? "",
+      placa: variaveisResposta?.placa ?? "",
+      medida_pneu: variaveisResposta?.medida_pneu ?? "",
+      proxima_revisao: variaveisResposta?.proxima_revisao ?? "",
     });
     const next = text.slice(0, activeTrigger.start) + interpolated + text.slice(activeTrigger.end);
     setText(next);
@@ -701,7 +712,12 @@ if (!pedido || sending) return;
                     /{item.atalho}
                   </code>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-fg">{item.titulo}</span>
+                    <span className="block truncate font-medium text-fg">
+                      {item.titulo}
+                      {item.departamentoNome && (
+                        <span className="ml-1.5 font-normal text-fg-faint">· {item.departamentoNome}</span>
+                      )}
+                    </span>
                     <span className="block truncate text-[12px] text-fg-faint">{item.texto}</span>
                   </span>
                 </button>

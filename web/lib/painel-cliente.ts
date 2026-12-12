@@ -1,9 +1,12 @@
 import { cache } from 'react';
 import { desdeQuando, midiaDaConversa, type PainelCliente, pessoasDaConversa } from './caixa';
 import { buildContacts, displayNameOf, pessoaDe, roleOf } from './contacts';
+import { lerContatosCrm } from './contatos-crm';
 import type { MessageRecord } from './data';
 import { autonomoDosIrmaos } from './dm-irmaos';
+import { slugDeChave } from './linhas';
 import type { TriageState } from './triage';
+import { veiculosEfetivos } from './veiculos';
 
 /** O mapa de contatos relê todos os chats: uma vez por renderização. */
 const contatosDaRequisicao = cache(() => buildContacts());
@@ -19,11 +22,16 @@ interface Base {
 }
 
 /**
- * Painel do cliente da conversa. Sem `triage`, é a versão da equipe: só
- * quem fala e a mídia, nada de etiqueta ou modo da IA.
+ * Painel do cliente da conversa. Sem `triage`, é a versão da equipe: quem fala,
+ * a mídia e os veículos, nada de etiqueta ou modo da IA.
  */
 export async function dadosDoPainel(b: Base, triage: TriageState | null): Promise<PainelCliente> {
   const contatos = await contatosDaRequisicao();
+  const crm = await lerContatosCrm().catch(() => null);
+  const contatoVeiculos = crm
+    ? [b.slug, slugDeChave(b.slug), ...(b.irmaos ?? [])].map((id) => crm[id]).find(Boolean) ?? null
+    : null;
+  const veiculos = veiculosEfetivos(contatoVeiculos);
   const pessoas = pessoasDaConversa(b.registros, {
     papel: (id) => roleOf(contatos, id),
     nome: (senderName, id) => displayNameOf(contatos, senderName, id),
@@ -37,6 +45,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
     avatarPath: b.avatarPath,
     pessoas,
     midia: midiaDaConversa(b.registros),
+    veiculos,
   };
   const desde = desdeQuando(b.registros[0]?.timestamp ?? null);
   if (!triage) return { ...base, desde, dono: null };
@@ -46,7 +55,7 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
     desde,
     dono: {
       etiquetas: triage.etiquetas[b.slug] ?? [],
-      conhecidas: [...new Set(Object.values(triage.etiquetas).flat())],
+      conhecidas: [...new Set([...(triage.etiquetasPadrao ?? []), ...Object.values(triage.etiquetas).flat()])],
       autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
       copiloto: Boolean(triage.copilot[b.slug] || (b.irmaos ?? []).some((s) => triage.copilot[s])),
       silenciado: Boolean(triage.muted[b.slug]),

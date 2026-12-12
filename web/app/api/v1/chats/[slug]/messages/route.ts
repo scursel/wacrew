@@ -11,7 +11,8 @@ import {
 import { erroAntiFlood } from "@/lib/anti-flood-feedback";
 import { readGroupMessages } from "@/lib/data";
 import { dsSend, dsTriage, ErroColetor } from "@/lib/data-source";
-import { CONTROL_URL } from "@/lib/paths";
+import { normalizarChave } from "@/lib/linhas";
+import { registroDeLinhas, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,12 +87,13 @@ export const POST = rota("write", async ({ req }) => {
   if (!jid) throw new ErroApi("not_found", `não consegui resolver o destino de "${slug}"`);
   const corpo = await corpoJson<CorpoEnvio>(req);
   const triagem = await dsTriage();
-  const mode = triagem.autonomo?.[slug] === true ? "autonomous" : "confirm";
+  const chave = normalizarChave(slug, registroDeLinhas());
+  const mode = triagem.autonomo?.[chave] === true ? "autonomous" : "confirm";
 
   if (corpo.media) {
     const { url, kind, fileName, caption } = corpo.media;
     if (!url || !kind) throw new ErroApi("invalid_request", "media.url e media.kind são obrigatórios");
-    const res = await fetch(`${CONTROL_URL}/send-media-url`, {
+    const res = await fetch(`${urlDeControleDoPedido(slug)}/send-media-url`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jid, url, kind, fileName, caption }),
@@ -117,7 +119,7 @@ export const POST = rota("write", async ({ req }) => {
     envio = await dsSend(jid, text, {
       humano: corpo.human !== false,
       slug,
-      typos: triagem.typos?.[slug] === true,
+      typos: triagem.typos?.[chave] === true,
       umBalao: corpo.oneBalloon === true,
     });
   } catch (e) {

@@ -11,9 +11,11 @@ import {
   type EventoEntrega,
   OK_VALIDO_MS,
 } from './caixa';
-import { type GroupSummary, listGroups } from './data';
+import { lerContatosCrm } from './contatos-crm';
+import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
 import { buildInbox, type InboxItem } from './inbox';
-import { CONTROL_URL, DATA_DIR } from './paths';
+import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
+import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
 import { classificarPendentes } from '@/lib/equipe/classificar-departamento';
 import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
@@ -21,6 +23,7 @@ import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
 import type { Quem } from '@/lib/equipe/autenticar';
 import { lerUsuarios } from '@/lib/equipe/usuarios';
 import { readTriage, type TriageState } from './triage';
+import { veiculosEfetivos } from './veiculos';
 
 /**
  * Dados da Caixa lidos no servidor (layout e rota). A parte pura mora em
@@ -56,7 +59,7 @@ export async function contextoAtribuicao(): Promise<ContextoAtribuicao> {
 
 /** A atribuição da conversa (chave = slug canônico) em nomes. Departamento apagado vira "nenhum". */
 export function atribuicaoDaConversa(chave: string, ctx: ContextoAtribuicao): AtribuicaoFila {
-  const a: Atribuicao | undefined = ctx.atribuicoes[chave];
+  const a: Atribuicao | undefined = ctx.atribuicoes[normalizarChave(chave, registroDeLinhas())];
   const dep = a?.departamento ? ctx.departamentos.find((d) => d.id === a.departamento) : undefined;
   const responsavel = a?.responsavel ?? null;
   return {
@@ -75,15 +78,17 @@ export function paraConversa(
   chave: string = g.slug,
   triage?: TriageState,
   agoraMs: number = Date.now(),
+  placas?: string[],
 ): ConversaFila {
-  const snoozedRaw = triage?.snoozedUntil[g.slug] ?? null;
+  const chaveCompleta = chaveDoGrupo(g);
+  const snoozedRaw = triage?.snoozedUntil[chaveCompleta] ?? null;
   const snoozeExpired =
     snoozedRaw !== null &&
     ((Number.isFinite(Date.parse(snoozedRaw)) && Date.parse(snoozedRaw) <= agoraMs) ||
       Boolean(g.lastTimestamp && g.lastTimestamp > snoozedRaw));
   const snoozedUntil = snoozeExpired ? null : snoozedRaw;
-  const rawStatus = triage?.status[g.slug];
-  const resolved = triage?.resolved[g.slug];
+  const rawStatus = triage?.status[chaveCompleta];
+  const resolved = triage?.resolved[chaveCompleta];
   const reopenedAfterResolve = Boolean(resolved && g.lastTimestamp && g.lastTimestamp > resolved);
   // 'pendente'/'aberta' explícitos vencem um corte `resolved` antigo ainda gravado ao lado
   // (estado legado de antes da sincronização em setStatus): quem pôs pendente já reabriu.
@@ -99,7 +104,7 @@ export function paraConversa(
             ? 'aberta'
             : 'resolvida'
           : rawStatus ?? 'aberta';
-  const markedUnread = Boolean(triage?.markedUnread[g.slug]);
+  const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
   return {
     slug: g.slug,
     nome: g.name,
@@ -112,6 +117,7 @@ export function paraConversa(
     silenciada: Boolean(g.muted),
     arquivada: Boolean(g.archived),
     etiquetas: g.etiquetas ?? [],
+    ...(placas && placas.length > 0 ? { placas } : {}),
     status,
     snoozedUntil,
     markedUnread,
@@ -128,23 +134,32 @@ export interface IaDaCaixa {
 const ESPERA_COLETOR_MS = 1500;
 
 async function entregasVivas(): Promise<EntregaViva[]> {
-  try {
-    const res = await fetch(`${CONTROL_URL}/entregas`, { cache: 'no-store', signal: AbortSignal.timeout(ESPERA_COLETOR_MS) });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entregas?: Array<Partial<EntregaViva>> };
-    return (data.entregas ?? [])
-      .filter((e): e is EntregaViva => typeof e.ticket === 'string' && typeof e.slug === 'string' && typeof e.estado === 'string')
-      .map((e) => ({
-        ticket: e.ticket,
-        slug: e.slug,
-        estado: e.estado,
-        enviados: Number(e.enviados) || 0,
-        total: Number(e.total) || 0,
-        entregarEm: String(e.entregarEm ?? ''),
-      }));
-  } catch {
-    return [];
-  }
+  // Uma consulta por linha ativa, fundidas: linha fora do ar some da lista
+  // (como o coletor único some hoje), sem derrubar as demais.
+  const registro = registroDeLinhas();
+  const porLinha = await Promise.all(
+    linhasAtivas(registro).map(async (linha): Promise<EntregaViva[]> => {
+      try {
+        const res = await fetch(`${controlUrlDaLinha(linha.id, registro)}/entregas`, { cache: 'no-store', signal: AbortSignal.timeout(ESPERA_COLETOR_MS) });
+        if (!res.ok) return [];
+        const data = (await res.json()) as { entregas?: Array<Partial<EntregaViva>> };
+        return (data.entregas ?? [])
+          .filter((e): e is EntregaViva => typeof e.ticket === 'string' && typeof e.slug === 'string' && typeof e.estado === 'string')
+          .map((e) => ({
+            ticket: e.ticket,
+            // O coletor reporta o slug puro da linha dele; a Caixa trabalha com a chave.
+            slug: chaveDe(linha.id, e.slug, registro),
+            estado: e.estado,
+            enviados: Number(e.enviados) || 0,
+            total: Number(e.total) || 0,
+            entregarEm: String(e.entregarEm ?? ''),
+          }));
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return porLinha.flat();
 }
 
 async function perguntasPendentes(): Promise<AguardandoOk[]> {
@@ -185,6 +200,20 @@ function comEsperasSemConversa(
   return apoio.length ? [...conversas, ...apoio] : conversas;
 }
 
+/** Placas normalizadas por id de contato no CRM (chip e busca da lista). */
+async function placasDoCrm(): Promise<Map<string, string[]>> {
+  const mapa = new Map<string, string[]>();
+  const crm = await lerContatosCrm().catch(() => null);
+  if (!crm) return mapa;
+  for (const [id, contato] of Object.entries(crm)) {
+    const placas = veiculosEfetivos(contato)
+      .map((v) => v.placaNormalizada)
+      .filter(Boolean);
+    if (placas.length > 0) mapa.set(id, placas);
+  }
+  return mapa;
+}
+
 /** Fila do dono: quem espera, as conversas e o que a IA está fazendo. */
 /**
  * Quem olha a Caixa da área do dono: o dono (`@dono`) ou a conta com acesso de administrador
@@ -205,22 +234,27 @@ export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string 
 }
 
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
-  const [inbox, grupos, ia, ctx, canonicoDe, triage] = await Promise.all([
+  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId] = await Promise.all([
     buildInbox(),
     conversasDaRequisicao(),
     iaDaCaixa(),
     contextoAtribuicao(),
     canonicoGlobal(),
     readTriage(),
+    placasDoCrm(),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
+  const placasDe = (slug: string, canonico: string) => placasPorId.get(slug) ?? placasPorId.get(canonico);
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // A lista do dono não agrupa DM partida, mas a atribuição mora no slug canônico (onde as rotas gravam):
     // os dois lados mostram o mesmo responsável e departamento.
     conversas: comEsperasSemConversa(
-      grupos.map((g) => paraConversa(g, ctx, canonicoDe(g.slug), triage, agora)),
+      grupos.map((g) => {
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasDe(g.slug, canonico));
+      }),
       inbox,
       ctx,
       canonicoDe,
@@ -249,10 +283,11 @@ export async function filaDaEquipe(
   lista: GroupSummary[],
   eu: string,
 ): Promise<DadosFila> {
-  const [inbox, ctx, triage] = await Promise.all([
+  const [inbox, ctx, triage, placasPorId] = await Promise.all([
     buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
     contextoAtribuicao(),
     readTriage(),
+    placasDoCrm(),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
@@ -260,7 +295,10 @@ export async function filaDaEquipe(
     esperando: inbox.map(paraEspera),
     // Atribuição no slug canônico (o mesmo da espera): DM partida (telefone × LID) é uma conversa só.
     conversas: comEsperasSemConversa(
-      lista.map((g) => paraConversa(g, ctx, canonicoDe(g.slug), triage, agora)),
+      lista.map((g) => {
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(g.slug) ?? placasPorId.get(canonico));
+      }),
       inbox,
       ctx,
       canonicoDe,
@@ -342,22 +380,30 @@ function paraEvento(linha: string): EventoEntrega | null {
 }
 
 /** Leitura guardada até o registro mudar de tamanho ou de data: a conversa consulta a cada 10 s. */
-let registro: { mtimeMs: number; size: number; eventos: EventoEntrega[] } | null = null;
+const registrosPorCaminho = new Map<string, { mtimeMs: number; size: number; eventos: EventoEntrega[] }>();
 
-/** Transições das entregas da IA numa conversa, desde um instante (o registro que o coletor grava). */
-export async function eventosDaConversa(slug: string, desde = ''): Promise<EventoEntrega[]> {
-  const caminho = join(DATA_DIR, '.entregas.jsonl');
+/**
+ * Transições das entregas da IA numa conversa, desde um instante (o registro
+ * que o coletor grava). Aceita a chave completa ou o slug legado: lê o
+ * `.entregas.jsonl` da linha da conversa e filtra pelo slug puro dentro dele.
+ */
+export async function eventosDaConversa(chaveOuSlug: string, desde = ''): Promise<EventoEntrega[]> {
+  const registroLinhas = registroDeLinhas();
+  const { linha, slug } = separarChave(normalizarChave(chaveOuSlug, registroLinhas), registroLinhas);
+  const caminho = join(dirDaLinha(linha, registroLinhas), '.entregas.jsonl');
+  let cache = registrosPorCaminho.get(caminho);
   try {
     const st = await stat(caminho);
-    if (!registro || registro.mtimeMs !== st.mtimeMs || registro.size !== st.size) {
+    if (!cache || cache.mtimeMs !== st.mtimeMs || cache.size !== st.size) {
       const eventos = (await fimDoRegistro(caminho, st.size))
         .split('\n')
         .map(paraEvento)
         .filter((e): e is EventoEntrega => e !== null);
-      registro = { mtimeMs: st.mtimeMs, size: st.size, eventos };
+      cache = { mtimeMs: st.mtimeMs, size: st.size, eventos };
+      registrosPorCaminho.set(caminho, cache);
     }
   } catch {
     return [];
   }
-  return registro.eventos.filter((e) => e.slug === slug && (!desde || e.ts >= desde));
+  return cache.eventos.filter((e) => e.slug === slug && (!desde || e.ts >= desde));
 }

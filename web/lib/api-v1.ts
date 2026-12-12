@@ -133,9 +133,13 @@ const respostasIdempotentes = new Map<string, { emMs: number; corpo: unknown; st
 // Requisições com a chave ainda em andamento. Uma segunda chamada concorrente
 // (duplo clique, retry por timeout) espera esta promise e replica a resposta.
 const emAndamento = new Map<string, Promise<void>>();
-// Limite da espera por uma execução em voo. Se ela não terminar, a requisição
-// executa por conta própria (como antes desta fila), em vez de ficar presa.
-const ESPERA_IDEMPOTENCIA_MS = 30_000;
+// Limite da espera por uma execução em voo. Se ela não terminar nesse prazo, a
+// requisição devolve 409 (conflict) para repetir com a mesma chave — executar por
+// conta própria reenviará a mensagem ao cliente quando o dono terminar.
+function esperaIdempotenciaMs(): number {
+  const n = Number(process.env.WAC_IDEMPOTENCIA_ESPERA_MS);
+  return Number.isFinite(n) && n > 0 ? n : 30_000;
+}
 
 function limparIdempotencia(agora: number): void {
   for (const [k, v] of respostasIdempotentes) {
@@ -249,10 +253,13 @@ export function rota(
       }
 
       const chave = req.headers.get("idempotency-key");
-      const chaveIdem = chave && escopoExigido === "write" ? `${token.id}:${chave}` : null;
+      // A chave vale por token + escopo + caminho: reusar a mesma chave noutra rota
+      // é outra operação, não replay desta.
+      const chaveIdem = chave && escopoExigido === "write"
+        ? `${token.id}:${escopoExigido}:${new URL(req.url).pathname}:${chave}`
+        : null;
       let concluir: () => void = () => {};
-      // Só a requisição dona da chave em voo a remove ao terminar. Quem
-      // desistiu de esperar (timeout) executa sem ser dono.
+      // Só a requisição dona da chave em voo a remove ao terminar.
       let dona = false;
       if (chaveIdem) {
         limparIdempotencia(Date.now());
@@ -272,10 +279,17 @@ export function rota(
           const expirou = await Promise.race([
             voo.then(() => false),
             new Promise<boolean>((r) => {
-              timer = setTimeout(() => r(true), ESPERA_IDEMPOTENCIA_MS);
+              timer = setTimeout(() => r(true), esperaIdempotenciaMs());
             }),
           ]).finally(() => clearTimeout(timer));
-          if (expirou) break;
+          if (expirou) {
+            const res = respostaErro(
+              "conflict",
+              "requisição com esta Idempotency-Key ainda em andamento; repita com a mesma chave",
+            );
+            res.headers.set("retry-after", "5");
+            return aplicarCors(req, res);
+          }
         }
         if (!emAndamento.has(chaveIdem)) {
           dona = true;
@@ -335,15 +349,19 @@ export function slugValido(slug: string): boolean {
 const RESERVADOS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString', 'valueOf']);
 
 /**
- * Resolve o slug de um chat no jid usado para enviar. Grupo vem do
- * groups.config (slug estável por jid); DM é derivada do próprio slug.
+ * Resolve a chave de um chat no jid usado para enviar. Aceita a chave
+ * completa (`<linha>--<slug>`): grupo vem do groups.config DA LINHA (slug
+ * estável por jid); DM é derivada do slug puro. Slug cru é a padrão, como hoje.
  */
-export async function jidDoSlug(slug: string): Promise<string | null> {
+export async function jidDoSlug(chaveOuSlug: string): Promise<string | null> {
+  const { separarChave } = await import("@/lib/linhas");
+  const { registroDeLinhas } = await import("@/lib/paths");
+  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
   const dm = /^dm-(\d+)$/.exec(slug);
   if (dm?.[1]) return `${dm[1]}@s.whatsapp.net`;
   const { readGroupsConfig } = await import("@/lib/config");
   const { slugify } = await import("@/lib/slug");
-  const config = await readGroupsConfig().catch(() => []);
+  const config = await readGroupsConfig(linha).catch(() => []);
   const achado = config.find((g) => (g.slug ?? slugify(g.name)) === slug);
   return achado?.id ?? null;
 }

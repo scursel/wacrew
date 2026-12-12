@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './json-store';
+import { lerLinhasSincrono, normalizarChave } from './linhas';
 import {
   transicionarStatus,
   type ItemOrcamento,
@@ -17,6 +18,27 @@ import {
   type StatusOrcamento,
 } from './orcamento-status';
 import { DATA_DIR } from './paths';
+
+/**
+ * Chave de conversa nos mapas de orçamento (multi-linha, fatia 2): padrão
+ * fica no slug legado; demais em `<linha>--<slug>`. O registro é lido do
+ * `dataDir` dado (default = painel); inválido cai para a heurística de
+ * `normalizarChave` sem registro, que preserva o prefixo com cara de linha.
+ */
+function chaveDeOrcamento(slugOuChave: string, dataDir: string = DATA_DIR): string {
+  let registro;
+  try {
+    registro = lerLinhasSincrono(dataDir);
+  } catch {
+    registro = undefined;
+  }
+  const normalizada = normalizarChave(slugOuChave, registro);
+  // `resumirOrcamentos` não recebe dataDir: se o registro em mãos não conhece
+  // a linha do composto, não o colapse (uma chave já composta é chave, não
+  // nome cru) — a heurística sem registro preserva o prefixo.
+  if (slugOuChave.includes('--') && !normalizada.includes('--')) return normalizarChave(slugOuChave);
+  return normalizada;
+}
 
 export interface MsgOrcamento {
   id: string;
@@ -99,7 +121,7 @@ export function resumirOrcamentos(
   mensagens: ReadonlyArray<MsgOrcamento>,
   store: StoreOrcamentos,
 ): ResumoOrcamentos {
-  const chaves = typeof slug === 'string' ? [slug] : slug;
+  const chaves = (typeof slug === 'string' ? [slug] : slug).map((s) => chaveDeOrcamento(s));
   const corte = maiorDe(store.removidos, chaves) ?? '';
   let total = 0;
   let ultimo: string | null = null;
@@ -154,12 +176,13 @@ export function alterarOrcamentos(
 /** Botão do operador: marcar conta agora; desmarcar zera o que veio antes. */
 export function marcarOrcamento(slug: string, marcado: boolean, agora = new Date(), dataDir = DATA_DIR) {
   const iso = agora.toISOString();
+  const chave = chaveDeOrcamento(slug, dataDir);
   return alterarOrcamentos((s) => {
     if (marcado) {
-      s.manual[slug] = iso;
+      s.manual[chave] = iso;
     } else {
-      delete s.manual[slug];
-      s.removidos[slug] = iso;
+      delete s.manual[chave];
+      s.removidos[chave] = iso;
     }
   }, dataDir);
 }
@@ -169,9 +192,10 @@ export function registroAtual(
   store: StoreOrcamentos,
   chave: string,
 ): OrcamentoRegistro | null {
+  const alvo = chaveDeOrcamento(chave);
   let melhor: OrcamentoRegistro | null = null;
   for (const r of Object.values(store.registros)) {
-    if (r.chave !== chave) continue;
+    if (r.chave !== alvo) continue;
     if (!melhor || r.criadoEm > melhor.criadoEm) melhor = r;
   }
   return melhor;
@@ -189,11 +213,12 @@ export function criarRegistroOrcamento(
   },
   dataDir = DATA_DIR,
 ): Promise<OrcamentoRegistro> {
-  const agoraIso = (opts.agora ?? new Date()).toISOString();
+const agoraIso = (opts.agora ?? new Date()).toISOString();
+  const chaveNormalizada = chaveDeOrcamento(chave, dataDir);
   return alterarOrcamentos((s) => {
     const novo: OrcamentoRegistro = {
       id: randomUUID(),
-      chave,
+      chave: chaveNormalizada,
       ...(opts.veiculoId ? { veiculoId: opts.veiculoId } : {}),
       ...(opts.itens?.length ? { itens: opts.itens } : {}),
       ...(opts.totalCentavos !== undefined ? { totalCentavos: opts.totalCentavos } : {}),
@@ -206,10 +231,10 @@ export function criarRegistroOrcamento(
     };
     s.registros[novo.id] = novo;
     // o registro vira o "manual" da detecção (contadores legados seguem iguais).
-    s.manual[chave] = agoraIso;
+    s.manual[chaveNormalizada] = agoraIso;
     return novo;
   }, dataDir).then((s) => {
-    const achado = Object.values(s.registros).filter((r) => r.chave === chave)
+    const achado = Object.values(s.registros).filter((r) => r.chave === chaveNormalizada)
       .sort((a, b) => (a.criadoEm < b.criadoEm ? 1 : -1))[0];
     return achado as OrcamentoRegistro;
   });

@@ -70,17 +70,20 @@ export async function GET(
         headers: { 'Content-Range': `bytes */${size}` },
       });
     }
-    const { start, end } = parsed;
-    return new Response(toWeb(createReadStream(absPath, { start, end })), {
-      status: 206,
-      headers: {
-        'Content-Type': type,
-        'Content-Length': String(end - start + 1),
-        'Content-Range': `bytes ${start}-${end}/${size}`,
-        'Accept-Ranges': 'bytes',
-        'Cache-Control': 'private, max-age=3600',
-      },
-    });
+    // Range malformado/multi ('ignore') cai na resposta completa (200) abaixo.
+    if (parsed !== 'ignore') {
+      const { start, end } = parsed;
+      return new Response(toWeb(createReadStream(absPath, { start, end })), {
+        status: 206,
+        headers: {
+          'Content-Type': type,
+          'Content-Length': String(end - start + 1),
+          'Content-Range': `bytes ${start}-${end}/${size}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'private, max-age=3600',
+        },
+      });
+    }
   }
 
   return new Response(toWeb(createReadStream(absPath)), {

@@ -2,44 +2,58 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
 import { writeJsonAtomic } from "@/lib/json-store";
-import { CONTROL_URL, DATA_DIR } from "@/lib/paths";
+import { dirDaLinha, linhaIdDoPedido, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const STATUS = () => join(DATA_DIR, ".reconciler-status.json");
-const CONFIG = () => join(DATA_DIR, "reconciler.config.json");
+// Status/config no DATA_DIR do coletor de cada linha (padrão = raiz, como hoje).
+const STATUS = (linhaId?: string) => join(dirDaLinha(linhaId), ".reconciler-status.json");
+const CONFIG = (linhaId?: string) => join(dirDaLinha(linhaId), "reconciler.config.json");
 
-/** Status + config da sincronização automática (lido pelo /config e /clientes). */
-export async function GET() {
+/** Status + config da sincronização automática (lido pelo /config e /clientes); `?linha=` escolhe a linha. */
+export async function GET(req: Request) {
+  let linhaId: string;
+  try {
+    linhaId = linhaIdDoPedido(null, new URL(req.url).searchParams.get("linha"));
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
   let status: unknown = null;
   let intervaloMin = 15;
   try {
-    status = JSON.parse(await readFile(STATUS(), "utf8"));
+    status = JSON.parse(await readFile(STATUS(linhaId), "utf8"));
   } catch {
     /* coletor ainda não rodou um ciclo */
   }
   try {
-    const cfg = JSON.parse(await readFile(CONFIG(), "utf8")) as { intervaloMin?: number };
+    const cfg = JSON.parse(await readFile(CONFIG(linhaId), "utf8")) as { intervaloMin?: number };
     if (typeof cfg.intervaloMin === "number") intervaloMin = cfg.intervaloMin;
   } catch {
     /* sem config → default */
   }
-  return NextResponse.json({ status, intervaloMin });
+  return NextResponse.json({ status, intervaloMin, linha: linhaId });
 }
 
 export async function POST(req: Request) {
-  let body: { intervaloMin?: number; acao?: string };
+  let body: { intervaloMin?: number; acao?: string; linha?: string };
   try {
     body = (await req.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "corpo inválido" }, { status: 400 });
   }
 
-  // "Sincronizar agora" — repassa pro control server do coletor.
+  let linhaId: string;
+  try {
+    linhaId = linhaIdDoPedido(null, body.linha ?? null);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+
+  // "Sincronizar agora" — repassa pro control server do coletor da linha.
   if (body.acao === "agora") {
     try {
-      const res = await fetch(`${CONTROL_URL}/reconcile`, {
+      const res = await fetch(`${urlDeControleDoPedido(null, linhaId)}/reconcile`, {
         method: "POST",
         signal: AbortSignal.timeout(15_000),
       });
@@ -57,7 +71,7 @@ export async function POST(req: Request) {
     body.intervaloMin <= 10080
   ) {
     const valor = Math.round(body.intervaloMin);
-    await writeJsonAtomic(CONFIG(), { intervaloMin: valor });
+    await writeJsonAtomic(CONFIG(linhaId), { intervaloMin: valor });
     return NextResponse.json({ ok: true, intervaloMin: valor });
   }
 

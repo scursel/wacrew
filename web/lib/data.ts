@@ -1,10 +1,11 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, type Dirent } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readGroupsConfig } from './config';
 import { buildContacts, type Contacts, displayNameOf, numberFromJid } from './contacts';
-import { CHATS_FILE, DATA_DIR, safeDataPath } from './paths';
+import { chaveDe, idDaLinhaPadrao, linhaPadrao, linhaPorId, linhasAtivas, separarChave, type Linha, type RegistroLinhas } from './linhas';
+import { chatsFileDaLinha, dirDaLinha, registroDeLinhas, safeDataPathLinha } from './paths';
 import { remetenteDaLinha } from './remetente';
 import { canonicalSlug } from './resolve-grupo';
 import { cachedByStat } from './file-cache';
@@ -194,6 +195,10 @@ export interface MessageView extends Omit<MessageRecord, 'type'> {
 
 export interface GroupSummary {
   slug: string;
+  /** Linha de WhatsApp da conversa (multi-linha, fatia 1). Ausente em resumos antigos/montados à mão = padrão. */
+  linha?: string;
+  /** Chave completa da conversa: `<slug>` na padrão, `<linha>--<slug>` nas demais. */
+  chave?: string;
   name: string;
   messageCount: number;
   lastTimestamp: string | null;
@@ -222,6 +227,48 @@ export interface GroupSummary {
   jid?: string;
   /** Etiquetas do chat (empresa/contrato/pessoal) definidas na triagem. */
   etiquetas?: string[];
+}
+
+/** Chave completa de um resumo (propagada por listGroups; recalcula se ausente). */
+export function chaveDoGrupo(
+  g: Pick<GroupSummary, 'slug' | 'linha' | 'chave'>,
+  registro: RegistroLinhas = registroDeLinhas(),
+): string {
+  return g.chave ?? chaveDe(g.linha ?? idDaLinhaPadrao(registro), g.slug, registro);
+}
+
+/** Caminho relativo exibido (avatar/mídia): prefixado com o dataDir da linha, exceto na padrão. */
+function caminhoRelativoNaLinha(linha: Linha, slug: string, resto: string): string {
+  return linha.dataDir === '.' ? `${slug}/${resto}` : `${linha.dataDir}/${slug}/${resto}`;
+}
+
+function caminhoMediaNaLinha(linha: Linha, mediaPath: string): string {
+  return linha.dataDir === '.' ? mediaPath : `${linha.dataDir}/${mediaPath}`;
+}
+
+/**
+ * Resolve uma entrada de conversa para `{linha, slug}`: chave composta
+ * conhecida vence; slug puro cai na linha de contexto (irmãos de DM passam
+ * slugs puros da MESMA linha da conversa principal).
+ */
+function entradaDaConversa(
+  entrada: string,
+  linhaContexto: string,
+  registro: RegistroLinhas = registroDeLinhas(),
+): { linha: string; slug: string } {
+  const idx = entrada.indexOf('--');
+  if (idx > 0) {
+    const prefixo = entrada.slice(0, idx);
+    if (prefixo === idDaLinhaPadrao(registro) || linhaPorId(prefixo, registro)) {
+      return { linha: prefixo, slug: entrada.slice(idx + 2) };
+    }
+  }
+  return { linha: linhaContexto, slug: entrada };
+}
+
+/** Linha (registro completo) de um id, caindo para a padrão se desconhecido. */
+function linhaConhecida(id: string, registro: RegistroLinhas): Linha {
+  return linhaPorId(id, registro) ?? linhaPadrao(registro);
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -271,15 +318,19 @@ function parseJsonl(raw: string): MessageRecord[] {
   return out.sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? ''));
 }
 
-/** Caminho do sidecar de transcrição para uma mídia. */
-export function transcriptPathFor(slug: string, mediaPath: string): string {
-  return safeDataPath(slug, 'transcripts', `${basename(mediaPath)}.txt`);
+/**
+ * Caminho do sidecar de transcrição para uma mídia. Aceita a chave completa
+ * ou o slug puro (padrão): resolve dentro do DATA_DIR da linha da conversa.
+ */
+export function transcriptPathFor(chaveOuSlug: string, mediaPath: string): string {
+  const { linha, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()));
+  return safeDataPathLinha(linha, slug, 'transcripts', `${basename(mediaPath)}.txt`);
 }
 
-async function readTranscript(slug: string, mediaPath: string | null): Promise<string | null> {
+async function readTranscript(chaveOuSlug: string, mediaPath: string | null): Promise<string | null> {
   if (!mediaPath) return null;
   try {
-    const path = transcriptPathFor(slug, mediaPath);
+    const path = transcriptPathFor(chaveOuSlug, mediaPath);
     if (!(await exists(path))) return null;
     return (await readFile(path, 'utf8')).trim() || null;
   } catch {
@@ -293,10 +344,12 @@ async function readTranscript(slug: string, mediaPath: string | null): Promise<s
  * `senderName` da última mensagem recebida ("Maria Clara"). Senão usa o fallback.
  */
 export function conversationName(
-  slug: string,
+  chaveOuSlug: string,
   fallback: string,
   msgs: ReadonlyArray<{ fromMe?: boolean; senderName?: string }>,
 ): string {
+  // Aceita chave composta (`oficina--dm-...`): o teste de DM é sobre o slug puro.
+  const { slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()));
   if (!slug.startsWith('dm-')) return fallback;
   let cru: string | null = null;
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -327,52 +380,82 @@ interface ChatStateSidecar {
 }
 
 /**
- * Lê o sidecar `.chats.json` escrito pelo coletor. Tolerante a ausência:
- * retorna um mapa vazio se o arquivo não existir ou for inválido.
+ * Lê o sidecar `.chats.json` do coletor de CADA linha e funde num mapa por
+ * chave completa (dentro do arquivo a chave é o slug puro daquela linha).
+ * Tolerante a ausência: linha sem arquivo contribui com nada.
  */
-async function readChatStates(): Promise<Record<string, ChatStateEntry>> {
-  try {
-    const raw = await readFile(CHATS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as ChatStateSidecar;
-    return parsed?.chats ?? {};
-  } catch {
-    // Arquivo ausente (coletor antigo) ou corrompido — tolera silenciosamente.
-    return {};
+async function readChatStates(registro: RegistroLinhas = registroDeLinhas()): Promise<Record<string, ChatStateEntry>> {
+  const porChave: Record<string, ChatStateEntry> = {};
+  for (const linha of linhasAtivas(registro)) {
+    try {
+      const raw = await readFile(chatsFileDaLinha(linha.id), 'utf8');
+      const parsed = JSON.parse(raw) as ChatStateSidecar;
+      for (const [slug, entry] of Object.entries(parsed?.chats ?? {})) {
+        porChave[chaveDe(linha.id, slug, registro)] = entry;
+      }
+    } catch {
+      // Arquivo ausente (coletor antigo) ou corrompido — tolera silenciosamente.
+    }
   }
+  return porChave;
 }
 
-/** Lista os grupos coletados (uma pasta por grupo em DATA_DIR). */
+/**
+ * Lista os grupos coletados: uma pasta por conversa no DATA_DIR de CADA
+ * linha ativa. Slugs iguais em linhas diferentes são conversas distintas
+ * (marcadas com `linha`/`chave`); a pasta `linhas/` da padrão nunca é
+ * varrida como conversa. Sem registro, a varredura é a de hoje (1 linha).
+ */
 export async function listGroups(opts: { lastSeen?: Record<string, string> } = {}): Promise<GroupSummary[]> {
-  if (!(await exists(DATA_DIR))) return [];
-  const entries = await readdir(DATA_DIR, { withFileTypes: true });
+  const registro = registroDeLinhas();
+  const ativas = linhasAtivas(registro);
+  if (ativas.length === 0) return [];
   const groups: GroupSummary[] = [];
-  const [{ lastSeen, etiquetas }, chatStates, contacts, gruposConfig] = await Promise.all([
+  const [{ lastSeen, etiquetas }, chatStates, contacts, configsPorLinha] = await Promise.all([
     readTriage(),
-    readChatStates(),
+    readChatStates(registro),
     buildContacts(),
-    readGroupsConfig(),
+    Promise.all(ativas.map(async (linha) => ({ linha, config: await readGroupsConfig(linha.id) }))),
   ]);
+  const vistosPorChave = opts.lastSeen ?? lastSeen;
+
+  // Enumera as pastas-conversa de cada linha (a padrão pula `linhas/`).
+  const entradas: Array<{ linha: Linha; slug: string }> = [];
+  for (const linha of ativas) {
+    let entries: Dirent[];
+    try {
+      entries = await readdir(dirDaLinha(linha.id, registro), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      if (linha.padrao && entry.name === 'linhas') continue;
+      entradas.push({ linha, slug: entry.name });
+    }
+  }
 
   // Paralelo + cache por mtime: o caminho quente vira um stat() por chat;
   // o parse do jsonl só roda pra arquivo que mudou desde a última leitura.
   const summaries = await Promise.all(
-    entries.map(async (entry): Promise<GroupSummary | null> => {
-    if (!entry.isDirectory() || entry.name.startsWith('.')) return null;
-    const slug = entry.name;
-    const jsonlPath = safeDataPath(slug, 'messages.jsonl');
+    entradas.map(async ({ linha, slug }): Promise<GroupSummary | null> => {
+    const chave = chaveDe(linha.id, slug, registro);
+    const jsonlPath = safeDataPathLinha(linha.id, slug, 'messages.jsonl');
 
     const records = await cachedByStat(jsonlPath, parseJsonl);
     if (!records) return null;
     const last = records.at(-1);
-    const hasAvatar = await exists(safeDataPath(slug, 'avatar.jpg'));
-    const seen = (opts.lastSeen ?? lastSeen)[slug];
+    const hasAvatar = await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg'));
+    const seen = vistosPorChave[chave];
     const unread = seen
       ? records.filter((r) => !r.fromMe && r.timestamp > seen).length
       : 0;
 
-    const state = chatStates[slug];
+    const state = chatStates[chave];
     return {
       slug,
+      linha: linha.id,
+      chave,
       name: (() => {
         const raw = conversationName(slug, last?.group ?? slug, records);
         if (!slug.startsWith('dm-')) return raw;
@@ -381,7 +464,7 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
       })(),
       messageCount: records.length,
       lastTimestamp: last?.timestamp ?? null,
-      avatarPath: hasAvatar ? `${slug}/avatar.jpg` : null,
+      avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
       lastPreview: last ? previewOf(last, contacts) : null,
       unread,
       pinned: state?.pinned ?? false,
@@ -389,12 +472,12 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
       muted: state?.muted ?? false,
       archived: state?.archived ?? false,
       lastActivity: state?.lastActivity ?? null,
-      etiquetas: etiquetas[slug] ?? [],
+      etiquetas: etiquetas[chave] ?? [],
     };
     }),
   );
   groups.push(...summaries.filter((g): g is GroupSummary => g !== null));
-  groups.push(...(await monitoradosSemMensagem(gruposConfig, new Set(groups.map((g) => g.slug)), chatStates, etiquetas)));
+  groups.push(...(await monitoradosSemMensagem(configsPorLinha, new Set(groups.map((g) => g.chave ?? g.slug)), chatStates, etiquetas, registro)));
 
   // Ordenação: fixados no topo (por pinnedAt desc, depois por recência), depois
   // ativos por recência, arquivados por último.
@@ -429,36 +512,41 @@ export const PREVIA_CAPTURA_VAZIA = 'Captura ligada, ainda sem mensagens';
  * da pasta que o coletor cria (sem pasta, não há hora confiável e ele vai pro fim).
  */
 async function monitoradosSemMensagem(
-  gruposConfig: Awaited<ReturnType<typeof readGroupsConfig>>,
+  gruposPorLinha: Array<{ linha: Linha; config: Awaited<ReturnType<typeof readGroupsConfig>> }>,
   jaListados: Set<string>,
   chatStates: Awaited<ReturnType<typeof readChatStates>>,
   etiquetas: Record<string, string[]>,
+  registro: RegistroLinhas,
 ): Promise<GroupSummary[]> {
   const vistos = new Set<string>();
   const out: GroupSummary[] = [];
+  for (const { linha, config: gruposConfig } of gruposPorLinha) {
   for (const g of gruposConfig) {
     if (!g.watch) continue;
     const slug = canonicalSlug(g);
+    const chave = chaveDe(linha.id, slug, registro);
     // Slug vem do arquivo de config: só um nome de pasta simples, nunca caminho nem oculto.
-    if (!slug || /[/\\]/.test(slug) || slug.startsWith('.') || jaListados.has(slug) || vistos.has(slug)) continue;
-    vistos.add(slug);
+    if (!slug || /[/\\]/.test(slug) || slug.startsWith('.') || jaListados.has(chave) || vistos.has(chave)) continue;
+    vistos.add(chave);
     let dir: string;
     try {
-      dir = safeDataPath(slug);
+      dir = safeDataPathLinha(linha.id, slug);
     } catch {
       continue;
     }
     const pasta = await stat(dir).catch(() => null);
-    const hasAvatar = pasta ? await exists(safeDataPath(slug, 'avatar.jpg')) : false;
-    const state = chatStates[slug];
+    const hasAvatar = pasta ? await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg')) : false;
+    const state = chatStates[chave];
     out.push({
       slug,
+      linha: linha.id,
+      chave,
       name: g.name,
       messageCount: 0,
       lastTimestamp: null,
       capturaDesde: pasta?.isDirectory() ? pasta.mtime.toISOString() : null,
       ...(g.id.endsWith('@g.us') ? { jid: g.id } : {}),
-      avatarPath: hasAvatar ? `${slug}/avatar.jpg` : null,
+      avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
       lastPreview: PREVIA_CAPTURA_VAZIA,
       unread: 0,
       pinned: state?.pinned ?? false,
@@ -466,20 +554,30 @@ async function monitoradosSemMensagem(
       muted: state?.muted ?? false,
       archived: state?.archived ?? false,
       lastActivity: state?.lastActivity ?? null,
-      etiquetas: etiquetas[slug] ?? [],
+      etiquetas: etiquetas[chave] ?? [],
     });
+  }
   }
   return out;
 }
 
+/**
+ * Caminho de um sidecar de conversa: a entrada pode ser chave completa ou
+ * slug puro de um irmão de DM — slug puro resolve na linha de contexto.
+ */
+function caminhoSidecar(entrada: string, linhaContexto: string, ...resto: string[]): string {
+  const { linha, slug } = entradaDaConversa(entrada, linhaContexto);
+  return safeDataPathLinha(linha, slug, ...resto);
+}
+
 /** Lê reações do grupo (ou irmãos de DM) e agrupa por mensagem-alvo (última por reagente vence). */
-async function readReactions(slugs: string | string[]): Promise<Map<string, ReactionView[]>> {
+async function readReactions(slugs: string | string[], linhaContexto: string): Promise<Map<string, ReactionView[]>> {
   const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, ReactionView[]>();
   // dedup por (alvo, reagente): a última linha vence (cobre troca/remoção).
   const latest = new Map<string, ReactionRecord>();
   for (const slug of lista) {
-    const path = safeDataPath(slug, 'reactions.jsonl');
+    const path = caminhoSidecar(slug, linhaContexto, 'reactions.jsonl');
     if (!(await exists(path))) continue;
     // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
     const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
@@ -511,11 +609,12 @@ const RECEIPT_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3, p
 async function readReceipts(
   slugs: string | string[],
   contacts: Awaited<ReturnType<typeof buildContacts>>,
+  linhaContexto: string,
 ): Promise<Map<string, ReceiptView>> {
   const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, ReceiptView>();
   for (const slug of lista) {
-    const path = safeDataPath(slug, 'receipts.jsonl');
+    const path = caminhoSidecar(slug, linhaContexto, 'receipts.jsonl');
     if (!(await exists(path))) continue;
 
     // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
@@ -569,11 +668,12 @@ async function readReceipts(
  * opção -> contagem + nomes. Retorna um Map por pollMsgId pronto p/ anexar.
  */
 async function readPolls(
-  slug: string,
+  chaveOuSlug: string,
   contacts: Awaited<ReturnType<typeof buildContacts>>,
 ): Promise<Map<string, PollView>> {
   const out = new Map<string, PollView>();
-  const pollsPath = safeDataPath(slug, 'polls.jsonl');
+  const padraoId = idDaLinhaPadrao(registroDeLinhas());
+  const pollsPath = caminhoSidecar(chaveOuSlug, padraoId, 'polls.jsonl');
   if (!(await exists(pollsPath))) return out;
 
   // Definições (última por id vence — re-registro é inofensivo).
@@ -592,7 +692,7 @@ async function readPolls(
 
   // Votos: último voto por (enquete, eleitor) vence — cobre re-voto/troca.
   const latestVote = new Map<string, PollVoteRecord>();
-  const votesPath = safeDataPath(slug, 'poll-votes.jsonl');
+  const votesPath = caminhoSidecar(chaveOuSlug, padraoId, 'poll-votes.jsonl');
   if (await exists(votesPath)) {
     for (const line of (await readFile(votesPath, 'utf8')).split('\n')) {
       const trimmed = line.trim();
@@ -654,11 +754,11 @@ async function readPolls(
  * editada várias vezes). Aplicado na LEITURA: o messages.jsonl é append-only,
  * então a edição vive no sidecar e troca o texto + marca "editada" aqui.
  */
-async function readEdits(slugs: string | string[]): Promise<Map<string, EditRecord>> {
+async function readEdits(slugs: string | string[], linhaContexto: string): Promise<Map<string, EditRecord>> {
   const lista = Array.isArray(slugs) ? slugs : [slugs];
   const byTarget = new Map<string, EditRecord>();
   for (const slug of lista) {
-    const path = safeDataPath(slug, 'edits.jsonl');
+    const path = caminhoSidecar(slug, linhaContexto, 'edits.jsonl');
     if (!(await exists(path))) continue;
     // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
     const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
@@ -680,11 +780,11 @@ async function readEdits(slugs: string | string[]): Promise<Map<string, EditReco
 }
 
 /** Lê revogações (deletes.jsonl) — presença do targetId basta p/ marcar apagada. */
-async function readDeletes(slugs: string | string[]): Promise<Set<string>> {
+async function readDeletes(slugs: string | string[], linhaContexto: string): Promise<Set<string>> {
   const lista = Array.isArray(slugs) ? slugs : [slugs];
   const ids = new Set<string>();
   for (const slug of lista) {
-    const path = safeDataPath(slug, 'deletes.jsonl');
+    const path = caminhoSidecar(slug, linhaContexto, 'deletes.jsonl');
     if (!(await exists(path))) continue;
     // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
     const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
@@ -708,10 +808,10 @@ async function readDeletes(slugs: string | string[]): Promise<Set<string>> {
  * item sintético de timeline (`type:'call'`) ordenável junto das mensagens.
  */
 async function readCalls(
-  slug: string,
+  chaveOuSlug: string,
   contacts: Awaited<ReturnType<typeof buildContacts>>,
 ): Promise<MessageView[]> {
-  const path = safeDataPath(slug, 'calls.jsonl');
+  const path = caminhoSidecar(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()), 'calls.jsonl');
   if (!(await exists(path))) return [];
   const byId = new Map<string, CallRecord>();
   // Em streaming: em grupo grande o arquivo passa do teto de string do Node (~2 GB).
@@ -765,14 +865,21 @@ async function readCalls(
  * completo (readGroupMessages) abre um arquivo de transcrição por mídia e
  * não escala pra varredura.
  */
-export async function readGroupRecords(slug: string): Promise<MessageRecord[]> {
-  const records = await cachedByStat(safeDataPath(slug, 'messages.jsonl'), parseJsonl);
+/**
+ * Registros crus de uma conversa. Aceita a chave completa
+ * (`<linha>--<slug>`) ou o slug legado da linha padrão — slug puro de outra
+ * linha é ambíguo por definição; quem tem o resumo deve passar a chave
+ * (`chaveDoGrupo`). Lê dentro do DATA_DIR da linha.
+ */
+export async function readGroupRecords(chaveOuSlug: string): Promise<MessageRecord[]> {
+  const { linha, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()));
+  const records = await cachedByStat(safeDataPathLinha(linha, slug, 'messages.jsonl'), parseJsonl);
   return records ?? [];
 }
 
 /** Total de mensagens de um chat (parse cacheado por mtime — barato). */
-export async function countGroupMessages(slug: string): Promise<number> {
-  return (await readGroupRecords(slug)).length;
+export async function countGroupMessages(chaveOuSlug: string): Promise<number> {
+  return (await readGroupRecords(chaveOuSlug)).length;
 }
 
 /**
@@ -783,10 +890,13 @@ export async function countGroupMessages(slug: string): Promise<number> {
  * então limitar também corta o custo de I/O, não só o payload.
  */
 export async function readGroupMessages(
-  slug: string,
+  chaveOuSlug: string,
   opts: { limit?: number; before?: string; irmaos?: string[] } = {},
 ): Promise<MessageView[]> {
-  const jsonlPath = safeDataPath(slug, 'messages.jsonl');
+  const registro = registroDeLinhas();
+  const { linha: linhaId, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registro), registro);
+  const linhaRec = linhaConhecida(linhaId, registro);
+  const jsonlPath = safeDataPathLinha(linhaId, slug, 'messages.jsonl');
   const all = await cachedByStat(jsonlPath, parseJsonl);
   if (!all) return [];
   let records = all;
@@ -805,15 +915,15 @@ export async function readGroupMessages(
   }
   const sidecarSlugs = opts.irmaos?.length ? opts.irmaos : [slug];
   const [reactions, contacts] = await Promise.all([
-    readReactions(sidecarSlugs),
+    readReactions(sidecarSlugs, linhaId),
     buildContacts(),
   ]);
   const [receipts, polls, edits, deletes, calls] = await Promise.all([
-    readReceipts(sidecarSlugs, contacts),
-    readPolls(slug, contacts),
-    readEdits(sidecarSlugs),
-    readDeletes(sidecarSlugs),
-    readCalls(slug, contacts),
+    readReceipts(sidecarSlugs, contacts, linhaId),
+    readPolls(chaveOuSlug, contacts),
+    readEdits(sidecarSlugs, linhaId),
+    readDeletes(sidecarSlugs, linhaId),
+    readCalls(chaveOuSlug, contacts),
   ]);
   const views = await Promise.all(
     records.map(async (r) => {
@@ -825,10 +935,13 @@ export async function readGroupMessages(
       return {
         ...r,
         text,
-        mediaPath: deleted ? null : r.mediaPath,
+        // mediaPath devolvido à UI é relativo à raiz do painel: nas linhas
+        // não-principais ganha o prefixo do dataDir dela (a mídia em disco
+        // continua relativa à linha; a transcrição lê pelo caminho cru).
+        mediaPath: deleted || !r.mediaPath ? null : caminhoMediaNaLinha(linhaRec, r.mediaPath),
         location: deleted ? undefined : r.location,
         vcard: deleted ? undefined : r.vcard,
-        transcript: deleted ? null : await readTranscript(slug, r.mediaPath),
+        transcript: deleted ? null : await readTranscript(chaveOuSlug, r.mediaPath),
         reactions: reactions.get(r.id) ?? [],
         receipt: r.fromMe ? (receipts.get(r.id) ?? null) : null,
         poll: r.type === 'poll' ? (polls.get(r.id) ?? null) : null,

@@ -426,6 +426,7 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     tipo,
     orcamentos: 0,
     ultimoOrcamento: null,
+    veiculo: null,
     avatarPath: summary?.avatarPath ?? null,
     ultimaPreview,
     ultimaTimestamp,

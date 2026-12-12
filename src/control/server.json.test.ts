@@ -41,6 +41,39 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     expect(await res.json()).toEqual({ error: 'JSON inválido' });
   });
 
+  it('POST /pair-code com JSON malformado responde 400, não 500', async () => {
+    const base = await subir();
+    const res = await fetch(`${base}/pair-code`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{nope',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'JSON inválido' });
+  });
+
+  it('DELETE /message com JSON malformado responde 400, não 500', async () => {
+    const base = await subir();
+    const res = await fetch(`${base}/message`, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: '{nope',
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'JSON inválido' });
+  });
+
+  it('POST /pair-code com corpo acima de 1 MB responde 413', async () => {
+    const base = await subir();
+    const res = await fetch(`${base}/pair-code`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ number: '9'.repeat(1_100_000) }),
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: 'payload muito grande' });
+  });
+
   it('POST /send com corpo acima de 1 MB responde 413', async () => {
     const base = await subir();
     const res = await fetch(`${base}/send`, {

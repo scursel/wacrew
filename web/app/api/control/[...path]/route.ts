@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { igualSeguro } from "@/lib/equipe/autenticar";
-import { CONTROL_URL } from "@/lib/paths";
+import { controlUrlDaLinha, linhaIdDoPedido, slugPuroDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -52,13 +52,44 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
     return NextResponse.json({ error: "rota não permitida" }, { status: 404 });
   }
 
-const search = new URL(req.url).search;
+  // Multi-linha (fatia 3): `?linha=` validado; `messages/<chave>` resolve da
+  // chave; no corpo, um `slug` com chave define a linha e é repassado puro
+  // (o coletor só conhece o slug da pasta dele). O restante da querystring
+  // (ex.: ?jid=) segue para o coletor como antes.
+  const params = new URL(req.url).searchParams;
+  const linhaParam = params.get("linha");
+  const resto = new URLSearchParams(params);
+  resto.delete("linha");
+  const search = resto.toString();
+  let linhaId: string;
+  let corpo = req.method === "GET" ? undefined : await req.text();
+  try {
+    linhaId = linhaIdDoPedido(
+      isMessages ? decodeURIComponent(path[1] ?? "") : undefined,
+      linhaParam,
+    );
+    if (corpo) {
+      try {
+        const parsed = JSON.parse(corpo) as Record<string, unknown>;
+        if (typeof parsed.slug === "string" && parsed.slug) {
+          linhaId = linhaIdDoPedido(parsed.slug, linhaParam);
+          parsed.slug = slugPuroDoPedido(parsed.slug);
+          corpo = JSON.stringify(parsed);
+        }
+      } catch {
+        /* corpo não-JSON: segue cru, como hoje */
+      }
+    }
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+
   let upstream: Response;
   try {
-    upstream = await fetch(`${CONTROL_URL}/${route}${search}`, {
+    upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${route}${search ? `?${search}` : ""}`, {
       method: req.method,
       headers: { "content-type": "application/json" },
-      body: req.method === "GET" ? undefined : await req.text(),
+      body: corpo,
       signal: AbortSignal.timeout(15_000),
     });
   } catch {

@@ -1,5 +1,7 @@
 import { cookies, headers } from 'next/headers';
 import { slugsIrmaosDeDm } from '../dm-irmaos';
+import { chaveDe, separarChave } from '../linhas';
+import { registroDeLinhas } from '../paths';
 import { ErroHttp, slugCanonico } from './acesso';
 import { DONO, registrar } from './atribuicoes';
 import { credenciaisDoDono, type Quem, quemDoPedido, quemPelaSessao } from './autenticar';
@@ -39,9 +41,20 @@ export async function quemNoPainel(): Promise<Quem | null> {
   return quemDoPedido((await headers()).get('authorization'), (await cookies()).get(SESSION_COOKIE)?.value, cred);
 }
 
-export async function canonicoGlobal(): Promise<(slug: string) => string> {
+/** Canônico por chave completa: irmãos de DM só dentro da mesma linha (multi-linha). */
+export async function canonicoGlobal(): Promise<(chaveOuSlug: string) => string> {
   const [existentes, contatos] = await Promise.all([slugsExistentes(), contatosDeIdentidade()]);
-  return (slug) => slugCanonico(slugsIrmaosDeDm(slug, contatos, existentes), contatos);
+  const registro = registroDeLinhas();
+  return (entrada) => {
+    const { linha, slug } = separarChave(entrada, registro);
+    if (!/^dm-\d+$/.test(slug)) return chaveDe(linha, slug, registro);
+    const puros = new Set<string>();
+    for (const e of existentes) {
+      const s = separarChave(e, registro);
+      if (s.linha === linha) puros.add(s.slug);
+    }
+    return chaveDe(linha, slugCanonico(slugsIrmaosDeDm(slug, contatos, puros), contatos), registro);
+  };
 }
 
 /** O envio já aconteceu: erro na atribuição não pode transformá-lo em falha. */

@@ -73,7 +73,7 @@ setErroKanban(null);
     setKanban(otimista);
     salvandoRef.current += 1;
     try {
-      const { state, ok } = await salvarComRollback(confirmado.current, () => postKanban(body));
+      const { state, ok } = await salvarComRollback(() => confirmado.current, () => postKanban(body));
       if (ok) confirmado.current = state;
       setKanban(state);
       if (!ok) setErroKanban("Não foi possível salvar a alteração no quadro. Tente de novo.");

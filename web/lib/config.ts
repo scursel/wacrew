@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { alterarJsonAtomico, writeJsonAtomic } from './json-store';
-import { GROUPS_CONFIG, SETTINGS_FILE, STATUS_FILE, TAGS_FILE, TEAM_FILE } from './paths';
+import { GROUPS_CONFIG, SETTINGS_FILE, STATUS_FILE, TAGS_FILE, TEAM_FILE, groupsConfigDaLinha, statusFileDaLinha } from './paths';
 
 // ---------- Grupos ----------
 
@@ -16,9 +16,13 @@ export interface GroupWithTags extends GroupEntry {
   tags: string[];
 }
 
-export async function readGroupsConfig(): Promise<GroupEntry[]> {
+/**
+ * groups.config de uma linha (sem id = linha padrão, comportamento atual).
+ * Linha desconhecida/ilegível lê o arquivo da padrão via o resolver de paths.
+ */
+export async function readGroupsConfig(linha?: string): Promise<GroupEntry[]> {
   try {
-    const raw = await readFile(GROUPS_CONFIG, 'utf8');
+    const raw = await readFile(linha ? groupsConfigDaLinha(linha) : GROUPS_CONFIG, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     return parsed
@@ -107,9 +111,10 @@ const OFFLINE: CollectorStatus = {
   updatedAt: null,
 };
 
-export async function readStatus(): Promise<CollectorStatus> {
+/** Status do coletor de uma linha (sem id = padrão, como hoje). */
+export async function readStatus(linha?: string): Promise<CollectorStatus> {
   try {
-    const raw = await readFile(STATUS_FILE, 'utf8');
+    const raw = await readFile(linha ? statusFileDaLinha(linha) : STATUS_FILE, 'utf8');
     const parsed = JSON.parse(raw) as Partial<CollectorStatus>;
     return {
       connection: parsed.connection ?? 'unknown',
