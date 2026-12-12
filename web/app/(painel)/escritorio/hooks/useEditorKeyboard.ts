@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import type { EditorState } from '../office/editor/editorState';
 import { EditTool } from '../office/types';
+import { isTypingInField } from './useLeaderKeyboard';
 
 export function useEditorKeyboard(
   isEditMode: boolean,
@@ -17,6 +18,9 @@ export function useEditorKeyboard(
   useEffect(() => {
     if (!isEditMode) return;
     const handler = (e: KeyboardEvent) => {
+      // Digitando num campo (busca, nota), os atalhos do editor não valem:
+      // r/t/Backspace são texto, e o Ctrl+Z é o desfazer do campo.
+      if (isTypingInField(e.target)) return;
       if (e.key === 'Escape') {
         // Multi-stage Esc: deselect item → close tool → deselect placed → close editor
         if (editorState.activeTool === EditTool.FURNITURE_PICK) {

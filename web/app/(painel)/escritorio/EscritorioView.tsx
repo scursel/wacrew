@@ -125,6 +125,7 @@ export function EscritorioView({
   const [busca, setBusca] = useState('');
   const [mostrarAreas, setMostrarAreas] = useState(true);
   const [mostrarCreditos, setMostrarCreditos] = useState(false);
+  const [mapaAberto, setMapaAberto] = useState(false);
   const [mostrarRoster, setMostrarRoster] = useState(true);
   const [somAtivo, setSomAtivo] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
@@ -1205,64 +1206,6 @@ export function EscritorioView({
               );
             })()}
 
-            {/* Decoração de Natal & Luzes */}
-            <button
-              type="button"
-              aria-pressed={natalAtivo}
-              aria-label={natalAtivo ? 'Desativar decoração de Natal' : 'Ativar decoração de Natal'}
-              onClick={handleToggleNatal}
-              className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                natalAtivo
-                  ? 'border border-ok/40 bg-ok-bg text-ok shadow-xs'
-                  : 'text-fg-dim hover:bg-surface hover:text-fg'
-              }`}
-              title="Ativar/desativar árvores de Natal iluminadas e luzes no parque"
-            >
-              <span aria-hidden="true">🎄</span>
-              <span className="hidden 2xl:inline">{natalAtivo ? 'Natal' : 'Natal Off'}</span>
-            </button>
-
-            <div className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
-
-            {/* Rádio Ambiente */}
-            {(() => {
-              const st =
-                AMBIENT_STATIONS.find((s) => s.id === estacaoMusica) ?? AMBIENT_STATIONS[0];
-              return (
-                <div className="inline-flex h-full items-center">
-                  <button
-                    type="button"
-                    aria-pressed={musicaAtiva}
-                    onClick={handleToggleMusica}
-                    className={`inline-flex h-full items-center gap-1 rounded-l-md px-2 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      musicaAtiva
-                        ? 'bg-accent text-accent-ink shadow-xs'
-                        : 'text-fg-dim hover:bg-surface hover:text-fg'
-                    }`}
-                    title={
-                      musicaAtiva
-                        ? `Pausar música ambiente (${st.label}: ${st.desc})`
-                        : `Tocar música relaxante de fundo (${st.label}: ${st.desc})`
-                    }
-                  >
-                    <span aria-hidden="true">{musicaAtiva ? '🎵' : '🎧'}</span>
-                    <span className="hidden sm:inline">
-                      {musicaAtiva ? st.shortLabel : 'Rádio'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCycleEstacaoMusica}
-                    aria-label={`Trocar estação musical (atual: ${st.label})`}
-                    className="inline-flex h-full items-center rounded-r-md border-l border-line px-1.5 text-[10px] font-semibold text-fg-dim transition-colors hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    title={`Trocar estilo musical (atual: ${st.emoji} ${st.label})`}
-                  >
-                    <span aria-hidden="true">{st.emoji} ▾</span>
-                  </button>
-                </div>
-              );
-            })()}
-
             {/* Alerta Sonoro de Mensagem */}
             <button
               type="button"
@@ -1285,7 +1228,7 @@ export function EscritorioView({
             </button>
           </div>
 
-          {/* Grupo 3: Avatar ("Você"), Editor & Créditos */}
+          {/* Grupo 3: Avatar ("Você") e o menu Mapa */}
           <button
             type="button"
             aria-haspopup="dialog"
@@ -1303,37 +1246,111 @@ export function EscritorioView({
             <span className="hidden sm:inline">Você</span>
           </button>
 
-          <button
-            type="button"
-            aria-pressed={editor.isEditMode}
-            onClick={editor.handleToggleEditMode}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-3 ${
-              editor.isEditMode
-                ? 'border-accent bg-accent text-accent-ink shadow-xs'
-                : 'border-line bg-elevated text-fg hover:border-line-2 hover:bg-surface'
-            }`}
-            title={
-              editor.isEditMode
-                ? 'Sair do modo de edição do mapa (Esc)'
-                : 'Editar móveis, paredes e pisos do Autocenter'
-            }
-          >
-            <span aria-hidden="true">{editor.isEditMode ? '✓' : '🛠️'}</span>
-            <span>{editor.isEditMode ? 'Concluir' : 'Editar'}</span>
-          </button>
+          {editor.isEditMode && (
+            <button
+              type="button"
+              onClick={() => {
+                editor.handleToggleEditMode();
+                setMapaAberto(false);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-accent bg-accent px-2.5 text-[11px] font-semibold text-accent-ink shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:px-3"
+              title="Sair do modo de edição do mapa (Esc)"
+            >
+              <span aria-hidden="true">✓</span>
+              <span>Concluir edição</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              playKeyClickSound();
-              setMostrarCreditos(true);
-            }}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-elevated text-[12px] font-semibold text-fg-dim transition-colors hover:border-line-2 hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            title="Licenças e atribuição de sprites"
-            aria-label="Abrir créditos de sprites do Autocenter"
-          >
-            ©
-          </button>
+          {/* Menu Mapa: edição, ambiente e créditos moram aqui, fora da barra principal */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={mapaAberto}
+              onClick={() => setMapaAberto((v) => !v)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 text-[11px] font-semibold text-fg transition-colors hover:border-line-2 hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              title="Opções do mapa: editar, decoração, rádio e créditos"
+            >
+              <span aria-hidden="true">🗺️</span>
+              <span>Mapa</span>
+              <span aria-hidden="true" className="text-[9px] text-fg-dim">▾</span>
+            </button>
+            {mapaAberto && (
+              <>
+                <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => setMapaAberto(false)} />
+                <div
+                  role="menu"
+                  aria-label="Opções do mapa"
+                  className="absolute top-full right-0 z-50 mt-1 flex w-64 flex-col gap-1 rounded-xl border border-line bg-elevated p-1.5 shadow-2xl"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-pressed={editor.isEditMode}
+                    onClick={() => {
+                      editor.handleToggleEditMode();
+                      setMapaAberto(false);
+                    }}
+                    className="inline-flex h-8 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <span aria-hidden="true">{editor.isEditMode ? '✓' : '🛠️'}</span>
+                    <span>{editor.isEditMode ? 'Concluir edição do mapa' : 'Editar móveis e paredes'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-pressed={natalAtivo}
+                    onClick={handleToggleNatal}
+                    className="inline-flex h-8 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <span aria-hidden="true">🎄</span>
+                    <span>{natalAtivo ? 'Desativar decoração de Natal' : 'Ativar decoração de Natal'}</span>
+                  </button>
+                  {(() => {
+                    const st =
+                      AMBIENT_STATIONS.find((s) => s.id === estacaoMusica) ?? AMBIENT_STATIONS[0];
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-pressed={musicaAtiva}
+                          onClick={handleToggleMusica}
+                          className="inline-flex h-8 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <span aria-hidden="true">{musicaAtiva ? '🎵' : '🎧'}</span>
+                          <span>{musicaAtiva ? `Pausar rádio (${st?.label})` : 'Tocar rádio ambiente'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-label={`Trocar estação musical (atual: ${st?.label})`}
+                          onClick={handleCycleEstacaoMusica}
+                          className="inline-flex h-8 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          <span aria-hidden="true">{st?.emoji}</span>
+                          <span>Trocar estação musical</span>
+                        </button>
+                      </>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      playKeyClickSound();
+                      setMostrarCreditos(true);
+                      setMapaAberto(false);
+                    }}
+                    className="inline-flex h-8 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[11px] font-semibold text-fg transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <span aria-hidden="true">©</span>
+                    <span>Créditos dos desenhos</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1667,7 +1684,7 @@ export function EscritorioView({
             <CenaLoaderEscritorio
               progress={loadingProgress}
               step={loadingStep}
-              totalProjetos={clientesVisiveis.length}
+              totalClientes={clientesVisiveis.length}
             />
           ) : (
             <>

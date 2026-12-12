@@ -6,13 +6,13 @@ import { CharSprite } from './CharSprite';
 interface CenaLoaderEscritorioProps {
   progress: number;
   step: string;
-  totalProjetos?: number;
+  totalClientes?: number;
 }
 
 export function CenaLoaderEscritorio({
   progress,
   step,
-  totalProjetos = 20,
+  totalClientes = 20,
 }: CenaLoaderEscritorioProps) {
   const [frameTick, setFrameTick] = useState(0);
 
@@ -50,7 +50,7 @@ export function CenaLoaderEscritorio({
         {/* Tag superior */}
         <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-sky-300">
           <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
-          Tech Studio HQ · 36×26
+          Autocenter · 50×36
         </div>
 
         {/* Mini-Cena Diorama em Pixel Art */}
@@ -117,7 +117,7 @@ export function CenaLoaderEscritorio({
         <div className="mt-4 w-full">
           <div className="mb-1.5 flex items-center justify-between font-mono text-[11px]">
             <span className="text-sky-300">
-              {totalProjetos > 0 ? `${totalProjetos} projetos em dev` : 'Sincronizando baias'}
+              {totalClientes > 0 ? `${totalClientes} clientes no piso` : 'Sincronizando baias'}
             </span>
             <span className="font-semibold text-emerald-400">{Math.round(progress)}%</span>
           </div>
