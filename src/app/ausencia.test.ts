@@ -101,6 +101,54 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
     expect(jobs.listar()).toHaveLength(1);
   });
 
+  it('rajada do cliente não cancela o próprio aviso: só resposta da equipe cancela', async () => {
+    await escreverExpediente();
+    await escreverTriagem(true);
+    await ausencia.aoMensagemRecebida({ slug: SLUG, jid: JID });
+    agora += 2_000;
+    await ausencia.aoMensagemRecebida({ slug: SLUG, jid: JID });
+    await agendador.tick();
+    expect(enfileirar).toHaveBeenCalledTimes(1);
+    expect(jobs.listar('enviada')).toHaveLength(1);
+    expect(jobs.listar('cancelada')).toEqual([]);
+  });
+
+  it('mensagem da equipe em grupo não dispara ausência e consome a janela', async () => {
+    await escreverExpediente();
+    await escreverTriagem(true);
+    await writeFile(join(dir, '.team.json'), JSON.stringify(['5511000000009']), 'utf8');
+    const GRUPO = '120363000000000001@g.us';
+    await ausencia.aoMensagemRecebida({
+      slug: 'grupo-equipe',
+      jid: GRUPO,
+      sender: '5511000000009@s.whatsapp.net',
+    });
+    expect(jobs.listar()).toEqual([]);
+    await ausencia.aoMensagemRecebida({ slug: 'grupo-equipe', jid: GRUPO });
+    expect(jobs.listar()).toEqual([]);
+  });
+
+  it('dispensar durante a recheque do tick impede o envio (job dispensado nunca sai)', async () => {
+    await escreverExpediente();
+    await escreverTriagem(true);
+    await ausencia.aoMensagemRecebida({ slug: SLUG, jid: JID });
+    const job = jobs.listar('agendada')[0] as NonNullable<ReturnType<JobsStore['listar']>[number]>;
+    let liberarRecheque!: () => void;
+    const agendadorLento = new Agendador({
+      jobs,
+      fila: { enfileirar } as never,
+      rechecar: () => new Promise<string | null>((resolve) => { liberarRecheque = () => resolve(null); }),
+      agora: () => agora,
+    });
+    const tick = agendadorLento.tick();
+    await new Promise((r) => setTimeout(r, 10));
+    await jobs.dispensar(job.id);
+    liberarRecheque();
+    await tick;
+    expect(enfileirar).not.toHaveBeenCalled();
+    expect(jobs.buscar(job.id)).toMatchObject({ estado: 'cancelada', motivoCancelamento: 'dispensado' });
+  });
+
   it('desligado por padrão (sem avisoAtivo): nada é criado, nem fora do horário', async () => {
     await escreverExpediente({ avisoAtivo: undefined });
     // undefined some do JSON: config sem o campo = desligado
@@ -165,6 +213,20 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
       estado: 'cancelada',
       motivoCancelamento: 'equipe_respondeu',
     });
+  });
+
+  it('aprovação depois que a janela virou (outro dia/dentro do horário) cancela na recheque', async () => {
+    await escreverExpediente();
+    await escreverTriagem(false);
+    await ausencia.aoMensagemRecebida({ slug: SLUG, jid: JID });
+    const job = jobs.listar('aguardando_aprovacao')[0] as NonNullable<
+      ReturnType<JobsStore['listar']>[number]
+    >;
+    agora = Date.parse('2026-12-15T14:00:00Z'); // terça 11h em Brasília: dentro, outra janela
+    await jobs.aprovar(job.id);
+    await agendador.tick();
+    expect(enfileirar).not.toHaveBeenCalled();
+    expect(jobs.buscar(job.id)).toMatchObject({ estado: 'cancelada', motivoCancelamento: 'janela_expirou' });
   });
 
   it('recusa do anti-flood reagenda; esgotadas as tentativas a janela volta a aceitar novo aviso', async () => {
@@ -251,10 +313,40 @@ describe('JobsStore', () => {
       executarEm: new Date(agora).toISOString(),
       estado: 'agendada',
     });
+    await b.marcar(j2.id, { estado: 'enviando' });
     await b.registrarRecusa(j2.id);
     expect(b.buscar(j2.id)).toMatchObject({ estado: 'agendada', tentativas: 1 });
+    await b.marcar(j2.id, { estado: 'enviando' });
     await b.registrarRecusa(j2.id);
+    await b.marcar(j2.id, { estado: 'enviando' });
     const fim = await b.registrarRecusa(j2.id);
     expect(fim).toMatchObject({ estado: 'falha', tentativas: 3 });
+  });
+
+  it('transicionar só aplica a partir dos estados esperados (CAS)', async () => {
+    const a = new JobsStore(dir, () => agora);
+    await a.carregar();
+    const j = await a.criar({
+      tipo: 'ausencia', chave: 'c1', slug: 'c1', jid: '5511@s.whatsapp.net', texto: 'oi',
+      executarEm: new Date(agora).toISOString(), estado: 'agendada',
+    });
+    await a.dispensar(j.id);
+    expect(await a.transicionar(j.id, ['agendada'], { estado: 'enviando' })).toBeNull();
+    expect(a.buscar(j.id)?.estado).toBe('cancelada');
+    // E a recusa não ressuscita job já decidido.
+    expect((await a.registrarRecusa(j.id))?.estado).toBe('cancelada');
+  });
+
+  it('carregar rebaixa enviando órfão (crash pós-marcar) para agendada', async () => {
+    const a = new JobsStore(dir, () => agora);
+    await a.carregar();
+    const j = await a.criar({
+      tipo: 'ausencia', chave: 'c1', slug: 'c1', jid: '5511@s.whatsapp.net', texto: 'oi',
+      executarEm: new Date(agora).toISOString(), estado: 'agendada',
+    });
+    await a.marcar(j.id, { estado: 'enviando' });
+    const b = new JobsStore(dir, () => agora);
+    await b.carregar();
+    expect(b.buscar(j.id)?.estado).toBe('agendada');
   });
 });

@@ -68,14 +68,23 @@ export class Agendador {
   private async executar(job: JobEnvio): Promise<void> {
     const motivo = this.deps.rechecar ? await this.deps.rechecar(job) : null;
     if (motivo) {
-      await this.deps.jobs.marcar(job.id, { estado: 'cancelada', motivoCancelamento: motivo });
+      await this.deps.jobs.transicionar(job.id, ['agendada'], {
+        estado: 'cancelada',
+        motivoCancelamento: motivo,
+      });
       logger.info(
         { jobId: job.id, tipo: job.tipo, motivo },
         'agendador: job cancelado na recheque',
       );
       return;
     }
-    await this.deps.jobs.marcar(job.id, { estado: 'enviando' });
+    // Entre a listagem e aqui, o job pode ter sido dispensado: a transição só
+    // sai de `agendada` — dispensado nunca ressuscita para envio.
+    const emAndamento = await this.deps.jobs.transicionar(job.id, ['agendada'], { estado: 'enviando' });
+    if (!emAndamento) {
+      logger.info({ jobId: job.id, tipo: job.tipo }, 'agendador: job já decidido, nada a enviar');
+      return;
+    }
     try {
       await this.deps.fila.enfileirar({
         jid: job.jid,
@@ -86,7 +95,7 @@ export class Agendador {
         urgencia: 'agora',
         umBalao: true,
       });
-      await this.deps.jobs.marcar(job.id, { estado: 'enviada' });
+      await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'enviada' });
     } catch (err) {
       if (err instanceof RecusaEnvio) {
         const atualizado = await this.deps.jobs.registrarRecusa(job.id);
@@ -98,7 +107,7 @@ export class Agendador {
         return;
       }
       logger.error({ err, jobId: job.id }, 'agendador: erro ao executar job');
-      await this.deps.jobs.marcar(job.id, { estado: 'falha' }).catch(() => {});
+      await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'falha' }).catch(() => {});
       await Promise.resolve(this.deps.aoFalhar?.(job)).catch(() => {});
     }
   }

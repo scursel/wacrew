@@ -18,8 +18,9 @@ import type { JobEnvio, JobsStore } from './jobs.js';
  * conversa por janela: agendado direto no modo autônomo, aguardando aprovação
  * no modo confirmar. Quem envia é o Agendador pela fila humanizada — aqui só
  * se decide, cria o job e recheca na execução:
- *   - equipe respondeu depois da criação (ou nesta janela) → cancela;
- *   - cliente escreveu de novo depois da criação → cancela;
+ *   - equipe/conta respondeu depois da criação (ou nesta janela) → cancela;
+ *   - mensagem nova do CLIENTE não cancela: rajada (detalhes em sequência) é o
+ *     caso comum, e o aviso existe justamente para a primeira resposta;
  *   - dispensada/aprovada com a equipe no meio → a janela fica consumida;
  *   - recusa do anti-flood esgota tentativas → `aoFalhar` libera a janela.
  * Desligado por padrão (`avisoAtivo` ausente/false): nada muda no coletor.
@@ -47,6 +48,8 @@ export interface AusenciaDeps {
   linhaId?: string;
   /** `.triage.json` global do painel; default o do DATA_DIR. */
   triageFile?: string;
+  /** `.team.json` (ids da equipe) global; default o do DATA_DIR. */
+  equipeFile?: string;
   agora?: () => number;
   /** Relógio de configuração (testes injetam expediente fixo). */
   lerConfig?: (dataDir: string) => Promise<ExpedienteConfig | null>;
@@ -144,6 +147,43 @@ export class Ausencia {
     return { janelaId: `dentro:${dataNoFuso(instante, cfg.timezone)}`, texto };
   }
 
+  private caminhoEquipe(): string {
+    return this.deps.equipeFile ?? join(this.deps.dataDir, '.team.json');
+  }
+
+  /** User-parts da equipe (`.team.json`): mensagem deles em grupo não dispara ausência. */
+  private async equipeIds(): Promise<Set<string>> {
+    try {
+      const raw = JSON.parse(await readFile(this.caminhoEquipe(), 'utf8')) as unknown;
+      if (!Array.isArray(raw)) return new Set();
+      return new Set(
+        raw.filter((x): x is string => typeof x === 'string').map((s) => s.split('@')[0]?.split(':')[0] ?? ''),
+      );
+    } catch {
+      return new Set();
+    }
+  }
+
+  /** Registra resposta da equipe: carimba o humano e consome a janela corrente. Só dentro de `serializar`. */
+  private async registrarRespostaEquipe(
+    estado: EstadoAusencia,
+    slug: string,
+    cfg: ExpedienteConfig | null,
+  ): Promise<void> {
+    const entrada = this.entrada(slug, estado);
+    entrada.ultimoHumanoEm = this.iso();
+    if (cfg) {
+      const janela = this.janelaETexto(new Date(this.agora()), cfg);
+      if (janela && !entrada.porJanela[janela.janelaId]) {
+        entrada.porJanela[janela.janelaId] = {
+          em: this.iso(),
+          texto: janela.texto,
+          origem: 'automatico',
+        };
+      }
+    }
+  }
+
   private async modoAutonomo(slug: string): Promise<boolean> {
     try {
       const raw = JSON.parse(await readFile(this.caminhoTriage(), 'utf8')) as {
@@ -157,11 +197,19 @@ export class Ausencia {
   }
 
   /** Mensagem recebida ao vivo (já filtrada: não-histórico, DM ou grupo com watch). */
-  async aoMensagemRecebida(msg: { slug: string; jid: string }): Promise<void> {
+  async aoMensagemRecebida(msg: { slug: string; jid: string; sender?: string }): Promise<void> {
     await this.serializar(async () => {
       const cfg = this.deps.lerConfig
         ? await this.deps.lerConfig(this.deps.dataDir)
         : await lerExpediente(this.deps.dataDir);
+      // Remetente da equipe em grupo (outra conta, não fromMe): é resposta da
+      // equipe — consome a janela em vez de disparar o aviso para o grupo.
+      if (msg.sender && (await this.equipeIds()).has(msg.sender.split('@')[0]?.split(':')[0] ?? '')) {
+        const estadoEquipe = await this.carregar();
+        await this.registrarRespostaEquipe(estadoEquipe, msg.slug, cfg);
+        await this.persistir();
+        return;
+      }
       if (!cfg?.ativo || !cfg.avisoAtivo) return;
       const instante = new Date(this.agora());
       const janela = this.janelaETexto(instante, cfg);
@@ -199,22 +247,10 @@ export class Ausencia {
   async aoMensagemDaEquipe(slug: string): Promise<void> {
     await this.serializar(async () => {
       const estado = await this.carregar();
-      const entrada = this.entrada(slug, estado);
-      entrada.ultimoHumanoEm = this.iso();
       const cfg = this.deps.lerConfig
         ? await this.deps.lerConfig(this.deps.dataDir)
         : await lerExpediente(this.deps.dataDir);
-      if (cfg) {
-        const janela = this.janelaETexto(new Date(this.agora()), cfg);
-        if (janela && !entrada.porJanela[janela.janelaId]) {
-          // Equipe assumiu nesta janela: consome para nenhum aviso sair depois.
-          entrada.porJanela[janela.janelaId] = {
-            em: this.iso(),
-            texto: janela.texto,
-            origem: 'automatico',
-          };
-        }
-      }
+      await this.registrarRespostaEquipe(estado, slug, cfg);
       await this.persistir();
     });
   }
@@ -222,16 +258,21 @@ export class Ausencia {
   /** Recheque do Agendador antes de executar: string = cancela com esse motivo. */
   rechecar(job: JobEnvio): Promise<string | null> {
     return this.serializar(async () => {
+      const cfg = this.deps.lerConfig
+        ? await this.deps.lerConfig(this.deps.dataDir)
+        : await lerExpediente(this.deps.dataDir);
+      if (!cfg?.ativo || !cfg.avisoAtivo) return 'aviso_desligado';
+      const janelaIdJob = (job.payload?.janelaId as string | undefined) ?? '';
+      const vigente = this.janelaETexto(new Date(this.agora()), cfg);
+      if (!vigente || vigente.janelaId !== janelaIdJob) return 'janela_expirou';
       const estado = await this.carregar();
       const entrada = estado[job.slug];
       if (entrada?.ultimoHumanoEm && entrada.ultimoHumanoEm > job.criadoEm) {
         return 'equipe_respondeu';
       }
-      if (entrada?.ultimaInboundEm && entrada.ultimaInboundEm > job.criadoEm) {
-        return 'cliente_respondeu';
-      }
-      const janelaId = (job.payload?.janelaId as string | undefined) ?? '';
-      const marca = janelaId ? entrada?.porJanela[janelaId] : undefined;
+      // Mensagem nova do cliente NÃO cancela: rajada é o fluxo normal e o aviso
+      // existe para a primeira resposta — cancelar nela esvazia a feature.
+      const marca = janelaIdJob ? entrada?.porJanela[janelaIdJob] : undefined;
       if (!marca || (marca.jobId && marca.jobId !== job.id)) return 'janela_consumida';
       return null;
     });

@@ -194,6 +194,7 @@ async function main(): Promise<void> {
     jobs,
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
+    equipeFile: env.WAC_TEAM_FILE,
   });
   const agendador = new Agendador({
     jobs,
@@ -217,7 +218,7 @@ async function main(): Promise<void> {
         const slug = msg.conversationSlug;
         if (!msg.fromMe) {
           void ausencia
-            .aoMensagemRecebida({ slug, jid: msg.groupJid })
+            .aoMensagemRecebida({ slug, jid: msg.groupJid, sender: msg.sender })
             .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
         } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
           void ausencia
