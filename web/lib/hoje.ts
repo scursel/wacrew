@@ -57,6 +57,25 @@ export function fraseDoDia(p: { esperando: number; comIa: number | null; comprom
 export const ESPERA_PARADA_MS = 7 * 24 * H_MS;
 
 /** Esperando (só o que ainda dá para salvar), quantos passaram de 4 h e quantos estão parados. */
+export interface ResumoEsperandoPorLinha {
+  linha: string;
+  rotulo: string;
+  total: number;
+  acimaDe4h: number;
+}
+
+/** O mesmo resumo de espera, separado por linha (multi-linha, fatia 9). Sem linha = padrão. */
+export function resumoEsperandoPorLinha(
+  itens: Array<{ waitingMs: number; linha?: string }>,
+  linhas: Array<{ id: string; rotulo: string }>,
+  padraoId = 'principal',
+): ResumoEsperandoPorLinha[] {
+  return linhas.map((l) => {
+    const r = resumoEsperando(itens.filter((i) => (i.linha ?? padraoId) === l.id));
+    return { linha: l.id, rotulo: l.rotulo, total: r.total, acimaDe4h: r.acimaDe4h };
+  });
+}
+
 export function resumoEsperando(itens: Array<{ waitingMs: number }>): { total: number; acimaDe4h: number; paradas: number } {
   const vivas = itens.filter((i) => i.waitingMs <= ESPERA_PARADA_MS);
   return {
@@ -95,9 +114,13 @@ const ORDEM_TOM: Record<TomSinal, number> = { perigo: 0, atencao: 1, neutro: 2 }
 export interface OpcoesSinaisDoDia {
   sinaisIgnorados?: Record<string, string>;
   muted?: Record<string, boolean>;
+  /** Notas baixas do CSAT (F7) dos últimos 7 dias, para o selo "nota baixa sem retorno". */
+  csatBaixas?: Array<{ slug: string; nome?: string; nota: number; timestamp: string }>;
   /** Orçamentos aguardando retorno além do follow-up de 48h úteis (Feature 4). */
   orcamentosSemRetorno?: Array<{ slug: string; nome: string; desdeIso: string }>;
 }
+
+const JANELA_CSAT_BAIXA_MS = 7 * 24 * 60 * 60_000;
 
 function extrairOpcoesSinais(
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
@@ -106,6 +129,7 @@ function extrairOpcoesSinais(
 if (
     ('sinaisIgnorados' in opcoes && typeof opcoes.sinaisIgnorados === 'object') ||
     ('muted' in opcoes && typeof opcoes.muted === 'object') ||
+    ('csatBaixas' in opcoes && Array.isArray(opcoes.csatBaixas)) ||
     'orcamentosSemRetorno' in opcoes
   ) {
     return opcoes as OpcoesSinaisDoDia;
@@ -132,8 +156,7 @@ export function sinaisDoDia(
   agoraMs: number,
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): SinalDoDia[] {
-const { sinaisIgnorados, muted, orcamentosSemRetorno } = extrairOpcoesSinais(opcoes);
-  void agoraMs;
+  const { sinaisIgnorados, muted, csatBaixas, orcamentosSemRetorno } = extrairOpcoesSinais(opcoes);
   const out: SinalDoDia[] = [];
   for (const o of orcamentosSemRetorno ?? []) {
     const chave = `${o.slug}|orcamento`;
@@ -156,6 +179,20 @@ const { sinaisIgnorados, muted, orcamentosSemRetorno } = extrairOpcoesSinais(opc
     const texto = horas < 48 ? `sem resposta há ${horas} h` : `sem resposta há ${Math.floor(e.waitingMs / DIA_MS)} dias`;
     const explicacao = explicacaoEspera(e);
     out.push({ chave, slug: e.slug, nome: e.groupName, texto, explicacao, tom: 'perigo' });
+  }
+  for (const baixa of csatBaixas ?? []) {
+    const t = Date.parse(baixa.timestamp);
+    if (!Number.isFinite(t) || agoraMs - t > JANELA_CSAT_BAIXA_MS) continue;
+    const chave = `${baixa.slug}|csat-baixa`;
+    if (Boolean(sinaisIgnorados?.[chave])) continue;
+    out.push({
+      chave,
+      slug: baixa.slug,
+      nome: baixa.nome ?? baixa.slug,
+      texto: `nota baixa na avaliação (${baixa.nota}/5)`,
+      explicacao: 'Cliente deu nota baixa na pesquisa de satisfação: retornar para entender e resolver',
+      tom: 'perigo',
+    });
   }
   return out.map((s, i) => ({ s, i })).sort((a, b) => ORDEM_TOM[a.s.tom] - ORDEM_TOM[b.s.tom] || a.i - b.i).map(({ s }) => s);
 }

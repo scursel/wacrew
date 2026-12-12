@@ -24,6 +24,7 @@ import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import { casaBusca } from "@/lib/busca";
 import { contactsFromMessages } from "@/lib/chat-contacts";
+import { SeloLinha } from "./caixa/SeloLinha";
 import { Bubble } from "./chat/Bubble";
 import { Composer, type MembroEquipeInterna, type ParticipanteGrupo, type ReplyTarget } from "./chat/Composer";
 import { numberFromJid } from "./chat/format";
@@ -181,6 +182,7 @@ export function Timeline({
   departamentoNome = null,
   variaveisResposta,
   acoesComposer,
+  linhaInfo,
 }: {
   slug: string;
   groupName: string;
@@ -207,6 +209,8 @@ export function Timeline({
   variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   /** Ações rápidas (Assumir atendimento / Resolver) exibidas junto à caixa de mensagem. */
   acoesComposer?: ReactNode;
+  /** Linha da conversa quando a instalação tem >1 (selo no cabeçalho + composer travado). */
+  linhaInfo?: { id: string; rotulo: string; cor?: string | null; ultimos4?: string } | null;
 }) {
   const [messages, setMessages] = useState<MessageView[]>(initial);
   const [ultimoAtendimento, setUltimoAtendimento] = useState(ultimoAtendimentoInicial);
@@ -849,7 +853,10 @@ export function Timeline({
           ampliavel
         />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em] text-fg">{groupName}</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em] text-fg">{groupName}</h2>
+            {linhaInfo && <SeloLinha rotulo={linhaInfo.rotulo} cor={linhaInfo.cor} className="max-[560px]:hidden" />}
+          </div>
           <div className="truncate text-[12.5px] text-fg-faint">
             {cabecalho.tipo === "dm"
               ? "conversa direta"
@@ -1153,6 +1160,7 @@ export function Timeline({
         variaveisResposta={variaveisResposta}
         droppedFiles={droppedFiles}
         acoesBarra={acoesComposer}
+        linhaInfo={linhaInfo}
         onSendFailed={(item) =>
           setFailedMsgs((cur) => [
             ...cur,

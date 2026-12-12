@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
+import { SeloLinha } from "@/app/components/caixa/SeloLinha";
 import { EditorEtiquetas } from "@/app/components/Etiqueta";
 import { BotaoOrcamento } from "@/app/components/BotaoOrcamento";
 import { useRotas } from "@/app/components/RotasPainel";
@@ -227,6 +228,7 @@ function Linha({
           >
             {l.nome}
           </Link>
+          {l.linhaRotulo && <SeloLinha rotulo={l.linhaRotulo} cor={l.linhaCor} />}
           <Contador n={l.naoLidas} destaque={!l.silenciado} />
           {l.silenciado && (
             <span title="Silenciado" className="text-fg-faint">

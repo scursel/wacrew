@@ -5,6 +5,7 @@ import { type MidiaResumo, type PainelCliente as Dados, quandoCurto } from "@/li
 import { instanteLongo } from "@/lib/formatar-data";
 import { ContextoCard } from "../ContextoCard";
 import { CardPassagem } from "./CardPassagem";
+import { CardPedirAvaliacao } from "./CardPedirAvaliacao";
 import { BotaoOrcamento } from "../BotaoOrcamento";
 import { SecaoOS } from "./SecaoOS";
 import { ResumoConversa } from "../ResumoConversa";
@@ -264,6 +265,8 @@ export function PainelCliente({
       <ContextoCard dados={dados} onEtiquetas={onSalvo} />
 
       <CardPassagem slug={dados.slug} />
+
+      <CardPedirAvaliacao slug={dados.slug} aoMudar={onSalvo} />
       <Secao
         id="veiculo"
         titulo="Veículo"

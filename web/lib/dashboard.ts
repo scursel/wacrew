@@ -13,12 +13,16 @@ export interface LinhaDashboard {
   nome: string;
   msgs30d: number;
   msgsCliente30d: number;
+  linha?: string;
+  linhaRotulo?: string;
 }
 
 export interface Dashboard {
   geradoEm: string;
   linhas: LinhaDashboard[];
   totais: { clientes: number };
+  /** Volume por linha (multi-linha, fatia 9); presente quando as entradas vêm marcadas por linha. */
+  porLinha?: Array<{ linha: string; rotulo: string; clientes: number; msgsCliente30d: number }>;
 }
 
 const JANELA_MS = 30 * 24 * 60 * 60_000;
@@ -42,15 +46,28 @@ export function montarDashboard(entradas: EntradaMetrica[], agoraMs: number): Da
       msgs30d++;
       if (ehDoCliente(m)) msgsCliente30d++;
     }
-    return { slug: e.slug, nome: e.nome, msgs30d, msgsCliente30d };
+    return { slug: e.slug, nome: e.nome, msgs30d, msgsCliente30d, linha: e.linha, linhaRotulo: e.linhaRotulo };
   });
 
   linhas.sort((a, b) => b.msgsCliente30d - a.msgsCliente30d || a.slug.localeCompare(b.slug));
+
+  const porLinhaMapa = new Map<string, { linha: string; rotulo: string; clientes: number; msgsCliente30d: number }>();
+  for (const l of linhas) {
+    if (!l.linha) continue;
+    const atual = porLinhaMapa.get(l.linha) ?? { linha: l.linha, rotulo: l.linhaRotulo ?? l.linha, clientes: 0, msgsCliente30d: 0 };
+    atual.clientes += 1;
+    atual.msgsCliente30d += l.msgsCliente30d;
+    porLinhaMapa.set(l.linha, atual);
+  }
+  const porLinha = [...porLinhaMapa.values()].sort(
+    (a, b) => b.msgsCliente30d - a.msgsCliente30d || a.linha.localeCompare(b.linha),
+  );
 
   return {
     geradoEm: new Date(agoraMs).toISOString(),
     linhas,
     totais: { clientes: linhas.length },
+    ...(porLinha.length ? { porLinha } : {}),
   };
 }
 

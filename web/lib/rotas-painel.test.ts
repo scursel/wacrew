@@ -21,7 +21,7 @@ describe('rotas do dono', () => {
     expect(r.documento('g', 'g/document/x.pdf')).toEqual({ url: '/api/document', body: { mediaPath: 'g/document/x.pdf' } });
     expect(r.reagir('g', msg, '👍')).toEqual({
       url: '/api/react',
-      body: { jid: msg.groupJid, msgId: 'M1', participant: msg.sender, fromMe: false, emoji: '👍' },
+      body: { jid: msg.groupJid, msgId: 'M1', participant: msg.sender, fromMe: false, emoji: '👍', slug: 'g' },
     });
     expect(r.enviarTexto('g', 'J@g.us', 'oi')).toEqual({ url: '/api/send', body: { jid: 'J@g.us', slug: 'g', text: 'oi' } });
     expect(r.enviarTexto('g', null, 'oi')).toBeNull();

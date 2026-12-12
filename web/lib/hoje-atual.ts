@@ -2,6 +2,8 @@ import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readStatus } from './config';
 import { conversasDaRequisicao } from './caixa-dados';
+import { lerCsat } from './csat';
+import { lerConfigDono } from './equipe/departamentos';
 import {
   dataPorExtenso,
   type EstadoWhatsApp,
@@ -12,7 +14,9 @@ import {
   type SinalDoDia,
   sinaisDoDia,
 } from './hoje';
+import { chaveDoGrupo } from './data';
 import { buildInbox } from './inbox';
+import { idDaLinhaPadrao, linhasAtivas } from './linhas';
 import { listarJobs } from './jobs';
 import { proximosAgendamentos } from './agendamento';
 import { lerContatosCrm } from './contatos-crm';
@@ -22,7 +26,8 @@ import { textoPosVenda, vencendoEstaSemana, type ItemPosVenda } from './posvenda
 import { statusEfetivo } from './orcamento-status';
 import { resumoDeHoje } from './painel';
 import { conversasDoAtendimento } from './painel-atual';
-import { DATA_DIR } from './paths';
+import { DATA_DIR, dirDaLinha, registroDeLinhas } from './paths';
+import { resumoEsperandoPorLinha, type ResumoEsperandoPorLinha } from './hoje';
 import { readTriage } from './triage';
 
 /** Quantas linhas cada card do Hoje mostra (cabem na altura padrão do card). */
@@ -37,6 +42,7 @@ export interface ChatHoje {
 
 export interface LinhaEsperando {
   slug: string;
+  linha?: string;
   nome: string;
   avatarPath: string | null;
   etiqueta: string | null;
@@ -52,7 +58,7 @@ export interface DadosHoje {
   /** "Segunda, 12 de outubro". */
   data: string;
   whatsapp: { estado: EstadoWhatsApp; grupos: number };
-  esperando: { total: number; acimaDe4h: number; paradas: number; linhas: LinhaEsperando[] };
+  esperando: { total: number; acimaDe4h: number; paradas: number; linhas: LinhaEsperando[]; porLinha?: ResumoEsperandoPorLinha[] };
   primeiraResposta: { medianaMs: number | null; respostas: number };
   ia: { enviadasHoje: number; interrompidasHoje: number; autonomo: number };
   sinais: { total: number; itens: Array<SinalDoDia & ChatHoje> };
@@ -100,10 +106,13 @@ async function fimDoArquivo(caminho: string, bytes: number): Promise<string> {
   }
 }
 
-/** Transições recentes da fila de envio que o coletor registra (só existe onde ele roda). */
+/** Transições recentes da fila de envio que os coletores registram (um .entregas.jsonl por linha). */
 async function transicoesRecentes(): Promise<Array<{ ts: string; ticket: string; estado: string }>> {
   const linhas: Array<{ ts: string; ticket: string; estado: string }> = [];
-  for (const linha of (await fimDoArquivo(join(DATA_DIR, '.entregas.jsonl'), FIM_DO_REGISTRO)).split('\n')) {
+  const registro = registroDeLinhas();
+  const arquivos = linhasAtivas(registro).length ? linhasAtivas(registro).map((l) => join(dirDaLinha(l.id, registro), '.entregas.jsonl')) : [join(DATA_DIR, '.entregas.jsonl')];
+  for (const caminho of arquivos) {
+  for (const linha of (await fimDoArquivo(caminho, FIM_DO_REGISTRO)).split('\n')) {
     try {
       const l = JSON.parse(linha) as { ts?: unknown; ticket?: unknown; estado?: unknown };
       if (typeof l.ts === 'string' && typeof l.ticket === 'string' && typeof l.estado === 'string') {
@@ -112,6 +121,7 @@ async function transicoesRecentes(): Promise<Array<{ ts: string; ticket: string;
     } catch {
       // linha vazia ou cortada
     }
+  }
   }
   return linhas;
 }
@@ -140,15 +150,17 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor] = await Promise.all([
+const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor, csatLista, configDono] = await Promise.all([
     buildInbox({ grupos }),
     readStatus(),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),
-    lerContatosCrm().catch(() => ({})),
+lerContatosCrm().catch(() => ({})),
     lerExpedienteWeb(),
     listarJobs(),
+    lerCsat().catch(() => []),
+    lerConfigDono().catch(() => null),
   ]);
   const posVenda: PosVendaHoje[] = vencendoEstaSemana(crm, agoraMs, expediente.timezone).map(
     (item) => {
@@ -169,13 +181,20 @@ const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColet
   );
 
   const chats: Record<string, ChatHoje> = {};
-  for (const g of grupos) chats[g.slug] = { nome: g.name, avatarPath: g.avatarPath };
-  const porSlug = new Map(grupos.map((g) => [g.slug, g]));
+  for (const g of grupos) {
+    chats[chaveDoGrupo(g)] = { nome: g.name, avatarPath: g.avatarPath };
+    if (!chats[g.slug]) chats[g.slug] = { nome: g.name, avatarPath: g.avatarPath };
+  }
+  const porSlug = new Map(grupos.map((g) => [chaveDoGrupo(g), g]));
   const chat = (slug: string, nome?: string): ChatHoje => chats[slug] ?? { nome: nome ?? slug, avatarPath: null };
 
-const sinais = sinaisDoDia(inbox, agoraMs, {
+  const corteCsat = configDono?.csatNotaBaixaMax ?? 2;
+  const sinais = sinaisDoDia(inbox, agoraMs, {
     sinaisIgnorados: triagem.sinaisIgnorados,
     muted: triagem.muted,
+    csatBaixas: csatLista
+      .filter((c) => c.nota <= corteCsat)
+      .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
     orcamentosSemRetorno: await orcamentosSemRetorno(chats),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
@@ -186,10 +205,20 @@ const sinais = sinaisDoDia(inbox, agoraMs, {
     whatsapp: { estado: estadoDoWhatsApp(status), grupos: status.watchedCount },
     esperando: {
       ...resumoEsperando(inbox),
+      ...(linhasAtivas(registroDeLinhas()).length > 1
+        ? {
+            porLinha: resumoEsperandoPorLinha(
+              inbox,
+              linhasAtivas(registroDeLinhas()).map((l) => ({ id: l.id, rotulo: l.rotulo })),
+              idDaLinhaPadrao(registroDeLinhas()),
+            ),
+          }
+        : {}),
       linhas: inbox.filter((i) => i.waitingMs <= ESPERA_PARADA_MS).slice(0, LINHAS_POR_CARD).map((i) => {
         const g = porSlug.get(i.slug);
         return {
           slug: i.slug,
+          linha: i.linha,
           nome: i.groupName,
           avatarPath: g?.avatarPath ?? null,
           etiqueta: g?.etiquetas?.[0] ?? null,

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContactEntry } from "@/app/api/contacts/route";
@@ -43,6 +44,12 @@ export function NovaConversa({ modo }: { modo: Modo }) {
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  /** Multi-linha: linhas da instalação e a escolhida (seletor só com >1). */
+  const [linhasInstalacao, setLinhasInstalacao] = useState<Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }>>([]);
+  const [linhaSel, setLinhaSel] = useState<string | null>(null);
+  const [gruposDaLinha, setGruposDaLinha] = useState<string | null>(null);
+  /** Chave da conversa que o número já tem em OUTRA linha (aviso não-bloqueante). */
+  const [avisoOutra, setAvisoOutra] = useState<string | null>(null);
 
   const mensagemRef = useRef<HTMLDivElement>(null);
   const textoRef = useRef<HTMLTextAreaElement>(null);
@@ -60,11 +67,41 @@ export function NovaConversa({ modo }: { modo: Modo }) {
   }, [modo]);
 
   useEffect(() => {
-    if (grupos !== null || modo !== "grupo") return;
-    pedirJson<GroupWithTags[]>("/api/groups")
-      .then(setGrupos)
+    let vivo = true;
+    pedirJson<{ linhas: Array<{ id: string; rotulo: string; padrao: boolean; ativa: boolean }> }>("/api/linhas")
+      .then((d) => {
+        if (!vivo) return;
+        const ativas = d.linhas.filter((l) => l.ativa);
+        setLinhasInstalacao(ativas);
+        let inicial = ativas.find((l) => l.padrao)?.id ?? ativas[0]?.id ?? null;
+        try {
+          const salvo = window.localStorage.getItem("wac-nova-linha");
+          if (salvo && ativas.some((l) => l.id === salvo)) inicial = salvo;
+        } catch {
+          /* sem armazenamento: vale a padrão */
+        }
+        setLinhaSel(inicial);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  const mostrarLinhas = linhasInstalacao.length > 1;
+  const linhaEfetiva = mostrarLinhas ? linhaSel : null;
+
+  useEffect(() => {
+    if (modo !== "grupo") return;
+    if (gruposDaLinha === (linhaEfetiva ?? "__padrao__")) return;
+    const url = linhaEfetiva ? `/api/groups?linha=${encodeURIComponent(linhaEfetiva)}` : "/api/groups";
+    pedirJson<GroupWithTags[]>(url)
+      .then((g) => {
+        setGrupos(g);
+        setGruposDaLinha(linhaEfetiva ?? "__padrao__");
+      })
       .catch((e) => setErroGrupos(mensagemDe(e)));
-  }, [modo, grupos]);
+  }, [modo, linhaEfetiva, gruposDaLinha]);
 
   useEffect(() => {
     if (contatos !== null || modo !== "contato") return;
@@ -139,11 +176,18 @@ export function NovaConversa({ modo }: { modo: Modo }) {
     setErro(null);
     try {
       if (modo === "contato" && (manual || !contato) && analise.valido) {
-        const verificacao = await pedirJson<{ exists: boolean; jid: string | null }>("/api/check-number", {
-          corpo: { number: analise.digitos },
+        const verificacao = await pedirJson<{ exists: boolean; jid: string | null; outraLinha?: string }>("/api/check-number", {
+          corpo: { number: analise.digitos, ...(linhaEfetiva ? { linha: linhaEfetiva } : {}) },
         });
         if (!verificacao.exists) {
           setErro("Este número não está cadastrado no WhatsApp.");
+          setEnviando(false);
+          return;
+        }
+        // O número já tem conversa em outra linha: avisa UMA vez (com link);
+        // enviar de novo confirma por esta linha, sem bloquear a conversa nova.
+        if (verificacao.outraLinha && avisoOutra !== verificacao.outraLinha) {
+          setAvisoOutra(verificacao.outraLinha);
           setEnviando(false);
           return;
         }
@@ -153,13 +197,15 @@ export function NovaConversa({ modo }: { modo: Modo }) {
         }
       }
       if (modo === "grupo" && grupo && !grupo.watch) {
-        await pedirJson("/api/groups", { corpo: { id: grupo.id, watch: true } });
+        await pedirJson("/api/groups", { corpo: { id: grupo.id, watch: true, ...(linhaEfetiva ? { linha: linhaEfetiva } : {}) } });
         await esperar(800);
       }
-      await pedirJson("/api/send", { corpo: { jid, text: texto.trim() } });
+      const linhaRec = linhasInstalacao.find((l) => l.id === linhaEfetiva);
+      const chaveDestino = mostrarLinhas && linhaEfetiva && linhaRec && !linhaRec.padrao ? `${linhaEfetiva}--${destino}` : destino;
+      await pedirJson("/api/send", { corpo: { jid, text: texto.trim(), slug: chaveDestino } });
       // Dá tempo de o coletor gravar a mensagem antes de abrir a conversa.
       await esperar(1200);
-      router.push(`/g/${destino}`);
+      router.push(`/g/${chaveDestino}`);
     } catch (e) {
       setErro(mensagemDe(e));
       setEnviando(false);
@@ -190,6 +236,27 @@ export function NovaConversa({ modo }: { modo: Modo }) {
         }
       />
       <CorpoPagina>
+        {mostrarLinhas && linhaEfetiva && (
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <span className="text-[12.5px] text-fg-faint">Linha</span>
+            <Segmentado
+              rotulo="Linha"
+              valor={linhaEfetiva}
+              aoMudar={(v) => {
+                setLinhaSel(v);
+                setAvisoOutra(null);
+                setGrupo(null);
+                try {
+                  window.localStorage.setItem("wac-nova-linha", v);
+                } catch {
+                  /* vale só nesta aba */
+                }
+              }}
+              className="max-[860px]:[&>button]:min-h-10"
+              opcoes={linhasInstalacao.map((l) => ({ valor: l.id, rotulo: l.rotulo }))}
+            />
+          </div>
+        )}
         <Grade12 className="items-start">
           <Card
             largura="g"
@@ -318,6 +385,15 @@ export function NovaConversa({ modo }: { modo: Modo }) {
                   </Vazio>
                 )}
 
+                {avisoOutra && (
+                  <p role="status" className="mt-4 rounded-control border border-warn/40 bg-warn-bg/40 px-3 py-2 text-[13px] leading-relaxed text-fg-dim">
+                    Esse número já tem conversa em outra linha.{" "}
+                    <Link href={`/g/${avisoOutra}`} className="font-medium text-accent underline underline-offset-2">
+                      Abrir a conversa lá
+                    </Link>{" "}
+                    — ou envie de novo para começar também por esta linha.
+                  </p>
+                )}
                 <Field label="Mensagem" htmlFor="novo-texto" error={erro ?? undefined} className="mt-4">
                   <Textarea
                     id="novo-texto"

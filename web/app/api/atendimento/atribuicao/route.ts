@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { slugValido } from '@/lib/api-v1';
 import { slugsIrmaosDeDm } from '@/lib/dm-irmaos';
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from '@/lib/equipe/acesso';
-import { atribuirRoundRobinSeLivre, DONO, lerHistoricoAtribuicoes, registrarComResultado, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
+import { atribuirRoundRobinSeLivre, DONO, lerAtribuicoes, lerHistoricoAtribuicoes, registrarComResultado, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
+import { agendarCsatPosResolver } from '@/lib/equipe/csat-gatilho';
 import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { contatosDeIdentidade, slugsExistentes } from '@/lib/equipe/identidade';
 import { notificarAgente } from '@/lib/equipe/notificacoes-internas';
@@ -125,6 +126,9 @@ export async function POST(req: Request) {
       const agora = new Date().toISOString();
       for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, agora);
     }
+    // CSAT (F7): responsável/departamento de antes do resolver carimbam a nota.
+    const atribuicaoAnterior =
+      acao === 'resolver' ? (await lerAtribuicoes().catch(() => null))?.[canonico] : undefined;
     // Primeiro a atribuição (operação serializada): só os efeitos abaixo de um "assumir"
     // que de fato aplicou. Ocupado por outra pessoa, quem clicou recebe 409 — sem desligar
     // o autônomo da IA, sem webhook de atribuição para o responsável antigo.
@@ -187,6 +191,16 @@ export async function POST(req: Request) {
         por: quem.id,
         porNome: quem.nome,
       }).catch(() => {});
+      // CSAT na resolução (F7): opt-in + condições decidem em csat-gatilho;
+      // no modo confirmar o job nasce aguardando aprovação e nada sai sozinho.
+      await agendarCsatPosResolver({
+        slug,
+        canonico,
+        chave: canonico,
+        agente: atribuicaoAnterior?.responsavel ?? quem.id,
+        departamentoId: atribuicaoAnterior?.departamento ?? null,
+        existentes,
+      }).catch(() => false);
     } else if (resultado.aplicou && (acao === 'assumir' || acao === 'delegar')) {
       void dispararWebhook('conversation.assigned', {
         slug,

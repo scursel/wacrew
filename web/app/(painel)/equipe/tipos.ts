@@ -7,6 +7,9 @@ export interface DadosEquipe {
   departamentos: Departamento[];
   nomeDono: string;
   donoAssinar: boolean;
+  /** CSAT na resolução (F7): opt-in do dono e nota de corte do alerta. */
+  csatAtivo?: boolean;
+  csatNotaBaixaMax?: number;
   /** Quem abriu a tela é o dono (e não uma conta com acesso de administrador). */
   souDono: boolean;
 }

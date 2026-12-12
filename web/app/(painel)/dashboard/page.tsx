@@ -127,6 +127,22 @@ export default async function PainelPage({
 
         <RelatoriosEquipeCard periodo={periodo} />
 
+        {dados.porLinha && dados.porLinha.length > 1 && (
+          <Card largura="inteiro" icone={<Icone nome="phone" />} titulo="Volume por linha" meta="mensagens de cliente, últimos 30 dias">
+            <ul className="flex flex-col divide-y divide-line">
+              {dados.porLinha.map((l) => (
+                <li key={l.linha} className="flex items-baseline justify-between gap-3 py-2 text-[13.5px]">
+                  <span className="font-medium text-fg">{l.rotulo}</span>
+                  <span className="font-mono tabular-nums text-fg-dim">
+                    {numero.format(l.msgsCliente30d)} {l.msgsCliente30d === 1 ? "mensagem" : "mensagens"} · {l.clientes}{" "}
+                    {l.clientes === 1 ? "cliente" : "clientes"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
         <DashboardView dados={dados} sinais={sinais} fotos={fotos} sla={p.slaPorDepartamento} />
       </Grade12>
     </CorpoPagina>

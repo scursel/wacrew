@@ -26,6 +26,7 @@ import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
+import { CsatColetor } from './app/csat.js';
 import { JobsStore } from './app/jobs.js';
 import { arquivoCrm, chavesCrm, ehOptOut, estaComOptOut, registrarOptOut } from './app/optout.js';
 import { Radar } from './app/radar.js';
@@ -205,13 +206,18 @@ async function main(): Promise<void> {
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
   });
+  const csat = new CsatColetor({
+    dataDir: env.DATA_DIR,
+    triageFile: env.WAC_TRIAGE_FILE,
+    linhaId: env.WAC_LINHA_ID,
+  });
   const ultimoInboundPorSlug = new Map<string, number>();
   const agendador = new Agendador({
     jobs,
     fila,
 rechecar: async (job) => {
       if (job.tipo === 'ausencia') return ausencia.rechecar(job);
-      if (job.tipo === 'posvenda') {
+if (job.tipo === 'posvenda') {
         // Opt-out registrado depois da criação (SAIR no chat ou botão no Hoje) cancela.
         const arquivo = arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE);
         const payload = job.payload ?? {};
@@ -221,6 +227,7 @@ rechecar: async (job) => {
         ];
         return (await estaComOptOut(arquivo, candidatos)) ? 'optout' : null;
       }
+      if (job.tipo === 'csat') return csat.rechecar(job);
       if (job.tipo === 'followup-orcamento' || job.tipo === 'agendamento') {
         // Cliente escreveu depois da criação do follow-up → não cobra à toa.
         const emMemoria = ultimoInboundPorSlug.get(job.slug) ?? 0;
@@ -231,6 +238,7 @@ rechecar: async (job) => {
       }
       return null;
     },
+    antesDeEnviar: (job) => csat.antesDeEnviar(job),
     aoFalhar: (job) => ausencia.aoFalhar(job),
   });
   agendador.start();
@@ -244,6 +252,12 @@ rechecar: async (job) => {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
       fila.aoMensagem(msg);
+      // CSAT (F7): resposta do cliente à pergunta aberta, só em DM.
+      if (!msg.fromMe && msg.isDirect) {
+        void csat
+          .aoMensagemRecebida({ slug: msg.conversationSlug, texto: msg.text })
+          .catch((err) => logger.warn({ err }, 'csat: falha ao registrar a resposta.'));
+      }
       // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
         const slug = msg.conversationSlug;

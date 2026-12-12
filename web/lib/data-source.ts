@@ -4,7 +4,7 @@ import { erroAntiFlood } from './anti-flood-feedback';
 import { ehCaminhoAbsoluto } from './caminho-midia';
 import { cloudFetch, cloudJson, cloudPost, cloudPostForm, cloudRequest, mcpRemote } from './cloud';
 import type { Contacts } from './contacts';
-import { buildContacts } from './contacts';
+import { buildContacts, readContactSidecar } from './contacts';
 import type { GroupEntry } from './config';
 import { readGroupsConfig } from './config';
 import type { GroupSummary, MessageView } from './data';
@@ -15,7 +15,7 @@ import { readAgentSeen, setAgentSeenMany } from './agent-seen';
 import type { Dashboard } from './dashboard';
 import type { CaixaEntrada, OpcoesCaixa } from './caixa-de-entrada';
 import type { EntradaEvento, EstadoAgenda, Evento, PatchEvento } from './google/evento';
-import { chaveDe, normalizarChave, type RegistroLinhas } from './linhas';
+import { chaveDe, normalizarChave, registroSintetizado, type RegistroLinhas } from './linhas';
 import { registroDeLinhas, slugPuroDoPedido, urlDeControleDoPedido } from './paths';
 import { canonicalSlug, matchGrupo, type GroupRef } from './resolve-grupo';
 import { slugify } from './slug';
@@ -103,12 +103,37 @@ export async function dsContacts(): Promise<Contacts> {
   };
 }
 
+/**
+   * Registro de linhas do painel (multi-linha, fatia 10): local lê o arquivo;
+   * remoto busca /api/linhas. Sem ela confiável, cai para a principal
+   * sintetizada (1 linha) — nunca quebra a tool por causa do registro.
+   */
+export async function dsLinhas(): Promise<RegistroLinhas> {
+  if (mcpRemote()) {
+    try {
+      const d = await cloudJson<{ linhas: RegistroLinhas['linhas'] }>('/api/linhas');
+      if (Array.isArray(d.linhas) && d.linhas.length) return { versao: 1, linhas: d.linhas };
+    } catch {
+      /* cai para o sintetizado abaixo */
+    }
+    return registroSintetizado();
+  }
+  return registroDeLinhas();
+}
+
+/** Contatos (só sidecar) de UMA linha: o mapa LID↔telefone é por conta. Remoto: funde tudo (sem sidecar por linha na rota). */
+export async function dsContactsDaLinha(linha: string): Promise<Contacts> {
+  if (mcpRemote()) return dsContacts();
+  const s = await readContactSidecar(linha);
+  return { names: s.names, ownIds: new Set(), teamIds: new Set(), phones: s.phones, lids: s.lids, hasSidecar: s.hasSidecar };
+}
+
 export async function dsGroupsConfig(linha?: string): Promise<GroupEntry[]> {
   if (!mcpRemote()) return readGroupsConfig(linha);
-  // No remoto, a fonte é o /api/groups (config real): o `id` é o JID @g.us — o
+  // No remoto, a fonte é o /api/groups (config real; `?linha=` quando pedida): o `id` é o JID @g.us — o
   // responder usa esse id como DESTINO do envio, então slug no lugar quebra o
   // envio (Baileys não conhece slug). O matchGrupo casa slug slugificando o name.
-  return cloudJson<GroupEntry[]>('/api/groups');
+  return cloudJson<GroupEntry[]>(linha ? `/api/groups?linha=${encodeURIComponent(linha)}` : '/api/groups');
 }
 
 export async function dsAgentSeen(): Promise<Record<string, string>> {
