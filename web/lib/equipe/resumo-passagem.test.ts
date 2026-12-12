@@ -3,12 +3,23 @@ import {
   erroDelegacaoSemResumo,
   montarResumoPassagem,
   MSG_DELEGAR_SEM_RESUMO,
+  passagemVisivelPara,
   resumoEfetivoDelegacao,
   resumoRoundRobin,
   textoNotaDelegacao,
   textoNotificacaoDelegacao,
   ultimaPerguntaSemResposta,
 } from './resumo-passagem';
+
+describe('passagemVisivelPara', () => {
+  it('só quem recebeu vê o card; sem eu/sem para, mantém o comportamento atual', () => {
+    expect(passagemVisivelPara({ para: 'bia' }, 'bia')).toBe(true);
+    expect(passagemVisivelPara({ para: 'bia' }, 'ana')).toBe(false);
+    expect(passagemVisivelPara({ para: '@dono' }, '@dono')).toBe(true);
+    expect(passagemVisivelPara({ para: null }, 'ana')).toBe(true);
+    expect(passagemVisivelPara({ para: 'bia' }, undefined)).toBe(true);
+  });
+});
 
 describe('montarResumoPassagem', () => {
   it('monta até 3 linhas com veículo estruturado, resumo salvo e pendente', () => {

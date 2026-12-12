@@ -115,6 +115,7 @@ export function PainelCliente({
   onSalvo,
   pedidoResumo = 0,
   copilotoLiberado = false,
+  eu,
 }: {
   dados: Dados;
   /** Aberto ao lado da conversa (telas largas). */
@@ -130,6 +131,8 @@ export function PainelCliente({
   pedidoResumo?: number;
   /** Copiloto liberado para o atendente (quando dono é null). */
   copilotoLiberado?: boolean;
+  /** Login de quem olha (para o card da passagem aparecer só para quem recebeu). */
+  eu?: string;
 }) {
   const dono = dados.dono;
   const ref = useRef<HTMLElement>(null);
@@ -261,7 +264,7 @@ export function PainelCliente({
 
       <ContextoCard dados={dados} onEtiquetas={onSalvo} />
 
-      <CardPassagem slug={dados.slug} />
+      <CardPassagem slug={dados.slug} eu={eu} />
       <Secao
         id="veiculo"
         titulo="Veículo"

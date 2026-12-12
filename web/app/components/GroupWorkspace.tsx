@@ -617,6 +617,7 @@ export function GroupWorkspace({
         onSalvo={() => router.refresh()}
         pedidoResumo={pedidoResumo}
         copilotoLiberado={copilotoLiberado}
+        eu={atribuicao.eu}
       />
     </div>
   );
