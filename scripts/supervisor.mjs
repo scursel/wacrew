@@ -5,8 +5,8 @@
  * repassa sinais, observa o registro e sobe/para coletores de linha
  * criada/desativada. Um container só, sem dependências novas.
  *
- * Ainda NÃO ligado ao entrypoint/Dockerfile/compose (outra frente está
- * neles) — ver o relatório impl-l5.md para a mudança de wiring de 2-3 linhas.
+ * Ligado ao entrypoint/Dockerfile/compose/package.json (start:cloud):
+ * é o processo que o container sobe; sob tini (PID 1) recolhe os netos.
  *
  * Comandos (injetáveis para teste):
  *   COLLECTOR_CMD  default "node dist/index.js"

@@ -17,6 +17,7 @@
 // Primeiro de todos: fixa WAC_DATA_DIR e carrega o .env antes de `../lib/paths` avaliar.
 import "./env";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -27,29 +28,57 @@ import { z } from "zod";
 // Imports do painel entram por caminho RELATIVO, nunca pelo alias "@/": este
 // arquivo roda sob tsx (fora do Next), que não resolve os paths do tsconfig —
 // o alias passa no tsc e no next build e só quebra na hora de subir o MCP.
-import { comConta, contaAtiva, contas } from "../lib/contas";
+import { comConta, contaAtiva, contas, erroDeContas } from "../lib/contas";
 import { casaMensagemBusca, normalizarBusca } from "../lib/busca";
 import { ErroAntiFlood } from "../lib/anti-flood-feedback";
 import { compact } from "../lib/context";
+import { dataIsoUtc } from "../lib/data-iso";
 import { type MessageView } from "../lib/data";
 import { ensureLocalMedia } from "../lib/cloud-media";
 import { extractDocumentText } from "../lib/documents";
+import { cloudEnabled, mcpRemote } from "../lib/cloud";
+import { resolverConversa } from "../lib/equipe/resolver";
+import { notaModoLocal } from "../lib/modo-local";
 import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
+import { ehCaminhoAbsoluto } from "../lib/caminho-midia";
 import { marcarRajadas } from "../lib/rajada";
 import { alvoDaReacao, pastaDoChat } from "../lib/reagir-alvo";
-import { canonicalSlug, matchGrupo } from "../lib/resolve-grupo";
+import { canonicalSlug, matchGrupo, slugDoChat } from "../lib/resolve-grupo";
 import { slugify } from "../lib/slug";
 import { skillDeVoz } from "../lib/skill-voz";
 import { filtrarContatos } from "../lib/contatos-filtro";
+import { filtrarGrupos } from "../lib/grupos-filtro";
 import { fundirMensagens, slugsIrmaosDeDm } from "../lib/dm-irmaos";
 import { mediaPathPorId, transcribe, transcribeBatch } from "../lib/transcribe";
 import { assistirVideo } from "../lib/assistir-video";
+import { continuacaoDoRecorte, recortarMensagens } from "../lib/recorte-mensagens";
 import { anotarSaude, lerAvisosDeSaude } from "../lib/saude-ia";
-import { ultimaMidiaPath } from "../lib/ultima-midia";
+import { conteudoDeMidia, escolherMidia } from "../lib/ultima-midia";
 import { selectNew } from "../lib/novidades";
 import { baselineDoChat, carregarBaselinePadrao, contextoDeEscrita, type ContextoEscrita } from "../lib/estilo/contexto";
 import { resumirEstilo } from "../lib/estilo/resumo";
 import { revisar, type Revisao } from "../lib/estilo/revisar";
+// Recorte local do estado de triagem para um chat (cbb1676 do upstream, sem tocar
+// web/lib/triage.ts nesta frente): cada chave Record<slug, T> vira só o valor do slug
+// (ausente = null); sinaisIgnorados ("slug|tipo") vira { tipo: ISO } do chat.
+function triagemDoGrupo(state: Record<string, unknown>, slug: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [chave, valor] of Object.entries(state)) {
+    if (chave === "sinaisIgnorados" && valor && typeof valor === "object") {
+      const sinais: Record<string, string> = {};
+      const prefixo = `${slug}|`;
+      for (const [k, ts] of Object.entries(valor as Record<string, string>)) {
+        if (k.startsWith(prefixo)) sinais[k.slice(prefixo.length)] = ts;
+      }
+      out[chave] = Object.keys(sinais).length > 0 ? sinais : null;
+    } else if (valor && typeof valor === "object") {
+      out[chave] = Object.hasOwn(valor, slug) ? (valor as Record<string, unknown>)[slug] : null;
+    } else {
+      out[chave] = valor ?? null;
+    }
+  }
+  return out;
+}
 import { INSTRUCAO_PRIMEIRA_PESSOA, travaAutonoma, travaQueBloqueia, type Trava } from "../lib/estilo/identidade";
 import { horaBrt, instrucaoDeSaudacao, saudacaoDoHorario, saudacaoNaEntrega } from "../lib/estilo/saudacao";
 import { escolherCandidato } from "../lib/estilo/escolher";
@@ -86,9 +115,11 @@ import {
   dsAgendaCriar,
   dsAgendaEditar,
   dsAgendaEstado,
-  dsAgendaEventos } from "../lib/data-source";
+  dsAgendaEventos,
+  caminhoEnvioMidia } from "../lib/data-source";
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
+import { mensagensDoDiaBrt, validarDataDia } from "../lib/resumo-dia";
 import { numberFromJid, roleOf, sendableDmJid } from "../lib/contacts";
 import { explicarSinal } from "../lib/dashboard";
 
@@ -274,16 +305,29 @@ function pendingMedia(msgs: MessageView[]): string[] {
  * a última mídia do grupo entre `tipos` (quando `ultima` ou nenhum path foi
  * dado). Devolve {path} ou {erro} pra a tool falhar com mensagem clara.
  */
+/** Resolve o `grupo` que o agente passou (slug, nome, jid ou nome novo de renomeado) pro slug estável. */
+async function slugDeChat(grupo: string): Promise<{ slug: string; nota_slug?: string }> {
+  return slugDoChat(grupo, await dsGroupsConfig());
+}
+
 async function resolverMidia(
   grupo: string,
   mediaPath: string | undefined,
   tipos: readonly string[],
-): Promise<{ path: string } | { erro: string }> {
-  if (mediaPath) return { path: mediaPath };
-  const ultima = ultimaMidiaPath((await mensagensDaConversa(grupo)).msgs, tipos);
-  return ultima
-    ? { path: ultima }
-    : { erro: `nenhuma mídia (${tipos.join("/")}) encontrada em "${grupo}"` };
+): Promise<{ path: string; msg: MessageView | null } | { erro: string }> {
+  if (mediaPath) {
+    // Com path explícito a leitura só enriquece id/hora: se falhar, segue sem eles, mas avisa no stderr.
+    let msgs: MessageView[] = [];
+    try {
+      msgs = (await mensagensDaConversa(grupo)).msgs;
+    } catch (e) {
+      process.stderr.write(`[whatsapp-mcp] sem id/hora da mídia em "${grupo}": ${e instanceof Error ? e.message : e}\n`);
+    }
+    return escolherMidia(msgs, mediaPath, tipos) ?? { erro: `mídia "${mediaPath}" inválida` };
+  }
+  // Sem path, a leitura é a própria busca: se falhar, o erro real sobe.
+  const r = escolherMidia((await mensagensDaConversa(grupo)).msgs, undefined, tipos);
+  return r ?? { erro: `nenhuma mídia (${tipos.join("/")}) encontrada em "${grupo}"` };
 }
 
 /**
@@ -299,47 +343,35 @@ const CONTAS = contas();
 const INSTRUCTIONS_BASE = [
   "Coletor de WhatsApp: ler histórico, acompanhar chats e responder por eles.",
   "",
-  "ANTES DE ESCREVER QUALQUER MENSAGEM que vá pro WhatsApp (responder,",
-  "responder_midia, editar_mensagem), CARREGUE a skill de voz do operador (tool",
+  "ANTES DE ESCREVER mensagem pro WhatsApp (responder, responder_midia, editar_mensagem),",
   VOZ.preenchida
-    ? `Skill): \`${VOZ.nome}\`.`
-    : "Skill): `voz-do-operador`, ou a versão já preenchida que existir nesta máquina.",
-  "Ela define a grafia, o registro e a camada de venda do operador, medidos no texto",
-  "real dele. Escrever sem ela produz mensagem com cara de IA — que é exatamente o",
-  "que o operador não quer que o cliente receba. Se ainda estiver com placeholders,",
-  "ou não existir aqui, siga com cuidado normal e avise o operador.",
+    ? `CARREGUE a skill de voz do operador (tool Skill): \`${VOZ.nome}\`.`
+    : "CARREGUE a skill de voz do operador (`voz-do-operador` ou a versão preenchida).",
+  "Ela define grafia e registro dele; sem ela a msg sai com cara de IA. Se ainda tiver",
+  "placeholders ou não existir, siga com cuidado normal e avise o operador.",
+  "Depois, `comunicacao-cliente` (conduta). Nunca `humanizer` em balão de conversa.",
   "",
-  "Depois dela, `comunicacao-cliente` (conduta: o que responder, modos, erro sem se",
-  "rebaixar, urgencia). Nunca `humanizer` em balão de conversa.",
+  "ANTES DE REDIGIR: preparar_resposta(grupo) mostra o que a conta já usou no chat e o",
+  "que o cliente deixou em aberto. O responder revisa o texto e recusa repetição, culpa",
+  "ou desculpa repetida, dizendo o que trocar; mande 2-3 `candidatos` e o código escolhe.",
   "",
-  "ANTES DE REDIGIR: preparar_resposta(grupo) — devolve o que a conta já usou nas",
-  "últimas msgs do chat e o que o cliente deixou em aberto. O responder REVISA o",
-  "texto (repetição, dois-pontos, culpa, desculpa) e RECUSA o que estourar, com o",
-  "que trocar; mande 2-3 `candidatos` e o código escolhe o que menos destoa.",
+  "MODO POR CHAT (estado_triagem / definir_modo): em 'confirmar' (default) MOSTRE o texto",
+  "e espere o OK do operador antes de enviar. É convenção, não trava: não burle.",
   "",
-  "MODO POR CHAT: cada chat tem um modo (estado_triagem / definir_modo). No modo",
-  "'confirmar' (o default) MOSTRE o texto e espere o OK do operador antes de chamar",
-  "as tools de envio. Convenção respeitada, não trava de código — não burle.",
-  "",
-  "REGISTRE ENTREGAS: ao concluir uma funcionalidade pra cliente, chame",
-  "registrar_feature(grupo, nome, ref).",
-  "",
-  "ENTREGA: responder devolve um TICKET na hora; a mensagem sai depois, com latência",
-  "humana (segundos numa conversa ativa, minutos a horas numa fria). status_envio",
-  "acompanha; cancelar_envio cancela agendado ou em andamento — se o operador disser",
-  "'cancela', chame NA HORA, sem confirmar. Se o plantão avisar 'Entrega interrompida',",
-  "releia o chat e responda de novo. `urgencia: 'agora'` só quando o cliente espera um",
-  "ok. Depois de cancelar ou interromper, ler_mensagens antes de reenviar.",
-  "Passe `tempo_humano_s` (quanto uma pessoa levaria pra chegar a essa resposta): o",
-  "código atrasa só a entrega, uma fração disso, e já soma o tempo de assistir a mídia.",
+"ENTREGA: responder devolve um TICKET; a msg sai depois, com latência humana. status_envio",
+  "acompanha; cancelar_envio cancela (se o operador disser 'cancela', chame NA HORA).",
+  "'Entrega interrompida' no plantão: releia o chat e responda de novo. Em grupo, só quem a",
+  "resposta atende interrompe (o citado em `citar`, ou o último cliente que falou). `urgencia: 'agora'`",
+  "só quando o cliente espera um ok. Depois de cancelar ou interromper, ler_mensagens antes.",
+  "Passe `tempo_humano_s` (quanto uma pessoa levaria): o código atrasa só uma fração disso.",
 ].join("\n");
 
 const INSTRUCTIONS =
   CONTAS.length > 1
     ? [
-        `CONTAS: este servidor fala com ${CONTAS.length} WhatsApps (${CONTAS.map((c) => c.nome).join(", ")}).`,
-        `Toda ferramenta aceita \`conta\`; sem ela, vale "${CONTAS[0].nome}". Slugs e chats são de cada`,
-        "conta: leia, responda e acompanhe sempre na mesma conta em que o chat está.",
+        `CONTAS: ${CONTAS.length} WhatsApps (${CONTAS.map((c) => c.nome).join(", ")}). Toda ferramenta`,
+        `aceita \`conta\` (padrão "${CONTAS[0].nome}"). Slugs e chats são de cada conta: responda na`,
+        "conta em que o chat está.",
         "",
         INSTRUCTIONS_BASE,
       ].join("\n")
@@ -381,8 +413,122 @@ if (CONTAS.length > 1) {
       const { conta, ...resto } = (args ?? {}) as Record<string, unknown> & { conta?: string };
       return comConta(conta, () => handler(resto, extra));
     };
-    return original(nome, { ...config, inputSchema }, comContaHandler);
+return original(nome, { ...config, inputSchema }, comContaHandler);
   };
+}
+
+/**
+ * Registro único das ferramentas: todo registro ganha `title` legível e
+ * annotations honestas (leitura pura, destrutivo, idempotente) para o cliente
+ * MCP mostrar nome amigável e não repetir chamadas sem querer.
+ */
+const TITULOS_TOOL: Record<string, string> = {
+  listar_grupos: "Listar conversas",
+  ler_mensagens: "Ler mensagens",
+  buscar: "Buscar nas mensagens",
+  transcrever: "Transcrever áudio",
+  resumo_do_dia: "Resumo do dia",
+  ver_imagem: "Ver imagem",
+  ver_video: "Ver vídeo",
+  assistir_video: "Assistir vídeo",
+  ler_documento: "Ler documento",
+  listar_contatos: "Listar contatos",
+  preparar_resposta: "Preparar resposta",
+  revisar_texto: "Revisar texto",
+  responder: "Responder no WhatsApp",
+  responder_midia: "Enviar mídia",
+  cancelar_envio: "Cancelar envio",
+  liberar_anti_flood: "Liberar envio bloqueado",
+  status_envio: "Status do envio",
+  editar_mensagem: "Editar mensagem enviada",
+  reagir: "Reagir a mensagem",
+  editar_perfil: "Editar perfil",
+  marcar_resolvido: "Marcar como resolvida",
+  silenciar_grupo: "Silenciar conversa",
+  anotar: "Anotar na conversa",
+  ler_notas: "Ler anotações",
+  alertar_chat: "Avisar de mensagem nova",
+  definir_modo: "Definir modo de envio",
+  novidades: "Novidades desde a última leitura",
+  etiquetar: "Etiquetar conversa",
+  caixa_de_entrada: "Caixa de entrada",
+  estado_triagem: "Estado da triagem",
+  agenda_ver: "Ver agenda",
+  agenda_marcar: "Marcar na agenda",
+  agenda_editar: "Editar evento",
+  agenda_apagar: "Apagar evento",
+  gerar_voz: "Gerar áudio",
+};
+
+/** Ferramentas que só leem: chamá-las de novo não muda o estado de ninguém. */
+const TOOLS_LEITURA = new Set([
+  "listar_grupos",
+  "ler_mensagens",
+  "buscar",
+  "resumo_do_dia",
+  "ver_imagem",
+  "ver_video",
+  "assistir_video",
+  "ler_documento",
+  "listar_contatos",
+  "preparar_resposta",
+  "revisar_texto",
+  "status_envio",
+  "ler_notas",
+  "novidades",
+  "caixa_de_entrada",
+  "estado_triagem",
+  "agenda_ver",
+]);
+
+/** Repetir a chamada com os mesmos argumentos chega ao mesmo estado final. */
+const TOOLS_IDEMPOTENTES = new Set([
+  "definir_modo",
+  "marcar_resolvido",
+  "reagir",
+  "alertar_chat",
+  "etiquetar",
+  "silenciar_grupo",
+  "liberar_anti_flood",
+  "transcrever",
+]);
+
+/** Apagam ou desfazem algo já feito: o cliente deve pedir confirmação. */
+const TOOLS_DESTRUTIVAS = new Set(["agenda_apagar", "cancelar_envio", "editar_mensagem"]);
+
+// biome-ignore lint/suspicious/noExplicitAny: wrapper único; a inferência fina por tool fica no SDK dentro dele
+function registrarTool(
+  nome: string,
+  config: { title?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown> },
+  // biome-ignore lint/suspicious/noExplicitAny: idem
+  handler: (args: any, extra: any) => any,
+) {
+return server.registerTool(
+    nome,
+    {
+      ...config,
+      title: config.title ?? TITULOS_TOOL[nome] ?? nome,
+      annotations: {
+        ...(TOOLS_LEITURA.has(nome) ? { readOnlyHint: true } : {}),
+        ...(TOOLS_IDEMPOTENTES.has(nome) ? { idempotentHint: true } : {}),
+        ...(TOOLS_DESTRUTIVAS.has(nome) ? { destructiveHint: true } : {}),
+        ...config.annotations,
+      },
+    } as never,
+    // Configuração de contas inválida: a tool falha nomeando a causa (WAC_CLOUD_URL/
+    // WAC_CONTAS) em vez de concluir que a linha não tem conversas. Sem configuração
+    // nenhuma, erroDeContas() é null e nada muda (modo local puro segue funcionando).
+    (async (args: unknown, extra: unknown) => {
+      const erro = erroDeContas();
+      if (erro) {
+        return fail(
+          `configuração de contas inválida: ${erro}. Corrija WAC_CLOUD_URL/WAC_CONTAS — ` +
+            `não é que a linha não tenha conversas, a configuração está errada.`,
+        );
+      }
+      return handler(args as never, extra);
+    }) as never,
+  );
 }
 
 function text(value: unknown) {
@@ -419,42 +565,64 @@ function ok(fields: Record<string, unknown>, msg: string) {
   return text({ ok: true, ...fields, msg });
 }
 
-server.registerTool(
+registrarTool(
   "listar_grupos",
   {
     description:
-      "Lista todos os chats coletados, grupos e DMs (slug, nome, nº de mensagens, data da última), mais os grupos monitorados " +
-      "e os renomeados. Comece por aqui: o slug é o identificador que as outras ferramentas pedem. Pra achar uma pessoa por " +
-      "nome ou número, use 'listar_contatos'.",
-    inputSchema: {},
+      "Lista os chats coletados, grupos e DMs (slug, nome, nº de mensagens, data da última), mais os grupos monitorados " +
+      "e os renomeados. Comece por aqui: o slug é o identificador que as outras ferramentas pedem. A conta pode ter " +
+      "milhares de chats: passe `busca` (pedaço do nome ou do slug) e/ou `limite` (default 100). A resposta traz `total`, " +
+      "`mostrados` e `truncado`. Pra achar uma pessoa por nome ou número, use 'listar_contatos'.",
+    inputSchema: {
+      busca: z
+        .string()
+        .optional()
+        .describe("pedaço do nome ou do slug do chat; ignora acento e caixa (ex.: 'familia acao')"),
+      limite: z.number().int().positive().max(500).optional().describe("máximo de chats (default 100)"),
+    },
   },
-  async () => {
-    const grupos = await dsListGroups();
-    const config = await dsGroupsConfig();
-    // Grupo renomeado: o nome atual não bate mais com o slug do diretório.
-    // Avisa pro agente continuar usando o slug estável (o histórico está lá).
-    const renomeados = config
-      .filter((g) => g.slug && slugify(g.name) !== g.slug)
-      .map((g) => ({ slug: g.slug, nome_atual: g.name }));
-    return text({
-      grupos,
-      monitorados: config.filter((g) => g.watch).map((g) => g.name),
-      ...(renomeados.length
-        ? { renomeados, nota: "grupos renomeados: use o `slug` (estável); o nome mudou mas o histórico segue no mesmo diretório" }
-        : {}),
-    });
+async ({ busca, limite }) => {
+    try {
+      const grupos = await dsListGroups();
+      const config = await dsGroupsConfig();
+      const filtrados = filtrarGrupos(grupos, busca, limite ?? 100);
+      // Grupo renomeado: o nome atual não bate mais com o slug do diretório.
+      // Avisa pro agente continuar usando o slug estável (o histórico está lá).
+      const renomeados = config
+        .filter((g) => g.slug && slugify(g.name) !== g.slug)
+        .map((g) => ({ slug: g.slug, nome_atual: g.name }));
+const notaLocal = notaModoLocal({ nuvemConfigurada: cloudEnabled(), chats: grupos.length, dataDir: DATA_DIR });
+      const notas = [
+        ...(filtrados.truncado ? ["lista truncada: passe `busca` ou aumente `limite` pra ver o resto"] : []),
+        ...(renomeados.length ? ["grupos renomeados: use o `slug` (estável); o nome mudou mas o histórico segue no mesmo diretório"] : []),
+        ...(notaLocal ? [notaLocal] : []),
+      ];
+      return text({
+        total: filtrados.total,
+        mostrados: filtrados.mostrados.length,
+        ...(filtrados.truncado ? { truncado: true } : {}),
+        grupos: filtrados.mostrados,
+        monitorados: config.filter((g) => g.watch).map((g) => g.name),
+        ...(renomeados.length ? { renomeados } : {}),
+        ...(notas.length ? { nota: notas.join(" ") } : {}),
+      });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "falha ao listar grupos");
+    }
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_mensagens",
   {
     description:
       "Lê o histórico de UM chat, grupo ou DM (texto + transcrições já feitas). Pra 'quem está esperando' em todos os chats use " +
       "'caixa_de_entrada'; o que chegou desde a última checagem nos chats com alerta, 'novidades'; um dia inteiro pra resumir, " +
-      "'resumo_do_dia'; achar um termo, 'buscar'. Filtra por data inicial e limita " +
-      "a quantidade. Default: as 50 mais recentes (passe 'limite' maior, ou 'desde', pra ir além) — " +
-      "evita despejar o grupo inteiro quando você só quer o contexto recente. " +
+      "'resumo_do_dia'; achar um termo, 'buscar'. Default: as 50 mais recentes (passe 'limite' maior pra ir além) — " +
+      "evita despejar o grupo inteiro quando você só quer o contexto recente. Com 'desde': as 'limite' primeiras " +
+      "a partir dessa data, em ordem cronológica (desde=X, limite=N = as N msgs em/após X, podendo passar de N pra não cortar " +
+      "msgs com o mesmo horário; pra ler em volta de um " +
+      "resultado de 'buscar', use desde = o timestamp dele). Se truncar, o retorno traz `truncado` e `nota` com como continuar. " +
       "Cada msg traz `timestamp` (UTC) e `hora_brt` (hora de Brasília já convertida) — use a hora_brt " +
       "pra falar de horário com o operador, NÃO leia o UTC como se fosse local. Mídia com texto junto traz " +
       "esse texto em `legenda` (descreve a mídia), não em `texto` (que é msg de texto solta) — assim você " +
@@ -468,35 +636,34 @@ server.registerTool(
           "slug do grupo (de listar_grupos) OU de uma DM: `dm-<55DDDnúmero>` (o número que você já tem, " +
             "só dígitos) ou o jid. Telefone e LID da mesma pessoa são fundidos na leitura.",
         ),
-      desde: z.string().optional().describe("ISO date/datetime; só mensagens a partir daí"),
+      desde: z.string().optional().describe("ISO date/datetime; só mensagens a partir daí (inclusive)"),
       limite: z
         .number()
         .int()
         .positive()
         .optional()
-        .describe("máximo de mensagens (mais recentes); default 50 quando 'desde' também é ausente"),
+        .describe(
+          "máximo de mensagens. Sem 'desde': as mais recentes (default 50). Com 'desde': as primeiras a partir dele, em ordem cronológica",
+        ),
     },
   },
   async ({ grupo, desde, limite }) => {
     try {
+      const desdeIso = desde === undefined ? undefined : dataIsoUtc(desde);
+      if (desde !== undefined && desdeIso === null) return fail("desde precisa ser uma data ISO");
       // Canonicaliza: se o agente passou nome/jid/slug-do-nome-novo de um grupo
       // renomeado, lê do diretório estável em vez de falhar num dir vazio.
-      const match = matchGrupo(grupo, await dsGroupsConfig());
-      const slug = match ? canonicalSlug(match) : grupo;
-      const notaRename =
-        slug !== grupo ? { nota_slug: `lendo "${slug}" (slug estável de "${grupo}")` } : {};
+      const { slug, nota_slug } = await slugDeChat(grupo);
+      const notaRename = nota_slug ? { nota_slug } : {};
       const conversa = await mensagensDaConversa(slug);
-      let msgs = conversa.msgs;
-      const totalGrupo = msgs.length;
+      const totalGrupo = conversa.msgs.length;
       const notaFusao =
         conversa.slugs.length > 1
           ? { nota_fusao: `DM lida de ${conversa.slugs.length} slugs da mesma pessoa: ${conversa.slugs.join(", ")}` }
           : {};
-      if (desde) msgs = msgs.filter((m) => m.timestamp >= desde);
-      // Default de 50 só quando nenhum filtro foi dado — senão respeita o que o
-      // agente pediu (desde sem limite traz tudo do período; limite explícito manda).
-      const teto = limite ?? (desde ? undefined : 50);
-      if (teto) msgs = msgs.slice(-teto);
+      // Sem filtro: últimas 50. Com desde: as `limite` primeiras a partir de desde.
+      const recorte = recortarMensagens(conversa.msgs, { desde: desdeIso ?? undefined, limite });
+      const msgs = recorte.msgs;
       const c = await contacts();
       ultimaLeitura.set(slug, Date.now());
       return text({
@@ -504,9 +671,7 @@ server.registerTool(
         ...notaRename,
         ...notaFusao,
         total: msgs.length,
-        ...(msgs.length < totalGrupo && !desde && !limite
-          ? { nota: `mostrando as ${msgs.length} mais recentes de ${totalGrupo}; passe limite/desde p/ mais` }
-          : {}),
+        ...continuacaoDoRecorte(recorte, { desde: desdeIso ?? undefined, totalGrupo }),
         // marcarRajadas agrupa msgs coladas do mesmo remetente (vídeo+texto+áudio
         // numa tacada só ganham o mesmo `rajada` — a IA não mistura assuntos).
         mensagens: marcarRajadas(msgs.map((m) => compact(m, c))),
@@ -517,13 +682,15 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "buscar",
   {
     description:
       "Busca um texto nas mensagens e transcrições (case and accent insensitive). Sem 'grupo', procura em todos. Retorna os trechos " +
       "que casam (mais recentes primeiro), limitado a 'limite' (default 50) pra não estourar — se " +
-      "truncar, o retorno avisa em 'truncado'. Pra ler a conversa em volta de um resultado, use 'ler_mensagens' com 'desde'.",
+      "truncar, o retorno avisa em 'truncado'. Pra ler a conversa a partir de um resultado, use 'ler_mensagens' com " +
+      "'desde' = o timestamp do resultado e 'limite' (devolve as msgs dali pra frente, em ordem cronológica, " +
+      "começando pelo resultado).",
     inputSchema: {
       texto: z
         .string()
@@ -546,10 +713,11 @@ server.registerTool(
       if (!alvo) return fail("termo de busca não pode ser vazio");
       const teto = limite ?? 50;
       const c = await contacts();
-      const slugs = grupo ? [grupo] : (await dsListGroups()).map((g) => g.slug);
+      const resolvido = grupo ? await slugDeChat(grupo) : undefined;
+      const slugs = resolvido ? [resolvido.slug] : (await dsListGroups()).map((g) => g.slug);
       const hits: Array<{ grupo: string; ts: string } & ReturnType<typeof compact>> = [];
       for (const slug of slugs) {
-        const msgs = grupo ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
+        const msgs = resolvido ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
         for (const m of msgs) {
           if (casaMensagemBusca(m, alvo)) hits.push({ grupo: slug, ts: m.timestamp, ...compact(m, c) });
         }
@@ -560,6 +728,7 @@ server.registerTool(
       const resultados = hits.slice(0, teto).map(({ ts: _ts, ...r }) => r);
       return text({
         termo: texto,
+        ...(resolvido?.nota_slug ? { nota_slug: resolvido.nota_slug } : {}),
         encontrados: total,
         resultados,
         ...(total > teto ? { truncado: `mostrando ${teto} de ${total}; refine o termo ou passe limite` } : {}),
@@ -570,7 +739,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "transcrever",
   {
     description:
@@ -593,21 +762,36 @@ server.registerTool(
         .describe("id da mensagem (campo 'id' de ler_mensagens) de UMA mídia — alternativa ao mediaPath"),
     },
   },
-  async ({ grupo, mediaPath, id }) => {
+  async ({ grupo: grupoPedido, mediaPath, id }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+      const nota = nota_slug ? { nota_slug } : {};
       if (!mediaPath && id) {
         const r = mediaPathPorId((await mensagensDaConversa(grupo)).msgs, id);
         if (!r.ok) return fail(r.motivo);
         mediaPath = r.mediaPath;
       }
-      if (mediaPath) return text(await transcribe(grupo, mediaPath));
+      if (mediaPath) {
+        const t = await transcribe(grupo, mediaPath);
+        return nota_slug
+          ? { content: [{ type: "text" as const, text: t }, { type: "text" as const, text: nota_slug }] }
+          : text(t);
+      }
       // Sem mediaPath: lote dos pendentes LOCAIS, com teto (absorve o antigo
       // transcrever_lote). Pula os que só estão na nuvem e limita por chamada pra
       // não pendurar a chamada baixando/transcrevendo dezenas em série.
       const pend = pendingMedia((await mensagensDaConversa(grupo)).msgs);
-      if (!pend.length) return text("Nenhum áudio/vídeo pendente de transcrição.");
+      if (!pend.length)
+        return text({
+          ...nota,
+          pendentes: 0,
+          transcritos: 0,
+          textos: [],
+          nota: "Nenhum áudio/vídeo pendente de transcrição.",
+        });
       const { textos, restantes, emCache } = await transcribeBatch(grupo, pend);
       return text({
+        ...nota,
         pendentes: pend.length,
         transcritos: textos.length,
         textos: textos.map(([midia, texto]) => ({ midia, texto })),
@@ -624,21 +808,22 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "resumo_do_dia",
   {
     description:
       "Devolve TODAS as mensagens de um chat num dia (texto + transcrições, transcrevendo os áudios que faltam) pra você resumir. " +
-      "Default: hoje (data em UTC). Pras mensagens recentes sem recorte por dia, use 'ler_mensagens'.",
+      "Default: hoje (data em Brasília). Pras mensagens recentes sem recorte por dia, use 'ler_mensagens'.",
     inputSchema: {
       grupo: z.string().describe("slug do grupo"),
       data: z.string().optional().describe("YYYY-MM-DD; default = hoje"),
     },
   },
-  async ({ grupo, data }) => {
+  async ({ grupo: grupoPedido, data }) => {
     try {
-      const dia = data ?? new Date().toISOString().slice(0, 10);
-      let msgs = (await mensagensDaConversa(grupo)).msgs.filter((m) => m.timestamp.startsWith(dia));
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+      const dia = data === undefined ? diaBrt(Date.now()) : validarDataDia(data);
+      let msgs = mensagensDoDiaBrt((await mensagensDaConversa(grupo)).msgs, dia);
       // Transcreve os áudios/vídeos LOCAIS do dia que faltam (modelo morno, com
       // teto — não pendura a chamada nos que só estão na nuvem nem em lotes grandes).
       const pend = pendingMedia(msgs);
@@ -646,11 +831,12 @@ server.registerTool(
       if (pend.length) {
         const r = await transcribeBatch(grupo, pend);
         restantes = r.restantes;
-        msgs = (await mensagensDaConversa(grupo)).msgs.filter((m) => m.timestamp.startsWith(dia));
+        msgs = mensagensDoDiaBrt((await mensagensDaConversa(grupo)).msgs, dia);
       }
       const c = await contacts();
       return text({
-        grupo,
+        grupo: grupoPedido,
+        ...(nota_slug ? { nota_slug } : {}),
         dia,
         ...(restantes > 0
           ? { faltam_transcrever: restantes, nota: "rode resumo_do_dia de novo pra transcrever mais" }
@@ -672,7 +858,7 @@ const IMAGE_MIME: Record<string, string> = {
   ".gif": "image/gif",
 };
 
-server.registerTool(
+registrarTool(
   "ver_imagem",
   {
     description:
@@ -686,13 +872,20 @@ server.registerTool(
         .describe("mediaPath da mensagem (campo 'midia'); ausente = última imagem/figurinha do grupo"),
     },
   },
-  async ({ grupo, mediaPath }) => {
+  async ({ grupo: grupoPedido, mediaPath }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["image", "sticker"]);
       if ("erro" in r) return fail(r.erro);
       const buf = await readFile(await ensureLocalMedia(r.path));
       const mimeType = IMAGE_MIME[extname(r.path).toLowerCase()] ?? "image/jpeg";
-      return { content: [{ type: "image" as const, data: buf.toString("base64"), mimeType }] };
+      return {
+        content: conteudoDeMidia(
+          [{ type: "image" as const, data: buf.toString("base64"), mimeType }],
+          r,
+          nota_slug,
+        ),
+      };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler imagem");
     }
@@ -749,7 +942,7 @@ async function sampleVideoFrames(absPath: string, count: number): Promise<string
   }
 }
 
-server.registerTool(
+registrarTool(
   "ver_video",
   {
     description:
@@ -772,14 +965,19 @@ server.registerTool(
         .describe("nº de frames a amostrar (default 3)"),
     },
   },
-  async ({ grupo, mediaPath, frames }) => {
+  async ({ grupo: grupoPedido, mediaPath, frames }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["video", "gif"]);
       if ("erro" in r) return fail(r.erro);
       const imgs = await sampleVideoFrames(await ensureLocalMedia(r.path), frames ?? 3);
       if (!imgs.length) return fail("não consegui extrair frames (ffmpeg disponível?)");
       return {
-        content: imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+        content: conteudoDeMidia(
+          imgs.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+          r,
+          nota_slug,
+        ),
       };
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler vídeo");
@@ -787,7 +985,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "assistir_video",
   {
     description:
@@ -806,14 +1004,16 @@ server.registerTool(
       pergunta: z.string().optional().describe("o que você quer saber do vídeo; ausente = descrição completa"),
     },
   },
-  async ({ grupo, id, mediaPath, url, pergunta }) => {
+  async ({ grupo: grupoPedido, id, mediaPath, url, pergunta }) => {
     try {
       if (url) {
         const r = await assistirVideo({ url: url.trim(), pergunta });
         await anotarSaude("video", null);
         return text({ fonte: r.fonte, url, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
       }
-      if (!grupo) return fail("passe `grupo` (vídeo do chat) ou `url` (link de vídeo)");
+      if (!grupoPedido) return fail("passe `grupo` (vídeo do chat) ou `url` (link de vídeo)");
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+      const nota = nota_slug ? { nota_slug } : {};
       if (!mediaPath && id) {
         const p = mediaPathPorId((await mensagensDaConversa(grupo)).msgs, id);
         if (!p.ok) return fail(p.motivo);
@@ -823,7 +1023,7 @@ server.registerTool(
       if ("erro" in m) return fail(m.erro);
       const r = await assistirVideo({ arquivo: await ensureLocalMedia(m.path), pergunta });
       await anotarSaude("video", null);
-      return text({ fonte: "anexo do chat", midia: m.path, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
+      return text({ ...nota, fonte: "anexo do chat", midia: m.path, modelo: r.modelo, custo_usd: r.custoUsd, resposta: r.texto });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "falha ao assistir o vídeo";
       // Vídeo longo demais ou link inválido é problema do pedido, não do serviço.
@@ -833,7 +1033,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_documento",
   {
     description:
@@ -848,18 +1048,20 @@ server.registerTool(
         .describe("mediaPath da mensagem (campo 'midia'); ausente = último documento do grupo"),
     },
   },
-  async ({ grupo, mediaPath }) => {
+  async ({ grupo: grupoPedido, mediaPath }) => {
     try {
+      const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
       const r = await resolverMidia(grupo, mediaPath, ["document"]);
       if ("erro" in r) return fail(r.erro);
-      return text(await extractDocumentText(r.path));
+      const doc = await extractDocumentText(r.path);
+      return text(nota_slug ? { nota_slug, ...doc } : doc);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler documento");
     }
   },
 );
 
-server.registerTool(
+registrarTool(
   "listar_contatos",
   {
     description:
@@ -874,21 +1076,25 @@ server.registerTool(
     },
   },
   async ({ busca, limite }) => {
-    const c = await contacts();
-    const linhas = [...c.names.entries()].map(([id, nome]) => ({
-      id,
-      nome,
-      papel: roleOf(c, id),
-      // jid de DM pra usar no 'responder', resolvido pelo sidecar (LID→telefone).
-      dmJid: sendableDmJid(c, id),
-    }));
-    const r = filtrarContatos(linhas, busca, limite ?? 100);
-    return text({
-      total: r.total,
-      mostrados: r.mostrados.length,
-      ...(r.truncado ? { truncado: true, nota: "passe `busca` (nome ou número) pra achar alguém específico" } : {}),
-      contatos: r.mostrados,
-    });
+    try {
+      const c = await contacts();
+      const linhas = [...c.names.entries()].map(([id, nome]) => ({
+        id,
+        nome,
+        papel: roleOf(c, id),
+        // jid de DM pra usar no 'responder', resolvido pelo sidecar (LID→telefone).
+        dmJid: sendableDmJid(c, id),
+      }));
+      const r = filtrarContatos(linhas, busca, limite ?? 100);
+      return text({
+        total: r.total,
+        mostrados: r.mostrados.length,
+        ...(r.truncado ? { truncado: true, nota: "passe `busca` (nome ou número) pra achar alguém específico" } : {}),
+        contatos: r.mostrados,
+      });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "falha ao listar contatos");
+    }
   },
 );
 
@@ -934,7 +1140,7 @@ async function resolveDestino(
     : { jid: null, label: g };
 }
 
-server.registerTool(
+registrarTool(
   "preparar_resposta",
   {
     description:
@@ -996,7 +1202,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "revisar_texto",
   {
     description:
@@ -1012,7 +1218,7 @@ server.registerTool(
   async ({ grupo, baloes }) => {
     try {
       const { ctx, historico } = await contextoDoChat(grupo, false);
-      const lista = baloes.map((b) => b.trim()).filter(Boolean);
+      const lista = baloes.map((b: string) => b.trim()).filter(Boolean);
       const rev = revisar({ ...ctx, agora: new Date(), baloes: lista });
       const postura = await posturaDoRascunho(historico, lista);
       if (!postura.hits.length) return text(rev);
@@ -1029,7 +1235,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "responder",
   {
     description:
@@ -1061,7 +1267,9 @@ server.registerTool(
       "ENTREGA: devolve um TICKET na hora; a mensagem sai depois com latência humana (segundos numa " +
       "conversa ativa, minutos a horas numa fria), visto antes do digitando, digitação na velocidade do " +
       "operador. Novo responder no mesmo chat SUBSTITUI o ticket anterior. Acompanhe com status_envio; " +
-      "cancelar_envio cancela. Se o plantão avisar 'Entrega interrompida', releia o chat e responda de novo.",
+      "cancelar_envio cancela. Se o plantão avisar 'Entrega interrompida', releia o chat e responda de novo. " +
+      "Em grupo, só a pessoa que a resposta atende (a citada em `citar` ou, sem citar, o último cliente que " +
+      "falou) adia ou interrompe; o resto do grupo conversando não segura o envio.",
     inputSchema: {
       grupo: z
         .string()
@@ -1154,7 +1362,7 @@ server.registerTool(
     extra,
   ) => {
     try {
-      const listaBase = (baloes ?? []).map((b) => b.trim()).filter(Boolean);
+      const listaBase = (baloes ?? []).map((b: string) => b.trim()).filter(Boolean);
       const textoBase = listaBase.length ? listaBase.join("\n\n") : (textoArg ?? "").trim();
       if (!candidatos && !textoBase) return fail("passe `texto`, `baloes` ou `candidatos`");
       if (candidatos && textoBase) return fail("`candidatos` é exclusivo com `texto`/`baloes`");
@@ -1172,10 +1380,10 @@ server.registerTool(
       let descartados: Array<{ indice: number; score: number; sugestao?: string }> | undefined;
 
       if (candidatos) {
-        const cands = candidatos.map((c) => c.map((b) => b.trim()).filter(Boolean));
+        const cands = candidatos.map((c: string[]) => c.map((b: string) => b.trim()).filter(Boolean));
         // Candidato vazio é recusado de saída: descartar em silêncio desalinharia os
         // índices de `escolhido`/`descartados` e o registro de calibração.
-        const vazio = cands.findIndex((c) => !c.length);
+        const vazio = cands.findIndex((c: string[]) => !c.length);
         if (vazio >= 0) return fail(`candidato ${vazio} está vazio; mande só candidatos com texto`);
         const r = escolherCandidato(cands, { ...ctx, ignorarScore, agora: new Date() });
         if (r.indice < 0) {
@@ -1359,7 +1567,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "responder_midia",
   {
     description:
@@ -1388,8 +1596,12 @@ server.registerTool(
       const { jid, label } = await resolveDestino(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
       // path absoluto = arquivo no disco; relativo = mediaPath dentro de DATA_DIR.
-      // Nenhum dos dois aceita dotfile/dot-dir (segredo de config não é mídia).
-      const abs = path.startsWith("/") ? bloquearDotfile(path) : safeDataPath(path);
+// Absoluto = arquivo novo no disco: passa, mas dotfile/dot-dir continua recusado
+      // (segredo de config não é mídia). Relativo (mediaPath) que não existe aqui (mídia
+      // recebida, ainda só na nuvem) segue como veio: a nuvem resolve no DATA_DIR dela.
+      const abs = ehCaminhoAbsoluto(path)
+        ? bloquearDotfile(path)
+        : caminhoEnvioMidia(path, (rel) => safeDataPath(rel), existsSync);
       if (kind === "document" && !fileName) return fail("fileName é obrigatório para document");
       await dsSendMedia({ jid, kind, path: abs, caption, fileName, mimetype }, { signal: extra.signal });
       return ok({ destino: label, jid, kind }, `Arquivo (${kind}) enviado para "${label}".`);
@@ -1399,7 +1611,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "cancelar_envio",
   {
     description:
@@ -1435,7 +1647,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "liberar_anti_flood",
   {
     description:
@@ -1482,7 +1694,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "status_envio",
   {
     description:
@@ -1513,7 +1725,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "editar_mensagem",
   {
     description:
@@ -1536,7 +1748,7 @@ server.registerTool(
       const { ctx, modo, trava } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "editado", operador_pediu === true);
       if (travado) return travado;
-      const rev = revisar({ ...ctx, baloes: [texto.trim()] });
+      const rev = revisar({ ...ctx, agora: new Date(), baloes: [texto.trim()] });
       if (!rev.ok) return fail(`revisão recusou (${rev.resumo}); nada foi editado. Sugestões: ${rev.sugestoes.join("; ")}.`);
       const { jid, label } = await resolveDestino(grupo);
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
@@ -1548,7 +1760,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "reagir",
   {
     description:
@@ -1593,7 +1805,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "editar_perfil",
   {
     description:
@@ -1617,7 +1829,7 @@ server.registerTool(
     }
     const aplicado: string[] = [];
     try {
-      const picturePath = foto ? (foto.startsWith("/") ? foto : safeDataPath(foto)) : undefined;
+      const picturePath = foto ? (ehCaminhoAbsoluto(foto) ? foto : safeDataPath(foto)) : undefined;
       await dsEditarPerfil({
         name: nome,
         status: recado,
@@ -1638,7 +1850,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "marcar_resolvido",
   {
     description:
@@ -1646,17 +1858,23 @@ server.registerTool(
       "chegar DEPOIS faz ele voltar pra fila. Não envia nada nem avisa o cliente. Sem 'ate', usa agora. Pra parar de alertar " +
       "o chat de vez, use 'silenciar_grupo'.",
     inputSchema: {
-      grupo: z.string().describe("slug do grupo (de listar_grupos)"),
+grupo: z.string().describe("slug, nome ou jid do chat (de listar_grupos)"),
       ate: z
         .string()
         .optional()
         .describe("ISO timestamp 'resolvido até aqui'; default = agora"),
     },
   },
-  async ({ grupo, ate }) => {
+async ({ grupo, ate }) => {
     try {
-      const iso = ate ?? new Date().toISOString();
-      await dsSetResolved(grupo, iso);
+      const iso = ate === undefined ? new Date().toISOString() : dataIsoUtc(ate);
+      if (iso === null) return fail("ate precisa ser uma data ISO");
+      // Mesma regra do painel: resolverConversa grava o corte em todos os lados da
+      // conversa (DM telefone × LID) e solta o responsável. No modo remoto quem
+      // resolve é a rota /api/triage do painel, que já usa resolverConversa.
+      const { slug } = await slugDeChat(grupo);
+      if (mcpRemote()) await dsSetResolved(slug, iso);
+      else await resolverConversa(slug, iso);
       return ok({ grupo, ate: iso }, `Grupo "${grupo}" marcado como resolvido até ${iso}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao marcar resolvido");
@@ -1664,7 +1882,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "silenciar_grupo",
   {
     description:
@@ -1686,7 +1904,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "anotar",
   {
     description:
@@ -1708,7 +1926,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "ler_notas",
   {
     description: "Lê as notas livres (mini-CRM) gravadas com 'anotar'. Com 'grupo', só a daquele chat; sem, todas. Só lê.",
@@ -1716,10 +1934,13 @@ server.registerTool(
       grupo: z.string().optional().describe("slug para restringir a um grupo"),
     },
   },
-  async ({ grupo }) => {
+  async ({ grupo: grupoPedido }) => {
     try {
       const { notes } = await dsTriage();
-      if (grupo) return text({ grupo, nota: notes[grupo] ?? null });
+      if (grupoPedido) {
+        const { slug: grupo, nota_slug } = await slugDeChat(grupoPedido);
+        return text({ ...(nota_slug ? { nota_slug } : {}), grupo: grupoPedido, nota: notes[grupo] ?? null });
+      }
       return text({ notas: notes });
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler notas");
@@ -1727,7 +1948,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "alertar_chat",
   {
     description:
@@ -1749,7 +1970,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "definir_modo",
   {
     description:
@@ -1797,7 +2018,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "novidades",
   {
     description:
@@ -1861,7 +2082,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "etiquetar",
   {
     description:
@@ -1886,7 +2107,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "caixa_de_entrada",
   {
     description:
@@ -1921,11 +2142,12 @@ server.registerTool(
       const esperando = c.itens.filter((i) => i.esperando).length;
       // A nuvem traz a saúde do que roda lá; postura e vídeo rodam aqui no MCP.
       const avisos = [...new Set([...(await lerAvisosDeSaude()), ...(c.avisos ?? [])])];
+      const notaLocal = c.total === 0 && !cloudEnabled() ? notaModoLocal({ nuvemConfigurada: false, chats: (await dsListGroups()).length, dataDir: DATA_DIR }) : null;
       return text({
         ...(avisos.length ? { avisos } : {}),
         ...c,
         esperando,
-        ...(c.total === 0 ? { nota: c.modo === "pendentes" ? "Ninguém esperando resposta." : "Nenhum cliente escreveu nesse período." } : {}),
+        ...(c.total === 0 ? { nota: notaLocal ?? (c.modo === "pendentes" ? "Ninguém esperando resposta." : "Nenhum cliente escreveu nesse período.") } : {}),
       });
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao montar a caixa de entrada");
@@ -1933,19 +2155,22 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "estado_triagem",
   {
     description:
-      "Retorna o estado de triagem inteiro (resolved/muted/notes/lastSeen/copilot/alertar/autonomo/etiquetas/agente/executor) pra " +
+"Retorna o estado de triagem (resolved/status/snoozedUntil/markedUnread/muted/notes/lastSeen/copilot/alertar/autonomo/typos/memorySources/etiquetas/latenciaMaxima/sinaisIgnorados) pra " +
       "IA saber o que já foi tratado, quais chats acompanha (copilot), quais alertam, e o modo de envio " +
-      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Contrato de cliente não vem aqui: " +
-      "ele fica nas tools dashboard e definir_contrato.",
-    inputSchema: {},
+      "de cada um (autonomo: true = envia direto; ausente = confirmar antes). Com `grupo`, devolve só o valor desse chat em cada chave (null = ausente).",
+    inputSchema: {
+      grupo: z.string().optional().describe("slug, nome, jid ou nome novo do chat; omitido = estado inteiro"),
+    },
   },
-  async () => {
+  async ({ grupo }) => {
     try {
-      return text(await dsTriage());
+      const state = await dsTriage();
+      if (!grupo) return text(state);
+      return text(triagemDoGrupo(state as unknown as Record<string, unknown>, (await slugDeChat(grupo)).slug));
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler triagem");
     }
@@ -1956,7 +2181,7 @@ const AVISO_CONVIDADOS =
   "CONVIDADOS: o Google manda e-mail de convite na hora. Só inclua convidados quando o operador pedir, " +
   "e antes mostre a ele o evento (título, quando, quem) e espere o OK. Sem convidados, ninguém recebe nada.";
 
-server.registerTool(
+registrarTool(
   "agenda_ver",
   {
     description:
@@ -1988,7 +2213,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_marcar",
   {
     description:
@@ -2001,8 +2226,8 @@ server.registerTool(
       duracao_min: z.number().int().optional().describe("duração em minutos quando não há fim; padrão 30"),
       dia_inteiro: z.boolean().optional().describe("true = evento de dia inteiro"),
       agenda: z.string().optional().describe("id da agenda; padrão a principal"),
-      descricao: z.string().optional(),
-      local: z.string().optional(),
+descricao: z.string().optional().describe("descrição do evento"),
+      local: z.string().optional().describe("local do evento"),
       convidados: z.array(z.string()).optional().describe("e-mails; o Google manda convite por e-mail"),
       meet: z.boolean().optional().describe("true = cria link do Google Meet"),
     },
@@ -2021,14 +2246,14 @@ server.registerTool(
         convidados,
         meet,
       });
-      return text({ criado: resumoParaIa(ev) });
+      return ok({ criado: resumoParaIa(ev) }, "Evento criado no Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao criar o evento");
     }
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_editar",
   {
     description:
@@ -2037,11 +2262,11 @@ server.registerTool(
     inputSchema: {
       agenda: z.string().describe("id da agenda (vem do agenda_ver)"),
       id: z.string().describe("id do evento (vem do agenda_ver)"),
-      titulo: z.string().optional(),
-      inicio: z.string().optional(),
-      fim: z.string().optional(),
-      duracao_min: z.number().int().optional(),
-      dia_inteiro: z.boolean().optional(),
+titulo: z.string().optional().describe("novo título; omitido = mantém"),
+      inicio: z.string().optional().describe("novo início ISO (sem fuso = Brasília); omitido = mantém"),
+      fim: z.string().optional().describe("novo fim; omitido = mantém (início sem fim mantém a duração)"),
+      duracao_min: z.number().int().optional().describe("nova duração em minutos quando não há fim"),
+      dia_inteiro: z.boolean().optional().describe("true = evento de dia inteiro"),
       descricao: z.string().optional().describe("'' apaga"),
       local: z.string().optional().describe("'' apaga"),
       convidados: z.array(z.string()).optional().describe("lista nova completa de e-mails"),
@@ -2061,14 +2286,14 @@ server.registerTool(
         convidados,
         meet,
       });
-      return text({ editado: resumoParaIa(ev) });
+      return ok({ editado: resumoParaIa(ev) }, "Evento editado no Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao editar o evento");
     }
   },
 );
 
-server.registerTool(
+registrarTool(
   "agenda_apagar",
   {
     description:
@@ -2082,14 +2307,14 @@ server.registerTool(
   async ({ agenda, id }) => {
     try {
       await dsAgendaApagar(agenda, id);
-      return text({ ok: true, apagado: id });
+      return ok({ apagado: id }, "Evento apagado do Google Agenda.");
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao apagar o evento");
     }
   },
 );
 
-server.registerTool(
+registrarTool(
   "gerar_voz",
   {
     description:

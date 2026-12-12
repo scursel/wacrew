@@ -22,4 +22,4 @@ if [ -n "$TS_AUTHKEY" ]; then
   tailscale --socket=/var/run/tailscale/tailscaled.sock status 2>&1 | head -5 || true
 fi
 
-exec npm run start:cloud
+exec node scripts/supervisor.mjs

@@ -61,6 +61,12 @@ export const LATENCIA = {
   friaResto_s: 14_400,
   janelaCancelamento_s: 5,
   latenciaMaximaPadrao_s: 4 * 3600,
+  /**
+   * Teto padrão em grupo (sem `latencia_maxima_s` do chat): grupo de suporte
+   * anda rápido e resposta de minutos depois chega fora do assunto.
+   * `WAC_LATENCIA_MAX_GRUPO_S` troca.
+   */
+  latenciaMaximaGrupo_s: 90,
   foraExpedienteFator: 2.5,
   fimDeSemanaFator: 1.5,
   lerFracao: 0.4,

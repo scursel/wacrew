@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { erroAntiFlood } from './anti-flood-feedback';
+import { ehCaminhoAbsoluto } from './caminho-midia';
 import { cloudFetch, cloudJson, cloudPost, cloudPostForm, cloudRequest, mcpRemote } from './cloud';
 import type { Contacts } from './contacts';
 import { buildContacts } from './contacts';
@@ -189,6 +190,13 @@ export interface SendExtra {
   signal?: AbortSignal;
 }
 
+/** Recusa do coletor com o status HTTP dele (4xx = pedido inválido, 5xx = falha). */
+export class ErroColetor extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 export async function dsSend(
   jid: string,
   text: string,
@@ -210,7 +218,7 @@ export async function dsSend(
   const data = (await res.json()) as Record<string, unknown> & { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';
-    throw erroAntiFlood(res.status, data, message) ?? new Error(message);
+    throw erroAntiFlood(res.status, data, message) ?? new ErroColetor(message, res.status);
   }
   const str = (k: string) => (typeof data[k] === 'string' ? { [k]: data[k] as string } : {});
   const num = (k: string) => (typeof data[k] === 'number' ? { [k]: data[k] as number } : {});
@@ -341,6 +349,24 @@ interface SendMediaArgs {
   fileName?: string;
   mimetype?: string;
 }
+/**
+ * Caminho que o `responder_midia` manda pro `dsSendMedia`. Absoluto passa como veio.
+ * Relativo (mediaPath): `resolveLocal` roda sempre (é ele que recusa caminho fora do
+ * DATA_DIR). Local: devolve o absoluto, como antes. Remoto: absoluto só se o arquivo
+ * existir aqui; senão segue relativo, pra nuvem resolver no DATA_DIR dela (mídia
+ * recebida, ainda só na nuvem).
+ */
+export function caminhoEnvioMidia(
+  path: string,
+  resolveLocal: (rel: string) => string,
+  existe: (abs: string) => boolean,
+): string {
+  if (ehCaminhoAbsoluto(path)) return path;
+  const local = resolveLocal(path);
+  if (!mcpRemote()) return local;
+  return existe(local) ? local : path;
+}
+
 export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): Promise<void> {
   if (mcpRemote()) {
     // A nuvem não enxerga o disco local. Se o arquivo existe aqui (arquivo novo do
@@ -372,7 +398,7 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';
-    throw erroAntiFlood(res.status, data, message) ?? new Error(message);
+    throw erroAntiFlood(res.status, data, message) ?? new ErroColetor(message, res.status);
   }
 }
 

@@ -72,3 +72,15 @@ export function excluirColuna(state: KanbanState, id: string): KanbanState {
   );
   return { colunas, cartoes };
 }
+
+/**
+ * Salva um estado otimista. Se o salvamento falhar (null), devolve o estado
+ * anterior para o cartão voltar à coluna de origem.
+ */
+export async function salvarComRollback(
+  anterior: KanbanState,
+  salvar: () => Promise<KanbanState | null>,
+): Promise<{ state: KanbanState; ok: boolean }> {
+  const real = await salvar();
+  return real ? { state: real, ok: true } : { state: anterior, ok: false };
+}

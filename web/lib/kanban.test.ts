@@ -7,6 +7,7 @@ import {
   type KanbanState,
   moverCartao,
   renomearColuna,
+  salvarComRollback,
 } from './kanban';
 
 function base(): KanbanState {
@@ -66,5 +67,14 @@ describe('kanban', () => {
     expect(s.cartoes['grupo-a']).toBeUndefined(); // voltou pra Entrada (default)
     s = excluirColuna(s, 'c1');
     expect(s.colunas.length).toBe(1); // última coluna não sai
+  });
+});
+
+describe('salvarComRollback', () => {
+  it('volta ao estado anterior quando o salvamento falha', async () => {
+    const anterior = estadoInicial();
+    const r = await salvarComRollback(anterior, async () => null);
+    expect(r.ok).toBe(false);
+    expect(r.state).toBe(anterior);
   });
 });

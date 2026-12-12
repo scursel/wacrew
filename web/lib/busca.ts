@@ -30,3 +30,8 @@ export function casaMensagemBusca(
     (msg.transcript ? normalizarBusca(msg.transcript).includes(alvo) : false)
   );
 }
+
+/** Filtra itens por `consulta` (sem acento nem caixa) sobre os textos que `textoDe` devolve. */
+export function filtrarPorBusca<T>(itens: T[], consulta: string, textoDe: (item: T) => string): T[] {
+  return itens.filter((item) => casaBusca(textoDe(item), consulta));
+}

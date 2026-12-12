@@ -1,14 +1,13 @@
 .git
-node_modules
-web/node_modules
+**/node_modules
+**/__pycache__
 dist
 web/.next
 data
 auth
 groups.config.json
-**/.env
-**/.env.local
-**/.env.*
+**/.env*
+!.env.example
 *.log
 .DS_Store
 scratchpad
@@ -18,3 +17,13 @@ docs/superpowers
 .orca/
 .mcp.json
 .memoria/
+
+# Local credentials, backups and worktree data
+**/.mcp.json
+**/.private
+.private/
+**/*.bak
+.claude/settings.local.json
+.claude/whatsapp.json
+.memoria
+.worktrees

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, appendFile, mkdir, readFile, rename, stat } from 'node:fs/promises';
+import { access, appendFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
@@ -31,6 +31,23 @@ const MAX_SEEN_IDS_PER_GROUP = 50_000;
 const RECEIPTS_COMPACTAR_BYTES = 64 * 1024 * 1024;
 /** Quanto anexar antes de conferir o tamanho de novo. */
 const RECEIPTS_CONFERIR_A_CADA = 8 * 1024 * 1024;
+
+/**
+ * Grava o stream em `destino` via arquivo `.part` na mesma pasta e só renomeia
+ * quando o pipeline termina. Falha no meio: apaga o `.part` e relança o erro,
+ * para que nunca fique um arquivo truncado no caminho final (o `hasMedia` daria
+ * por feito numa re-entrega).
+ */
+async function gravarAtomico(destino: string, data: Readable): Promise<void> {
+  const part = `${destino}.${randomUUID()}.part`;
+  try {
+    await pipeline(data, createWriteStream(part));
+    await rename(part, destino);
+  } catch (err) {
+    await rm(part, { force: true });
+    throw err;
+  }
+}
 
 /** Reescreve o arquivo só com a última linha de cada targetId, na ordem da última aparição. */
 export async function compactarReceipts(path: string): Promise<{ antes: number; depois: number }> {
@@ -156,7 +173,7 @@ export class FileStore implements MessageStore {
       const dir = join(this.groupDir(groupSlug), kind);
       await mkdir(dir, { recursive: true });
       const fullPath = join(dir, fileName);
-      await pipeline(data, createWriteStream(fullPath));
+      await gravarAtomico(fullPath, data);
       // Caminho relativo a DATA_DIR (com separador '/' para ser portável no jsonl).
       return `${groupSlug}/${kind}/${fileName}`;
     });
@@ -259,7 +276,7 @@ export class FileStore implements MessageStore {
     return serializarArquivo(this.groupDir(groupSlug), async () => {
       const dir = this.groupDir(groupSlug);
       await mkdir(dir, { recursive: true });
-      await pipeline(data, createWriteStream(join(dir, 'avatar.jpg')));
+      await gravarAtomico(join(dir, 'avatar.jpg'), data);
     });
   }
 

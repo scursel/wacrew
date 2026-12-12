@@ -1,5 +1,6 @@
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { chaveDaConversa } from '../config/env.js';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import {
@@ -24,6 +25,10 @@ export interface RadarDeps {
   lastActivityOf(slug: string): number | null;
   /** Telefone real de um user-part (LID→fone) pelo sidecar de contatos. */
   phoneOf(userPart: string): string | null;
+  /** Linha multi-linha deste processo; default `principal` (chave = slug puro). */
+  linhaId?: string;
+  /** `.triage.json` global do painel (multi-linha); default o do DATA_DIR. */
+  triageFile?: string;
 }
 
 export interface RadarResumo {
@@ -128,7 +133,10 @@ export class Radar {
         nome: this.resolverNome(slug, ultima.nome),
         ultimaMsg: { fromMe: ultima.fromMe, timestampMs: ultima.timestampMs },
         lastActivityMs: lastActivityS !== null ? lastActivityS * 1000 : null,
-        muted: Boolean(muted[slug]),
+        // Só a chave da linha: para a principal ela É o slug puro (legado intacto);
+        // cair para o slug puro nas demais vazaria o mute da principal para o
+        // mesmo slug na outra linha.
+        muted: Boolean(muted[chaveDaConversa(slug, this.deps.linhaId)]),
       });
     }
     return out;
@@ -150,7 +158,8 @@ export class Radar {
 
   private async lerMuted(): Promise<Record<string, boolean>> {
     try {
-      const raw = JSON.parse(await readFile(join(this.deps.dataDir, '.triage.json'), 'utf8')) as {
+      const caminho = this.deps.triageFile ?? join(this.deps.dataDir, '.triage.json');
+      const raw = JSON.parse(await readFile(caminho, 'utf8')) as {
         muted?: Record<string, boolean>;
       };
       return raw.muted ?? {};

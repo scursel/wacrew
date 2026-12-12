@@ -13,7 +13,7 @@
     "dev:collector": "tsx watch src/index.ts",
     "dev:panel": "npm --prefix web run dev",
     "start": "node --env-file-if-exists=.env dist/index.js",
-    "start:cloud": "concurrently -k -n collector,panel -c cyan,green \"node dist/index.js\" \"npm --prefix web run start\"",
+    "start:cloud": "node scripts/supervisor.mjs",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "check": "biome check src",
@@ -26,7 +26,7 @@
     "postinstall": "patch-package"
   },
   "dependencies": {
-    "baileys": "^7.0.0-rc14",
+    "baileys": "7.0.2",
     "link-preview-js": "^4.0.4",
     "pino": "^10.3.1",
     "qrcode-terminal": "^0.12.0",

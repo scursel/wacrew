@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { Readable } from 'node:stream';
 import { ehCaminhoDeMidia } from '@/lib/caminho-midia';
+import { parseRange } from '@/lib/media-range';
 import { safeDataPath } from '@/lib/paths';
 
 export const runtime = 'nodejs';
@@ -62,15 +63,14 @@ export async function GET(
 
   // Range: necessário para o player buscar (seek) em áudio/vídeo.
   if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    const start = match?.[1] ? Number(match[1]) : 0;
-    const end = match?.[2] ? Number(match[2]) : size - 1;
-    if (start >= size || end >= size || start > end) {
+    const parsed = parseRange(range, size);
+    if (parsed === 'unsatisfiable') {
       return new Response('Range inválido', {
         status: 416,
         headers: { 'Content-Range': `bytes */${size}` },
       });
     }
+    const { start, end } = parsed;
     return new Response(toWeb(createReadStream(absPath, { start, end })), {
       status: 206,
       headers: {

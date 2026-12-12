@@ -34,3 +34,16 @@ export function matchGrupo(grupo: string, groups: GroupRef[]): GroupRef | null {
 export function canonicalSlug(ref: GroupRef): string {
   return ref.slug ?? slugify(ref.name);
 }
+
+/**
+ * Traduz o identificador que o agente passou (slug, nome exato, nome novo de um
+ * grupo renomeado ou jid) pro slug estável do diretório em data/. Se o input já
+ * era o slug, devolve só o slug; se foi traduzido, devolve `nota_slug` pra o
+ * agente saber de onde veio a leitura. Pura (recebe a lista já carregada).
+ */
+export function slugDoChat(grupo: string, groups: GroupRef[]): { slug: string; nota_slug?: string } {
+  const match = matchGrupo(grupo, groups);
+  if (!match) return { slug: grupo };
+  const slug = canonicalSlug(match);
+  return slug !== grupo ? { slug, nota_slug: `lendo "${slug}" (slug estável de "${grupo}")` } : { slug };
+}
