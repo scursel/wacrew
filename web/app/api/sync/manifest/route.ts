@@ -17,7 +17,7 @@ export async function GET() {
     try {
       const entries = await readdir(base, { withFileTypes: true });
       groups = entries
-        .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !(linha.padrao && e.name === 'linhas'))
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !(linha.padrao && e.name === 'linhas' && registro.linhas.some((l) => !l.padrao)))
         .map((e) => e.name);
     } catch {
       continue;

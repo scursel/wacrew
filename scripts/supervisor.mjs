@@ -32,13 +32,45 @@
  * continua de pé em vez de derrubar o container).
  */
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, watch, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const RAIZ_REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// Espelha `idDeLinhaValido` de web/lib/linhas.ts (F12): sem `--`, sem hífen final.
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$|^[a-z0-9]$/;
+function idDeLinhaValido(id) {
+  return ID_RE.test(id) && id.length <= 32 && !id.includes('--') && !id.endsWith('-');
+}
+
+/** Portas do painel/transcritor (F11): linha nelas = crash-loop. Espelha linhas.ts. */
+function portasReservadas(env = process.env) {
+  const reservadas = new Set([3000, 4320]);
+  for (const nome of ['PORT', 'WAC_TRANSCRIBE_PORT']) {
+    const n = Number(env[nome] ?? '');
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) reservadas.add(n);
+  }
+  return reservadas;
+}
+
+/**
+ * Envs dos arquivos GLOBAIS do painel injetadas em TODO filho (F6/F7):
+ * triagem, equipe, push/VAPID, CRM/opt-out, expediente e onde a mídia
+ * temporária (`responder_midia` remoto) pode morar. Sem isto, o filho da
+ * 2ª linha lê os arquivos (vazios) do DATA_DIR dele.
+ */
+function envsGlobaisDoPainel(dataDirPainel) {
+  return {
+    WAC_TRIAGE_FILE: join(dataDirPainel, '.triage.json'),
+    WAC_TEAM_FILE: join(dataDirPainel, '.team.json'),
+    WAC_PUSH_SUBS_FILE: join(dataDirPainel, '.push-subscriptions.json'),
+    WAC_VAPID_FILE: join(dataDirPainel, '.vapid-keys.json'),
+    WAC_CRM_FILE: join(dataDirPainel, '.contatos-crm.json'),
+    WAC_EXPEDIENTE_FILE: join(dataDirPainel, 'expediente.json'),
+    CONTROL_ALLOWED_DIRS: dataDirPainel,
+  };
+}
 
 function inteiroDoAmbiente(nome, padrao) {
   const n = Number(process.env[nome]);
@@ -92,7 +124,7 @@ function dentroDe(abs, base) {
  * válidas (com caminhos relativos crus) e a lista de erros legíveis.
  * Duplicata (id/porta/dataDir/authDir) pula a linha posterior.
  */
-export function analisarRegistro(bruto) {
+export function analisarRegistro(bruto, env = process.env) {
   const erros = [];
   if (!ehObjeto(bruto)) return { linhas: [], erros: ['registro não é um objeto'] };
   if (bruto.versao !== 1) erros.push(`versao deve ser 1 (veio ${JSON.stringify(bruto.versao)})`);
@@ -114,8 +146,21 @@ export function analisarRegistro(bruto) {
       return;
     }
     const id = typeof item.id === 'string' ? item.id : '';
-    if (!ID_RE.test(id)) {
+    if (!idDeLinhaValido(id)) {
       erros.push(`${onde}.id "${id}" inválido`);
+      return;
+    }
+    // Mesma validação do painel (F10): rótulo/cor/ultimos4 obrigatórios quando presentes.
+    if (typeof item.rotulo !== 'string' || !item.rotulo.trim()) {
+      erros.push(`${onde} (${id}): rotulo obrigatório`);
+      return;
+    }
+    if (item.cor !== undefined && (typeof item.cor !== 'string' || !item.cor.trim() || /\s/.test(item.cor) || item.cor.length > 32)) {
+      erros.push(`${onde} (${id}): cor inválida`);
+      return;
+    }
+    if (item.ultimos4 !== undefined && (typeof item.ultimos4 !== 'string' || !/^(\d{4})?$/.test(item.ultimos4.trim()))) {
+      erros.push(`${onde} (${id}): ultimos4 deve ser '' ou 4 dígitos`);
       return;
     }
     if (ids.has(id)) {
@@ -131,6 +176,10 @@ export function analisarRegistro(bruto) {
       erros.push(`controlPort duplicada: ${controlPort} ("${id}" pulada)`);
       return;
     }
+    if (portasReservadas(env).has(controlPort)) {
+      erros.push(`${onde} (${id}): controlPort ${controlPort} é reservada (painel/transcritor)`);
+      return;
+    }
     const relValido = (v, niveis) =>
       typeof v === 'string' && v.trim() !== '' && !isAbsolute(v) && !v.includes('\0') &&
       dentroDe(resolve('/painel/data', v), niveis === 0 ? '/painel/data' : '/painel');
@@ -139,6 +188,10 @@ export function analisarRegistro(bruto) {
     const groupsConfig = typeof item.groupsConfig === 'string' ? item.groupsConfig.trim() : '';
     if (!relValido(dataDir, 0)) {
       erros.push(`${onde} (${id}): dataDir "${dataDir}" deve ficar dentro do DATA_DIR do painel`);
+      return;
+    }
+    if (item.padrao === true && resolve('/base/data', dataDir) !== '/base/data') {
+      erros.push(`${onde} (${id}): linha padrão fora da raiz — dataDir precisa ser "."`);
       return;
     }
     if (!relValido(authDir, 1)) {
@@ -192,11 +245,15 @@ function coletorPadraoDoAmbiente(env, dataDirPainel) {
     id: 'principal',
     padrao: true,
     env: {
-      AUTH_DIR: env.AUTH_DIR || resolve(dataDirPainel, '..', 'auth'),
+      // F12: sem env, os defaults relativos ao CWD (RAIZ_REPO) de sempre —
+      // `auth`/`groups.config.json` ao lado do repo, não do DATA_DIR custom.
+      AUTH_DIR: env.AUTH_DIR || resolve(RAIZ_REPO, 'auth'),
       DATA_DIR: env.DATA_DIR || dataDirPainel,
-      GROUPS_CONFIG: env.GROUPS_CONFIG || env.WAC_GROUPS_CONFIG || resolve(dataDirPainel, '..', 'groups.config.json'),
+      GROUPS_CONFIG: env.GROUPS_CONFIG || env.WAC_GROUPS_CONFIG || resolve(RAIZ_REPO, 'groups.config.json'),
       CONTROL_PORT: String(env.CONTROL_PORT || env.WAC_CONTROL_PORT || 4310),
       WAC_LINHA_ID: 'principal',
+      WAC_LINHA_PADRAO_ID: 'principal',
+      ...envsGlobaisDoPainel(dataDirPainel),
     },
   };
 }
@@ -224,16 +281,22 @@ export function planoAtual(env = process.env) {
       coletores: [coletorPadraoDoAmbiente(env, dataDirPainel)],
     };
   }
-  const { linhas, erros } = analisarRegistro(bruto);
-  if (linhas.length === 0) {
+  const { linhas, erros } = analisarRegistro(bruto, env);
+  if (linhas.length === 0 || erros.length > 0) {
+    // F10: MESMA validação do painel — qualquer erro no arquivo derruba o
+    // registro inteiro para a principal do ambiente, DECLARADAMENTE (com log).
+    // Manter linhas "válidas" aqui enquanto o painel responde 503 criaria
+    // duas visões da instalação; corrigir o arquivo volta tudo ao normal.
     return {
       dataDirPainel, caminhoRegistro: caminho, conteudo, origem: 'ambiente',
-      erros: [...erros, 'registro sem nenhuma linha válida — usando a linha principal do ambiente'],
+      erros: [...erros, 'registro inválido (mesma validação do painel) — usando só a linha principal do ambiente'],
       coletores: [coletorPadraoDoAmbiente(env, dataDirPainel)],
     };
   }
   const coletores = [];
   const errosFinais = [...erros];
+  const padraoId = linhas.find((x) => x.padrao)?.id ?? 'principal';
+  const globais = envsGlobaisDoPainel(dataDirPainel);
   for (const l of linhas.filter((x) => x.ativa)) {
     const env = {
       AUTH_DIR: resolve(dataDirPainel, l.authDir),
@@ -241,6 +304,8 @@ export function planoAtual(env = process.env) {
       GROUPS_CONFIG: resolve(dataDirPainel, l.groupsConfig),
       CONTROL_PORT: String(l.controlPort),
       WAC_LINHA_ID: l.id,
+      WAC_LINHA_PADRAO_ID: padraoId,
+      ...globais,
     };
     // Contenção lexical não vê symlink: um elo dentro do volume apontando para
     // fora furaria a fronteira. Caminho existente precisa continuar dentro
@@ -279,21 +344,36 @@ function inicioDe(pid) {
   }
 }
 
-/** Lock exclusivo por arquivo com detecção de dono morto (pid + início). Devolve a liberação. */
+/**
+ * Lock exclusivo por arquivo com detecção de dono morto (pid + início). Devolve a liberação.
+ * F11: aquisição via `link()` de temporário JÁ preenchido — publicar é atômico,
+ * sem janela de arquivo vazio entre `open(wx)` e a escrita (que deixava um
+ * segundo supervisor ler "dono NaN" e apagar o lock do primeiro).
+ * Nota: o lock é só entre supervisores; um `node dist/index.js` manual (dev)
+ * na mesma sessão não é barrado por aqui.
+ */
 export function adquirirLock(arquivo) {
   mkdirSync(dirname(arquivo), { recursive: true });
   const meuToken = `${process.pid} ${inicioDe(process.pid)}`;
-  for (let tentativa = 0; tentativa < 2; tentativa += 1) {
+  const liberar = () => {
     try {
-      const fd = openSync(arquivo, 'wx');
+      if (readFileSync(arquivo, 'utf8').trim() === meuToken.trim()) unlinkSync(arquivo);
+    } catch { /* já saiu */ }
+  };
+  for (let tentativa = 0; tentativa < 3; tentativa += 1) {
+    const tmpLock = `${arquivo}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      const fd = openSync(tmpLock, 'wx');
       writeFileSync(fd, `${meuToken}\n`);
       closeSync(fd);
-      return () => {
-        try {
-          if (readFileSync(arquivo, 'utf8').trim() === meuToken.trim()) unlinkSync(arquivo);
-        } catch { /* já saiu */ }
-      };
+      try {
+        linkSync(tmpLock, arquivo);
+      } finally {
+        try { unlinkSync(tmpLock); } catch { /* temporário */ }
+      }
+      return liberar;
     } catch (e) {
+      try { unlinkSync(tmpLock); } catch { /* temporário */ }
       if (e.code !== 'EEXIST') throw e;
       let dono = NaN;
       let inicioDono = '';

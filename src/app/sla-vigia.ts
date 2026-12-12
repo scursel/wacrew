@@ -144,7 +144,8 @@ export class SlaVigia {
       const espera = await this.esperaDaConversa(slug);
       if (!espera) continue;
       if (this.bloqueadoPelaTriagem(triage, chave, slug, espera.waitingSinceMs, agora)) continue;
-      const atrib = atribuicoes[chave] ?? atribuicoes[slug];
+      // F6: sem fallback por slug puro — na Oficina ele casaria a atribuição da principal.
+      const atrib = atribuicoes[chave];
       const dept = atrib?.departamento
         ? deptos.find((d) => d.id === atrib.departamento)
         : undefined;

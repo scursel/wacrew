@@ -103,7 +103,7 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
       }
     >
       <p className="mb-3 text-[12.5px] text-fg-dim">
-        Horário em que a loja atende. Fora dele, as respostas da IA podem esperar a próxima abertura, se você ligar a opção abaixo.
+        Horário em que a loja atende — vale para todas as linhas de WhatsApp. Fora dele, as respostas da IA podem esperar a próxima abertura, se você ligar a opção abaixo.
       </p>
       {erro && <FalhaAoCarregar erro={erro} aoTentar={() => void recarregar()} />}
       {!form && !erro && <Carregando />}

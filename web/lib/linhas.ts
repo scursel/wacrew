@@ -55,8 +55,28 @@ export interface ChaveConversa {
   slug: string;
 }
 
-const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/**
+ * Id de linha: começa/termina alfanumérico, hífens simples entre partes.
+ * `--` dentro do id e hífen final são recusados (F12): a chave separa no
+ * primeiro `--`, então `a--b`/`oficina-` teriam a chave destruída em silêncio.
+ */
+const ID_RE = /^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$|^[a-z0-9]$/;
 const SEPARADOR = '--';
+
+/** Portas ocupadas por outros serviços da instalação (painel/transcritor): linha nelas entra em crash-loop. */
+export function portasReservadasDoAmbiente(env: NodeJS.ProcessEnv = process.env): Set<number> {
+  const reservadas = new Set<number>([3000, 4320]);
+  for (const nome of ['PORT', 'WAC_TRANSCRIBE_PORT'] as const) {
+    const n = Number(env[nome] ?? '');
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) reservadas.add(n);
+  }
+  return reservadas;
+}
+
+/** Id válido para montar chave (exportado para rotas/testes). */
+export function idDeLinhaValido(id: string): boolean {
+  return ID_RE.test(id) && id.length <= 32 && !id.includes(SEPARADOR) && !id.endsWith('-');
+}
 
 /** DATA_DIR do painel (espelha paths.ts:8-10; ver nota no cabeçalho). */
 function dataDirDoPainel(base?: string): string {
@@ -221,7 +241,7 @@ export function controlUrlDaLinha(id: string, registro?: RegistroLinhas): string
  * qualquer sequência não-alfanumérica num `-` simples (um slug nunca o tem).
  */
 export function chaveDe(linha: string, slug: string, registro?: RegistroLinhas): string {
-  if (!ID_RE.test(linha)) throw new Error(`id de linha inválido: "${linha}"`);
+  if (!idDeLinhaValido(linha)) throw new Error(`id de linha inválido: "${linha}"`);
   const limpo = slugify(slug);
   return linha === idDaLinhaPadrao(registro) ? limpo : `${linha}${SEPARADOR}${limpo}`;
 }
@@ -265,7 +285,7 @@ export function normalizarChave(entrada: string, registro?: RegistroLinhas): str
   if (idx > 0) {
     const candidato = slugify(texto.slice(0, idx));
     const ehLinha =
-      ID_RE.test(candidato) &&
+      idDeLinhaValido(candidato) &&
       (!registro ||
         candidato === LINHA_PRINCIPAL_ID ||
         candidato === idDaLinhaPadrao(registro) ||
@@ -367,7 +387,7 @@ export function validarRegistroLinhas(bruto: unknown): RegistroLinhas {
         return;
       }
       const id = typeof item.id === 'string' ? item.id : '';
-      if (!ID_RE.test(id)) erros.push(`${onde}.id "${id}" inválido (use letras/dígitos e hífen, até 32, começando com letra ou dígito)`);
+      if (!idDeLinhaValido(id)) erros.push(`${onde}.id "${id}" inválido (use letras/dígitos e hífen simples, até 32, sem "--" nem hífen final)`);
       if (ids.has(id) && id) erros.push(`id duplicado: "${id}"`);
 
       const rotulo = typeof item.rotulo === 'string' ? item.rotulo.trim() : '';
@@ -382,6 +402,10 @@ export function validarRegistroLinhas(bruto: unknown): RegistroLinhas {
       const controlPort = item.controlPort;
       if (typeof controlPort !== 'number' || !Number.isInteger(controlPort) || controlPort < 1 || controlPort > 65535) {
         erros.push(`${onde} (${id}): controlPort deve ser inteiro entre 1 e 65535`);
+      } else if (portasReservadasDoAmbiente().has(controlPort)) {
+        // F11: porta do painel (3000/PORT) ou do transcritor (4320) — o filho
+        // entraria em crash-loop de EADDRINUSE abrindo sessão a cada tentativa.
+        erros.push(`${onde} (${id}): controlPort ${controlPort} é reservada (painel/transcritor) — escolha outra`);
       } else if (portas.has(controlPort)) {
         erros.push(`controlPort duplicada: ${controlPort} em "${portas.get(controlPort)}" e "${id}"`);
       } else portas.set(controlPort, id);

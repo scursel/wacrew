@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import {
@@ -71,7 +72,7 @@ const DOTFILES_SENSIVEIS = new Set([
   '.saude-ia.json', '.triagem.json', '.resumos-conversa.json', '.orcamentos.json',
   // Multi-linha: o registro de linhas descreve portas/pastas de toda a
   // instalação e o lock do supervisor é interno — nunca mídia nem chat.
-  '.linhas.json', '.supervisor.lock',
+  '.linhas.json', '.supervisor.lock', '.jobs.json',
 ]);
 
 /**
@@ -85,8 +86,9 @@ function resolverSeguro(base: string, ...parts: string[]): string {
     throw new Error('Caminho fora de DATA_DIR bloqueado');
   }
   const relativo = full === base ? '' : full.slice(base.length + sep.length);
-  const primeiro = relativo.split(sep)[0] ?? '';
-  if (DOTFILES_SENSIVEIS.has(primeiro)) {
+  // Todos os segmentos (não só o primeiro): `linhas/<id>/.jobs.json` dentro da
+  // raiz não pode vazar por um handler genérico sobre safeDataPath (F10/nota).
+  if (relativo && relativo.split(sep).some((seg) => DOTFILES_SENSIVEIS.has(seg))) {
     throw new Error('Caminho com arquivo/pasta oculta bloqueado');
   }
   return full;
@@ -98,10 +100,20 @@ export function safeDataPath(...parts: string[]): string {
 
 // ---------- Multi-linha (fatia 1): caminhos e URL por linha ----------
 
+/** Registro presente mas inválido (F10): falha fechada, legível como 503 nas rotas. */
+export class ErroRegistroLinhas extends Error {
+  readonly status = 503;
+  constructor(message: string) {
+    super(message);
+    this.name = 'ErroRegistroLinhas';
+  }
+}
+
 /**
- * Registro de linhas com rede de segurança: arquivo inválido não pode
- * derrubar o painel inteiro — cai para a principal sintetizada (legado) e
- * loga. `lerLinhasSincrono` segue estrito para quem precisa validar.
+ * Registro de linhas (F10): síntese APENAS quando `.linhas.json` não existe
+ * (instalação de 1 linha, comportamento de hoje). Arquivo presente mas
+ * inválido lança `ErroRegistroLinhas` (503) — sintetizar por cima destruiria
+ * prefixos de chave (`oficina--dm-X` → `oficina-dm-X`) e gravaria órfãos.
  */
 let ultimoErroRegistro = '';
 export function registroDeLinhas(): RegistroLinhas {
@@ -109,11 +121,12 @@ export function registroDeLinhas(): RegistroLinhas {
     return lerLinhasSincrono(DATA_DIR);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (!existsSync(join(DATA_DIR, '.linhas.json'))) return registroSintetizado();
     if (msg !== ultimoErroRegistro) {
       ultimoErroRegistro = msg;
-      console.error(`[linhas] ${msg} — usando só a linha principal legada`);
+      console.error(`[linhas] ${msg} — recusando operar com registro inválido (503)`);
     }
-    return registroSintetizado();
+    throw new ErroRegistroLinhas(msg);
   }
 }
 

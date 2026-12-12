@@ -72,11 +72,17 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
   if (corpo !== undefined && Buffer.byteLength(corpo) > 1_000_000) {
     return NextResponse.json({ error: "payload muito grande" }, { status: 413 });
   }
+  let upstreamRoute = route;
   try {
     linhaId = linhaIdDoPedido(
       isMessages ? decodeURIComponent(path[1] ?? "") : undefined,
       linhaParam,
     );
+    // F13: messages/<chave composta> é reescrito para o slug puro — o coletor
+    // lê a pasta dele; com a chave, a leitura vinha vazia.
+    if (isMessages) {
+      upstreamRoute = `messages/${encodeURIComponent(slugPuroDoPedido(decodeURIComponent(path[1] ?? "")))}`;
+    }
     if (corpo) {
       try {
         const parsed = JSON.parse(corpo) as Record<string, unknown>;
@@ -95,7 +101,7 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
 
   let upstream: Response;
   try {
-    upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${route}${search ? `?${search}` : ""}`, {
+    upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${upstreamRoute}${search ? `?${search}` : ""}`, {
       method: req.method,
       headers: { "content-type": "application/json" },
       body: corpo,

@@ -2,7 +2,8 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { conversasDaRequisicao } from './caixa-dados';
 import { chaveDoGrupo, conversationName, type MessageRecord } from './data';
-import { DATA_DIR, safeDataPath } from './paths';
+import { chaveDe, idDaLinhaPadrao, linhasAtivas } from './linhas';
+import { DATA_DIR, dirDaLinha, registroDeLinhas, safeDataPathLinha } from './paths';
 import { readTriage } from './triage';
 
 export type TipoNotificacao = 'mensagem' | 'sistema';
@@ -216,16 +217,19 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
 
   const muted = await lerMuted(dataDir);
   const nomesPorSlug = new Map<string, string>();
-  let slugsAtivos: string[] = [];
+  // F9: alvos por CHAVE completa com o arquivo da pasta da linha — varrer só a
+  // raiz escondia a Oficina e colidia slugs homônimos entre linhas.
+  interface AlvoNotificacao { chave: string; puro: string; arquivo: string }
+  let alvos: AlvoNotificacao[] = [];
 
   if (dataDir === DATA_DIR) {
     const grupos = await conversasDaRequisicao();
     for (const g of grupos) {
-      nomesPorSlug.set(g.slug, g.name);
-      if (!muted[chaveDoGrupo(g)] && !g.muted) {
+      const chave = chaveDoGrupo(g);
+      nomesPorSlug.set(chave, g.name);
+      if (!muted[chave] && !g.muted) {
         try {
-          safeDataPath(g.slug, 'messages.jsonl');
-          slugsAtivos.push(g.slug);
+          alvos.push({ chave, puro: g.slug, arquivo: safeDataPathLinha(g.linha, g.slug, 'messages.jsonl') });
         } catch {
           // ignora slug inválido
         }
@@ -234,17 +238,16 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
   } else {
     try {
       const entries = await readdir(dataDir, { withFileTypes: true });
-      slugsAtivos = entries
+      alvos = entries
         .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !muted[e.name])
-        .map((e) => e.name);
+        .map((e) => ({ chave: e.name, puro: e.name, arquivo: join(dataDir, e.name, 'messages.jsonl') }));
     } catch {
-      slugsAtivos = [];
+      alvos = [];
     }
   }
 
   const porConversa = await Promise.all(
-    slugsAtivos.map(async (slug): Promise<NotificacaoItem[]> => {
-      const arq = join(dataDir, slug, 'messages.jsonl');
+    alvos.map(async ({ chave: slug, puro, arquivo: arq }): Promise<NotificacaoItem[]> => {
       const cauda = await lerCaudaArquivo(arq, CAUDA_MENSAGENS_BYTES);
       if (!cauda) return [];
       const registros: MessageRecord[] = [];
@@ -260,7 +263,7 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
       if (!registros.length) return [];
       const ultimo = registros.at(-1);
       const chatNome =
-        nomesPorSlug.get(slug) ?? conversationName(slug, ultimo?.group ?? slug, registros);
+        nomesPorSlug.get(slug) ?? conversationName(puro, ultimo?.group ?? puro, registros);
       nomesPorSlug.set(slug, chatNome);
 
       const itensChat: NotificacaoItem[] = [];
@@ -276,9 +279,15 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
     }),
   );
 
-  const caudaEntregas = await lerCaudaArquivo(join(dataDir, '.entregas.jsonl'), CAUDA_ENTREGAS_BYTES);
+  // `.entregas.jsonl` de CADA linha: slug puro vira chave da linha dona.
+  const registroEntregas = dataDir === DATA_DIR ? registroDeLinhas() : null;
+  const arquivosEntregas = registroEntregas
+    ? linhasAtivas(registroEntregas).map((l) => ({ linhaId: l.id, arquivo: join(dirDaLinha(l.id, registroEntregas), '.entregas.jsonl') }))
+    : [{ linhaId: idDaLinhaPadrao(), arquivo: join(dataDir, '.entregas.jsonl') }];
   const entregasPorId = new Map<string, NotificacaoItem>();
-  if (caudaEntregas) {
+  for (const { linhaId, arquivo } of arquivosEntregas) {
+    const caudaEntregas = await lerCaudaArquivo(arquivo, CAUDA_ENTREGAS_BYTES);
+    if (!caudaEntregas) continue;
     for (const linha of caudaEntregas.split('\n')) {
       const l = linha.trim();
       if (!l) continue;
@@ -288,9 +297,11 @@ export async function listarNotificacoes(opts: OpcoesNotificacoes = {}): Promise
       } catch {
         continue;
       }
-      const slug = ev.slug?.trim();
-      if (!slug || muted[slug]) continue;
-      const item = formatarNotificacaoEntrega(ev, nomesPorSlug.get(slug) ?? slug);
+      const puro = ev.slug?.trim();
+      if (!puro) continue;
+      const slug = registroEntregas ? chaveDe(linhaId, puro, registroEntregas) : puro;
+      if (muted[slug]) continue;
+      const item = formatarNotificacaoEntrega({ ...ev, slug }, nomesPorSlug.get(slug) ?? slug);
       if (!item) continue;
       const tsMs = Date.parse(item.timestamp);
       if (Number.isNaN(tsMs) || tsMs < corteMs) continue;

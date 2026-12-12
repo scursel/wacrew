@@ -5,7 +5,8 @@ import { type GroupSummary, chaveDoGrupo, listGroups, readGroupRecords } from '.
 import { lerUsuarios } from './equipe/usuarios';
 import { type GroupVerdict, evaluateGroup } from './inbox';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
-import { fundirMensagens, slugsIrmaosDeDm } from './dm-irmaos';
+import { fundirMensagens } from './dm-irmaos';
+import { resolverIrmaosDmDe } from './dm-conversa';
 import { lerContatosCrm } from './contatos-crm';
 import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
 import { lerOrcamentos, precisaVisao, resumirOrcamentos } from './orcamentos';
@@ -193,7 +194,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
     lerOS().catch((): Record<string, EstadoOS> => ({})),
   ]);
   const paraVisao: Array<CandidatoVisao & { ts: string }> = [];
-  const existentes = new Set(groups.map((g) => g.slug));
+  const existentes = new Set(groups.map((g) => chaveDoGrupo(g)));
 
   const cards = await Promise.all(
     groups.map(async (g: GroupSummary): Promise<ClienteLinha> => {
@@ -209,7 +210,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
       }));
       const ultimaTimestamp = g.lastTimestamp;
       // DM partido (telefone e LID): os orçamentos das duas pontas contam juntos.
-      const irmaos = slugsIrmaosDeDm(g.slug, contacts, existentes);
+      const irmaos = resolverIrmaosDmDe(chave, contacts, existentes).irmaos;
       const msgsOrc = irmaos.length > 1 ? fundirMensagens(await Promise.all(irmaos.map((s) => readGroupRecords(s)))) : messages;
       const orc = resumirOrcamentos(irmaos, msgsOrc, orcStore);
       const etiquetas = triage.etiquetas[chave] ?? [];
@@ -254,7 +255,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         ultimoOrcamento: orc.ultimo,
         veiculo: (() => {
           const contato = crm
-            ? [g.slug, ...irmaos].map((id) => crm[id]).find(Boolean) ?? null
+            ? irmaos.map((id) => crm[id]).find(Boolean) ?? null
             : null;
           const principal = veiculoPrincipal(veiculosEfetivos(contato));
           if (!principal) return null;
@@ -265,7 +266,7 @@ return [placa, rotulo].filter(Boolean).join(' · ') || null;
         osEtapa: osMap[chave]?.etapa ?? null,
         osPrevisaoEm: osMap[chave]?.previsaoEm ?? null,
         osAtrasada: previsaoAtrasada(osMap[chave], now),
-        ...atividadeDoChat({ slug: g.slug, nome: g.name, mensagens: comPapel }, equipe, now),
+        ...atividadeDoChat({ slug: chave, nome: g.name, mensagens: comPapel }, equipe, now),
       };
     }),
   );

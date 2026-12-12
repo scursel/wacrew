@@ -867,6 +867,28 @@ export function startControlServer(
               json(400, { error: 'tipo, slug, jid e texto são obrigatórios' });
               return;
             }
+            // F1 (defesa em profundidade): job de OUTRA linha nunca nasce aqui —
+            // sairia pelo número deste coletor. Chave composta define a linha;
+            // slug puro só vale no processo padrão.
+            const chaveEfetiva = b.chave?.trim() ? b.chave.trim() : b.slug;
+            const padraoId = env.WAC_LINHA_PADRAO_ID?.trim()
+              ? env.WAC_LINHA_PADRAO_ID.trim()
+              : 'principal';
+            const idxSep = chaveEfetiva.indexOf('--');
+            const linhaDaChave = idxSep > 0 ? chaveEfetiva.slice(0, idxSep) : env.WAC_LINHA_ID;
+            const linhaEfetiva = linhaDaChave === padraoId ? padraoId : linhaDaChave;
+            const linhaDeclarada = (b as { linha?: unknown }).linha;
+            if (
+              linhaEfetiva !== env.WAC_LINHA_ID ||
+              (typeof linhaDeclarada === 'string' &&
+                linhaDeclarada.trim() &&
+                linhaDeclarada.trim() !== env.WAC_LINHA_ID)
+            ) {
+              json(409, {
+                error: `job é da linha "${linhaEfetiva}", mas este coletor é "${env.WAC_LINHA_ID}" — crie o job no coletor da linha certa`,
+              });
+              return;
+            }
             const estado =
               b.estado === 'agendada' || b.estado === 'aguardando_aprovacao'
                 ? b.estado

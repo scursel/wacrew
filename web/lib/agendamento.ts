@@ -162,7 +162,7 @@ export async function criarAgendamentoServico(
   })();
 
 const [contato, destinoJid] = await Promise.all([
-    lerContatosCrm().then((crm) => crm[chaveNormalizada] ?? crm[opts.slug] ?? null).catch(() => null),
+    lerContatosCrm().then((crm) => crm[chaveNormalizada] ?? (chaveNormalizada === opts.slug ? crm[opts.slug] : undefined) ?? null).catch(() => null),
     (deps.resolverJid ? deps.resolverJid(opts.chave) : destinoDaChave(opts.chave)).catch(() => null),
   ]);
   const veiculo: Veiculo | null = contato

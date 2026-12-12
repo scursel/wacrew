@@ -26,6 +26,9 @@ const EnvSchema = z.object({
   /** Identidade desta linha no registro multi-linha (`.linhas.json` do painel).
    * Vazio/ausente = `principal` (instalação de 1 linha, comportamento de hoje). */
   WAC_LINHA_ID: z.string().trim().optional(),
+  /** Id da linha padrão do registro (F12): quando difere de `principal`, o filho
+   * dela não prefixa a chave. O supervisor injeta; ausente = `principal` (legado). */
+  WAC_LINHA_PADRAO_ID: z.string().trim().optional(),
   /** Arquivos globais do painel que o coletor lê (multi-linha): caminho absoluto
    * do `.triage.json` e do `.team.json` na raiz do painel. Ausentes = os do DATA_DIR. */
   WAC_TRIAGE_FILE: z.string().trim().optional(),
@@ -36,6 +39,8 @@ const EnvSchema = z.object({
   WAC_VAPID_FILE: z.string().trim().optional(),
   /** `.contatos-crm.json` do painel (opt-out de pós-venda); default o do DATA_DIR. */
   WAC_CRM_FILE: z.string().trim().optional(),
+  /** `expediente.json` global do painel (F7: vale para todas as linhas); default o do DATA_DIR. */
+  WAC_EXPEDIENTE_FILE: z.string().trim().optional(),
   /** Pastas extras aceitas como origem de mídia pela API de controle (separadas por
    * `:` ou `;`), além do DATA_DIR da linha e do tmpdir de sempre. */
   CONTROL_ALLOWED_DIRS: z.string().trim().optional(),
@@ -45,24 +50,38 @@ type EnvBruto = z.infer<typeof EnvSchema>;
 
 export type Env = Omit<
   EnvBruto,
-  'WAC_CONTROL_PORT' | 'CONTROL_PORT' | 'WAC_LINHA_ID' | 'CONTROL_ALLOWED_DIRS'
+  | 'WAC_CONTROL_PORT'
+  | 'CONTROL_PORT'
+  | 'WAC_LINHA_ID'
+  | 'WAC_LINHA_PADRAO_ID'
+  | 'CONTROL_ALLOWED_DIRS'
 > & {
   /** Porta resolvida: WAC_CONTROL_PORT, senão CONTROL_PORT, senão 4310. */
   CONTROL_PORT: number;
   /** Linha deste processo no registro multi-linha (`principal` = legado de 1 linha). */
   WAC_LINHA_ID: string;
+  /** Id da linha padrão do registro (default `principal`). */
+  WAC_LINHA_PADRAO_ID: string;
   /** Pastas extras da API de controle (lista já separada; vazia = só DATA_DIR + tmpdir). */
   CONTROL_ALLOWED_DIRS: string[];
 };
 
 const bruto = EnvSchema.parse(process.env);
-const { WAC_CONTROL_PORT, CONTROL_PORT, WAC_LINHA_ID, CONTROL_ALLOWED_DIRS, ...resto } = bruto;
+const {
+  WAC_CONTROL_PORT,
+  CONTROL_PORT,
+  WAC_LINHA_ID,
+  WAC_LINHA_PADRAO_ID,
+  CONTROL_ALLOWED_DIRS,
+  ...resto
+} = bruto;
 
 /** Config carregada e validada uma única vez no boot. */
 export const env: Env = {
   ...resto,
   CONTROL_PORT: WAC_CONTROL_PORT ?? CONTROL_PORT ?? 4310,
   WAC_LINHA_ID: WAC_LINHA_ID?.trim() ? WAC_LINHA_ID.trim() : 'principal',
+  WAC_LINHA_PADRAO_ID: WAC_LINHA_PADRAO_ID?.trim() ? WAC_LINHA_PADRAO_ID.trim() : 'principal',
   CONTROL_ALLOWED_DIRS: (CONTROL_ALLOWED_DIRS ?? '')
     .split(/[:;]/)
     .map((p) => p.trim())
@@ -76,7 +95,7 @@ export const env: Env = {
  * do painel; o formato é o contrato).
  */
 export function chaveDaConversa(slug: string, linhaId: string = env.WAC_LINHA_ID): string {
-  return linhaId === 'principal' ? slug : `${linhaId}--${slug}`;
+  return linhaId === env.WAC_LINHA_PADRAO_ID ? slug : `${linhaId}--${slug}`;
 }
 
 /** Últimos 4 dígitos do próprio número (só para JID de telefone; LID não é número). */

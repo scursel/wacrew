@@ -182,8 +182,8 @@ lerContatosCrm().catch(() => ({})),
 
   const chats: Record<string, ChatHoje> = {};
   for (const g of grupos) {
+    // F9: só pela chave completa — slug puro da outra linha atendia sinal errado.
     chats[chaveDoGrupo(g)] = { nome: g.name, avatarPath: g.avatarPath };
-    if (!chats[g.slug]) chats[g.slug] = { nome: g.name, avatarPath: g.avatarPath };
   }
   const porSlug = new Map(grupos.map((g) => [chaveDoGrupo(g), g]));
   const chat = (slug: string, nome?: string): ChatHoje => chats[slug] ?? { nome: nome ?? slug, avatarPath: null };
@@ -194,7 +194,7 @@ lerContatosCrm().catch(() => ({})),
     muted: triagem.muted,
     csatBaixas: csatLista
       .filter((c) => c.nota <= corteCsat)
-      .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
+      .map((c) => ({ slug: c.chave ?? c.slug, nome: chats[c.chave ?? c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
     orcamentosSemRetorno: await orcamentosSemRetorno(chats),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
@@ -246,7 +246,7 @@ chats,
       id: a.id,
       chave: a.chave,
       slug: a.slug,
-      nome: chats[a.chave]?.nome ?? chats[a.slug]?.nome ?? a.slug,
+      nome: chats[a.chave]?.nome ?? a.slug,
       servico: a.servico,
       inicio: a.inicio,
       estado: a.estado,

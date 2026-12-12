@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { corpoJson, ErroApi, jidDoSlug, preflight, respostaOk, rota, slugValido } from "@/lib/api-v1";
 import { dsReact } from "@/lib/data-source";
+import { linhaDeChave } from "@/lib/linhas";
+import { registroDeLinhas } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +32,7 @@ export const PUT = rota("write", async ({ req }) => {
   }
   const jid = await jidDoSlug(corpo.chat);
   if (!jid) throw new ErroApi("not_found", `chat "${corpo.chat}" não encontrado`);
-  await dsReact(jid, id, corpo.emoji ?? "", corpo.participant, corpo.fromMe);
+  await dsReact(jid, id, corpo.emoji ?? "", corpo.participant, corpo.fromMe, linhaDeChave(corpo.chat, registroDeLinhas()));
   return respostaOk({ id, chat: corpo.chat, emoji: corpo.emoji ?? "" });
 });
 
@@ -42,7 +44,7 @@ export const DELETE = rota("write", async ({ req }) => {
   }
   const jid = await jidDoSlug(corpo.chat);
   if (!jid) throw new ErroApi("not_found", `chat "${corpo.chat}" não encontrado`);
-  await dsReact(jid, id, "", corpo.participant, corpo.fromMe);
+  await dsReact(jid, id, "", corpo.participant, corpo.fromMe, linhaDeChave(corpo.chat, registroDeLinhas()));
   return respostaOk({ id, chat: corpo.chat, emoji: "" });
 });
 

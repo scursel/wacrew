@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { DATA_DIR, safeDataPath } from './paths';
+import { linhaPadrao, linhaPorId, separarChave } from './linhas';
+import { DATA_DIR, registroDeLinhas, safeDataPathLinha } from './paths';
 
 export interface NotaInterna {
   id: string;
@@ -21,8 +22,22 @@ export function extrairMencoesInternas(texto: string): string[] {
   return [...encontrados];
 }
 
-function arquivoNotas(slug: string, dataDir?: string): string {
-  return dataDir ? join(dataDir, slug, 'notas-internas.jsonl') : safeDataPath(slug, 'notas-internas.jsonl');
+/**
+ * F8: a nota mora na pasta DA LINHA da conversa. Chave composta
+ * (`oficina--dm-X`) resolve para `linhas/oficina/dm-X/notas-internas.jsonl`;
+ * nunca `<DATA_DIR>/oficina--dm-X/` na raiz (pasta fantasma que a varredura
+ * da padrão lia como slug dela). `dataDir` explícito (testes) é a raiz do
+ * painel equivalente — o prefixo da linha entra por baixo dele.
+ */
+function arquivoNotas(chaveOuSlug: string, dataDir?: string): string {
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  if (!dataDir || dataDir === DATA_DIR) {
+    return safeDataPathLinha(linha, slug, 'notas-internas.jsonl');
+  }
+  const linhaObj = linhaPorId(linha, registro) ?? linhaPadrao(registro);
+  const rel = linhaObj.dataDir === '.' ? '' : linhaObj.dataDir;
+  return join(dataDir, ...(rel ? rel.split('/') : []), slug, 'notas-internas.jsonl');
 }
 
 export async function lerNotasInternas(slug: string, dataDir?: string): Promise<NotaInterna[]> {
@@ -51,7 +66,7 @@ export async function adicionarNotaInterna(
 ): Promise<NotaInterna> {
   const texto = input.texto.trim();
   if (!texto) throw new Error('texto obrigatório');
-  const file = dataDir === DATA_DIR ? safeDataPath(slug, 'notas-internas.jsonl') : join(dataDir, slug, 'notas-internas.jsonl');
+  const file = arquivoNotas(slug, dataDir);
   await mkdir(dirname(file), { recursive: true });
   const nota: NotaInterna = {
     id: `nota-${randomUUID()}`,

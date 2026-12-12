@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { corpoJson, ErroApi, jidDoSlug, preflight, respostaOk, rota, slugValido } from "@/lib/api-v1";
 import { dsEditMessage } from "@/lib/data-source";
+import { linhaDeChave } from "@/lib/linhas";
+import { registroDeLinhas } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +26,7 @@ export const PATCH = rota("write", async ({ req }) => {
   if (!texto) throw new ErroApi("invalid_request", "text é obrigatório");
   const jid = await jidDoSlug(chat);
   if (!jid) throw new ErroApi("not_found", `chat "${chat}" não encontrado`);
-  await dsEditMessage(jid, id, texto);
+  await dsEditMessage(jid, id, texto, linhaDeChave(chat, registroDeLinhas()));
   return respostaOk({ id, chat, text: texto });
 });
 

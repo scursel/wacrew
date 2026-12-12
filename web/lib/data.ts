@@ -430,7 +430,8 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-      if (linha.padrao && entry.name === 'linhas') continue;
+      // F12: `linhas/` só é excluída quando há linha não-padrão (senão pode ser conversa legada).
+      if (linha.padrao && entry.name === 'linhas' && ativas.some((l) => !l.padrao)) continue;
       entradas.push({ linha, slug: entry.name });
     }
   }
