@@ -28,7 +28,7 @@ import { z } from "zod";
 // Imports do painel entram por caminho RELATIVO, nunca pelo alias "@/": este
 // arquivo roda sob tsx (fora do Next), que não resolve os paths do tsconfig —
 // o alias passa no tsc e no next build e só quebra na hora de subir o MCP.
-import { comConta, contaAtiva, contas } from "../lib/contas";
+import { comConta, contaAtiva, contas, erroDeContas } from "../lib/contas";
 import { casaMensagemBusca, normalizarBusca } from "../lib/busca";
 import { ErroAntiFlood } from "../lib/anti-flood-feedback";
 import { compact } from "../lib/context";
@@ -36,7 +36,8 @@ import { dataIsoUtc } from "../lib/data-iso";
 import { type MessageView } from "../lib/data";
 import { ensureLocalMedia } from "../lib/cloud-media";
 import { extractDocumentText } from "../lib/documents";
-import { cloudEnabled } from "../lib/cloud";
+import { cloudEnabled, mcpRemote } from "../lib/cloud";
+import { resolverConversa } from "../lib/equipe/resolver";
 import { notaModoLocal } from "../lib/modo-local";
 import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
 import { ehCaminhoAbsoluto } from "../lib/caminho-midia";
@@ -502,7 +503,7 @@ function registrarTool(
   // biome-ignore lint/suspicious/noExplicitAny: idem
   handler: (args: any, extra: any) => any,
 ) {
-  return server.registerTool(
+return server.registerTool(
     nome,
     {
       ...config,
@@ -514,7 +515,19 @@ function registrarTool(
         ...config.annotations,
       },
     } as never,
-    handler as never,
+    // Configuração de contas inválida: a tool falha nomeando a causa (WAC_CLOUD_URL/
+    // WAC_CONTAS) em vez de concluir que a linha não tem conversas. Sem configuração
+    // nenhuma, erroDeContas() é null e nada muda (modo local puro segue funcionando).
+    (async (args: unknown, extra: unknown) => {
+      const erro = erroDeContas();
+      if (erro) {
+        return fail(
+          `configuração de contas inválida: ${erro}. Corrija WAC_CLOUD_URL/WAC_CONTAS — ` +
+            `não é que a linha não tenha conversas, a configuração está errada.`,
+        );
+      }
+      return handler(args as never, extra);
+    }) as never,
   );
 }
 
@@ -1845,18 +1858,23 @@ registrarTool(
       "chegar DEPOIS faz ele voltar pra fila. Não envia nada nem avisa o cliente. Sem 'ate', usa agora. Pra parar de alertar " +
       "o chat de vez, use 'silenciar_grupo'.",
     inputSchema: {
-      grupo: z.string().describe("slug do grupo (de listar_grupos)"),
+grupo: z.string().describe("slug, nome ou jid do chat (de listar_grupos)"),
       ate: z
         .string()
         .optional()
         .describe("ISO timestamp 'resolvido até aqui'; default = agora"),
     },
   },
-  async ({ grupo, ate }) => {
+async ({ grupo, ate }) => {
     try {
       const iso = ate === undefined ? new Date().toISOString() : dataIsoUtc(ate);
       if (iso === null) return fail("ate precisa ser uma data ISO");
-      await dsSetResolved(grupo, iso);
+      // Mesma regra do painel: resolverConversa grava o corte em todos os lados da
+      // conversa (DM telefone × LID) e solta o responsável. No modo remoto quem
+      // resolve é a rota /api/triage do painel, que já usa resolverConversa.
+      const { slug } = await slugDeChat(grupo);
+      if (mcpRemote()) await dsSetResolved(slug, iso);
+      else await resolverConversa(slug, iso);
       return ok({ grupo, ate: iso }, `Grupo "${grupo}" marcado como resolvido até ${iso}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao marcar resolvido");

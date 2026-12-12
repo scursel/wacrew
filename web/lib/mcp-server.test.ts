@@ -22,8 +22,11 @@ afterEach(async () => {
 
 type Resposta = { id?: number; result?: any; error?: unknown };
 
-/** Sobe o servidor, faz initialize + tools/list e devolve as duas respostas. */
-async function subirServidor(env: Record<string, string>): Promise<{ init: Resposta; lista: Resposta }> {
+/** Sobe o servidor, faz initialize + tools/list e devolve as respostas. Com `chamar`, roda tools/call nela (id 3). */
+async function subirServidor(
+  env: Record<string, string>,
+  chamar?: string,
+): Promise<{ init: Resposta; lista: Resposta; chamada?: Resposta }> {
   const dir = await mkdtemp(join(tmpdir(), "wac-mcp-smoke-"));
   diretorios.push(dir);
   const proc = spawn(process.execPath, [TSX, SERVER], {
@@ -88,9 +91,12 @@ async function subirServidor(env: Record<string, string>): Promise<{ init: Respo
     });
     const init = await esperar(1);
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
-    send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const lista = await esperar(2);
-    return { init, lista };
+    if (!chamar) return { init, lista };
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: chamar, arguments: {} } });
+    const chamada = await esperar(3);
+    return { init, lista, chamada };
   } finally {
     proc.kill();
   }
@@ -103,6 +109,13 @@ describe("servidor MCP (smoke)", () => {
     expect(instructions.length).toBeGreaterThan(0);
     expect(lista.result?.tools).toHaveLength(TOOLS_ESPERADAS);
     expect(Buffer.byteLength(instructions, "utf8")).toBeLessThanOrEqual(LIMITE_INSTRUCTIONS);
+  }, 60_000);
+
+it("com a config de contas inválida, a tool falha nomeando WAC_CLOUD_URL (não conclui que não há conversas)", async () => {
+    const { chamada } = await subirServidor({ WAC_CLOUD_URL: "painel.exemplo.com" }, "listar_grupos");
+    const resultado = (chamada?.result ?? {}) as { isError?: boolean; content?: Array<{ text?: string }> };
+    expect(resultado.isError).toBe(true);
+    expect(resultado.content?.[0]?.text).toContain("WAC_CLOUD_URL");
   }, 60_000);
 
   it("mantém as instructions até 2 KB com duas contas", async () => {
