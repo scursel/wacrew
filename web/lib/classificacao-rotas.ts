@@ -98,6 +98,8 @@ export const CLASSIFICACAO: Record<string, 'dono' | 'atendimento' | 'publico'> =
   'api/metricas/route.ts': 'dono',
   'api/notificacoes/route.ts': 'dono',
   'api/orcamentos/route.ts': 'dono',
+  'api/os/route.ts': 'dono',
+  'api/atendimento/os/route.ts': 'atendimento',
   'api/pair-code/route.ts': 'dono',
   'api/presence/route.ts': 'dono',
   'api/profile/route.ts': 'dono',

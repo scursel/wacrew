@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import {
   criarColuna,
+  estadoOficina,
+  etapaDaColuna,
   excluirColuna,
   moverCartao,
   recolherColuna,
   renomearColuna,
 } from "@/lib/kanban";
 import { readKanban, writeKanban } from "@/lib/kanban-store";
+import { definirEtapaOS } from "@/lib/os";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +19,7 @@ export async function GET() {
 }
 
 interface Acao {
-  acao: "mover" | "criar" | "renomear" | "excluir" | "recolher";
+  acao: "mover" | "criar" | "renomear" | "excluir" | "recolher" | "modelo-oficina" | "modelo-livre";
   slug?: string;
   colunaId?: string;
   nome?: string;
@@ -33,9 +36,21 @@ export async function POST(req: Request) {
 
   let state = await readKanban();
   switch (a.acao) {
-    case "mover":
+case "mover":
       if (!a.slug || !a.colunaId) break;
       state = moverCartao(state, a.slug, a.colunaId);
+      // Modelo oficina: mover o cartão É mudar a etapa da OS (e vice-versa via
+      // colunaDaEtapa na leitura). No modelo livre, o quadro não toca na OS.
+      if (state.modelo === "oficina") {
+        const etapa = etapaDaColuna(state, a.colunaId);
+        if (etapa) await definirEtapaOS(a.slug, etapa, { por: "@dono" });
+      }
+      break;
+case "modelo-oficina":
+      state = estadoOficina(state);
+      break;
+    case "modelo-livre":
+      state = { ...state, modelo: "livre" };
       break;
     case "criar":
       if (!a.nome) break;
