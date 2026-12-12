@@ -8,15 +8,9 @@ export type ColunaId =
   | 'tipo'
   | 'orcamentos'
   | 'etiquetas'
-  | 'contrato'
-  | 'uso'
   | 'atividade'
-  | 'entregas'
   | 'esperando'
   | 'ultima'
-  | 'renovacao'
-  | 'msgsEntrega'
-  | 'valorEntrega'
   | 'equipe'
   | 'previa'
   | 'nota';
@@ -37,15 +31,9 @@ export const COLUNAS: DefColuna[] = [
   { id: 'tipo', rotulo: 'Tipo', padrao: 'sempre' },
   { id: 'orcamentos', rotulo: 'Orçamentos enviados', cabecalho: 'Orçamentos', padrao: 'sempre', ordem: 'orcamento' },
   { id: 'etiquetas', rotulo: 'Etiquetas', padrao: 'sempre' },
-  { id: 'contrato', rotulo: 'Contrato', padrao: 'sempre', ordem: 'contrato' },
-  { id: 'uso', rotulo: 'Uso do contrato', padrao: 'sempre', ordem: 'uso' },
   { id: 'atividade', rotulo: 'Atividade, 30 dias', padrao: 'sempre', ordem: 'atividade' },
-  { id: 'entregas', rotulo: 'Entregas em 30 dias', cabecalho: 'Entregas', padrao: 'sempre', direita: true, ordem: 'entregas' },
   { id: 'esperando', rotulo: 'Esperando', padrao: 'sempre', direita: true, ordem: 'espera' },
   { id: 'ultima', rotulo: 'Última msg', padrao: 'sempre', direita: true, ordem: 'ultima' },
-  { id: 'renovacao', rotulo: 'Renovação', padrao: 'largo' },
-  { id: 'msgsEntrega', rotulo: 'Msgs por entrega', padrao: 'largo', direita: true },
-  { id: 'valorEntrega', rotulo: 'Valor por entrega', padrao: 'largo', direita: true },
   { id: 'equipe', rotulo: 'Equipe', padrao: 'largo' },
   { id: 'previa', rotulo: 'Última mensagem', padrao: 'oculta' },
   { id: 'nota', rotulo: 'Nota', padrao: 'oculta' },

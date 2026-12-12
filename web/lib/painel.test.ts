@@ -4,7 +4,6 @@ import {
   type ConversaPainel,
   conversaDeTrabalho,
   diasDoPeriodo,
-  entregasPorMes,
   faixasDeResposta,
   janelasDaFila,
   mediana,
@@ -189,30 +188,6 @@ describe('dias em Brasília', () => {
   });
 });
 
-describe('entregasPorMes', () => {
-  const f = (em: string) => ({ em });
-  it('12 meses até o atual, com rótulo curto, e a média dos meses anteriores desde a primeira entrega', () => {
-    const r = entregasPorMes(
-      [f('2026-08-10T12:00:00Z'), f('2026-09-01T02:00:00Z'), f('2026-09-15T12:00:00Z'), f('2026-10-02T12:00:00Z')],
-      AGORA,
-    );
-    expect(r.meses).toHaveLength(12);
-    expect(r.meses[0]).toEqual({ mes: '2025-11', rotulo: 'nov', n: 0 });
-    // 2026-09-01T02:00Z ainda é 31 de agosto em Brasília.
-    expect(r.meses.slice(-3)).toEqual([
-      { mes: '2026-08', rotulo: 'ago', n: 2 },
-      { mes: '2026-09', rotulo: 'set', n: 1 },
-      { mes: '2026-10', rotulo: 'out', n: 1 },
-    ]);
-    expect(r.media).toBeCloseTo(1.5);
-    expect([r.atual, r.anterior, r.nomeMes, r.nomeMesAnterior]).toEqual([1, 1, 'outubro', 'setembro']);
-  });
-  it('sem entrega antes do mês atual não há média', () => {
-    expect(entregasPorMes([f('2026-10-02T12:00:00Z')], AGORA).media).toBeNull();
-    expect(entregasPorMes([], AGORA).media).toBeNull();
-  });
-});
-
 describe('montarPainel', () => {
   const conversas = [
     conversa(
@@ -232,7 +207,7 @@ describe('montarPainel', () => {
     ),
     conversa('ebano', [['2026-10-08T14:00:00Z', 'cliente'], ['2026-10-08T14:02:00Z', 'equipe']], 'Clínica Ébano'),
   ];
-  const p = montarPainel(conversas, [], AGORA, 7);
+  const p = montarPainel(conversas, AGORA, 7);
 
   it('recebidas no período, no anterior e a variação', () => {
     expect(p.dias).toEqual(['2026-10-06', '2026-10-07', '2026-10-08', '2026-10-09', '2026-10-10', '2026-10-11', '2026-10-12']);
@@ -270,7 +245,7 @@ describe('montarPainel', () => {
     expect(p.calor.flat().reduce((s, n) => s + n, 0)).toBe(4);
   });
   it('resposta sem registro de origem só aparece quando existe', () => {
-    const q = montarPainel([conversa('x', [['2026-10-12T10:00:00Z', 'cliente'], ['2026-10-12T10:01:00Z', 'sem-registro']])], [], AGORA, 7).quem;
+    const q = montarPainel([conversa('x', [['2026-10-12T10:00:00Z', 'cliente'], ['2026-10-12T10:01:00Z', 'sem-registro']])], AGORA, 7).quem;
     expect(q.map((x) => x.id)).toEqual(['celular', 'painel', 'equipe', 'ia', 'sem-registro']);
     expect(q.at(-1)?.rotulo).toBe('Sem registro');
     expect(q.at(-1)?.pct).toBe(100);
@@ -290,7 +265,7 @@ describe('conversaDeTrabalho', () => {
 });
 
 describe('rodapesDosIndicadores', () => {
-  const base = montarPainel([], [], AGORA, 30);
+  const base = montarPainel([], AGORA, 30);
   it('mais mensagens ganha o chip verde; menos fica neutro; sem base não há chip', () => {
     const p = { ...base, recebidas: { ...base.recebidas, total: 112, anterior: 100, variacao: 0.12 } };
     expect(rodapesDosIndicadores(p).recebidas).toEqual({ chip: { texto: '+12%', tom: 'ok' }, texto: 'vs. 30 dias anteriores' });
@@ -306,13 +281,6 @@ describe('rodapesDosIndicadores', () => {
     expect(r(0, 18 * MIN)).toEqual({ chip: { texto: '0%', tom: 'neutro' }, texto: 'igual aos 30 dias anteriores' });
     expect(r(null, 18 * MIN)).toEqual({ chip: null, texto: 'sem respostas nos 30 dias anteriores' });
     expect(r(null, null)).toEqual({ chip: null, texto: 'sem respostas no período' });
-  });
-  it('entregas: diferença para o mês anterior', () => {
-    const e = (atual: number, anterior: number) =>
-      rodapesDosIndicadores({ ...base, entregas: { ...base.entregas, atual, anterior, nomeMesAnterior: 'setembro' } }).entregas;
-    expect(e(11, 9)).toEqual({ chip: { texto: '+2', tom: 'ok' }, texto: '9 em setembro' });
-    expect(e(3, 9)).toEqual({ chip: { texto: '−6', tom: 'neutro' }, texto: '9 em setembro' });
-    expect(e(0, 0)).toEqual({ chip: null, texto: 'nenhuma em setembro' });
   });
 });
 

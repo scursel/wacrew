@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Contrato } from './dashboard';
 import type { Evento } from './google/evento';
 import {
   agendaDoDia,
   compromissosRestantes,
-  contratosNoLimite,
   dataPorExtenso,
-  estadoDoColetor,
+  estadoDoWhatsApp,
   fraseDoDia,
   interrompidasHoje,
   ordenarTickets,
@@ -14,7 +12,6 @@ import {
   resumoEsperando,
   sinaisDoDia,
   textoDaFila,
-  textoEntregasAnteriores,
 } from './hoje';
 
 const MIN = 60_000;
@@ -74,80 +71,41 @@ describe('resumoEsperando', () => {
   });
 });
 
-describe('estadoDoColetor', () => {
+describe('estadoDoWhatsApp', () => {
   it('aberto, pareando (QR ou conectando) ou desconectado', () => {
-    expect(estadoDoColetor({ connection: 'open' })).toBe('conectado');
-    expect(estadoDoColetor({ connection: 'close', qr: 'abc' })).toBe('pareando');
-    expect(estadoDoColetor({ connection: 'connecting' })).toBe('pareando');
-    expect(estadoDoColetor({ connection: 'qr' })).toBe('pareando');
-    expect(estadoDoColetor({ connection: 'close' })).toBe('desconectado');
-    expect(estadoDoColetor(null)).toBe('desconectado');
-  });
-});
-
-describe('textoEntregasAnteriores', () => {
-  it('compara com o mês anterior em texto curto', () => {
-    expect(textoEntregasAnteriores(9, 'setembro')).toBe('9 em setembro');
-    expect(textoEntregasAnteriores(1, 'setembro')).toBe('1 em setembro');
-    expect(textoEntregasAnteriores(0, 'setembro')).toBe('nenhuma em setembro');
+    expect(estadoDoWhatsApp({ connection: 'open' })).toBe('conectado');
+    expect(estadoDoWhatsApp({ connection: 'close', qr: 'abc' })).toBe('pareando');
+    expect(estadoDoWhatsApp({ connection: 'connecting' })).toBe('pareando');
+    expect(estadoDoWhatsApp({ connection: 'qr' })).toBe('pareando');
+    expect(estadoDoWhatsApp({ connection: 'close' })).toBe('desconectado');
+    expect(estadoDoWhatsApp(null)).toBe('desconectado');
   });
 });
 
 describe('sinaisDoDia', () => {
-  const contrato = (c: Partial<Contrato>): Contrato => ({
-    estado: 'ativo',
-    inicio: null,
-    fim: null,
-    valorMensal: null,
-    limiteMensagens: null,
-    nota: '',
-    ...c,
-  });
-  const linhas = [
-    { slug: 'rota', nome: 'Rota Fit', contrato: contrato({}), sinais: ['sem-entrega-30d' as const] },
-    { slug: 'alfa', nome: 'Alfa Imóveis', contrato: contrato({ fim: '2026-11-04' }), sinais: ['renovacao-30d' as const] },
-    { slug: 'casa', nome: 'Casa Lima', contrato: contrato({ estado: 'encerrado' }), sinais: ['encerrado-ativo' as const] },
-    { slug: 'pires', nome: 'Oficina Pires', contrato: contrato({ fim: '2026-10-01' }), sinais: ['encerrado-ativo' as const] },
-    { slug: 'nova', nome: 'Nova', contrato: contrato({ estado: 'sem' }), sinais: ['sem-contrato-ativo' as const] },
-    { slug: 'verde', nome: 'Verde Agro', contrato: contrato({ estado: 'pausado' }), sinais: ['pausado-ativo' as const] },
-    { slug: 'amanha', nome: 'Amanhã', contrato: contrato({ fim: '2026-10-13' }), sinais: ['renovacao-30d' as const] },
-    { slug: 'ebano', nome: 'Clínica Ébano', contrato: contrato({ limiteMensagens: 300 }), sinais: ['acima-do-contrato' as const] },
-  ];
   const esperando = [
     { slug: 'norte', groupName: 'Norte Logística', waitingMs: 26 * H },
     { slug: 'bonito', groupName: 'Café Bonito', waitingMs: 3 * 24 * H + 5 * H },
     { slug: 'trigal', groupName: 'Padaria Trigal', waitingMs: 5 * H },
   ];
-  const s = sinaisDoDia(linhas, esperando, AGORA);
+  const s = sinaisDoDia(esperando, AGORA);
 
-  it('texto curto por sinal, com a contagem de dias até a renovação', () => {
+  it('só quem espera há mais de 24 h vira sinal', () => {
     expect(s.map((x) => [x.slug, x.texto, x.tom])).toEqual([
       ['norte', 'sem resposta há 26 h', 'perigo'],
       ['bonito', 'sem resposta há 3 dias', 'perigo'],
-      ['casa', 'contrato encerrado', 'perigo'],
-      ['pires', 'contrato vencido', 'perigo'],
-      ['rota', 'sem entrega há 30 dias', 'atencao'],
-      ['nova', 'ativo sem contrato', 'atencao'],
-      ['verde', 'pausado, mas ativo', 'atencao'],
-      ['ebano', 'acima do contrato', 'atencao'],
-      ['alfa', 'renova em 23 dias', 'neutro'],
-      ['amanha', 'renova amanhã', 'neutro'],
     ]);
   });
   it('cada item tem chave única', () => {
     expect(new Set(s.map((x) => x.chave)).size).toBe(s.length);
   });
-  it('cada item explica o que fazer, como a lista do painel', () => {
+  it('cada item explica o que fazer', () => {
     expect(s.find((x) => x.slug === 'norte')?.explicacao).toBe(
       'cliente esperando resposta há mais de 24 h: responder ou marcar como resolvido na caixa',
-    );
-    expect(s.find((x) => x.slug === 'rota')?.explicacao).toBe(
-      'cliente ativo e pagando, sem nenhuma entrega registrada em 30 dias',
     );
   });
   it('inclui remetente e prévia da mensagem no sinal de espera quando disponível', () => {
     const comPrevia = sinaisDoDia(
-      [],
       [
         { slug: 'acme', groupName: 'Acme Corp', waitingMs: 30 * H, who: 'Marina', preview: 'Consegue revisar o relatório?' },
         { slug: 'dm-1', groupName: 'Carlos', waitingMs: 28 * H, who: 'Carlos', preview: 'Bom dia, tudo certo?' },
@@ -159,7 +117,6 @@ describe('sinaisDoDia', () => {
   });
   it('corta esperas paradas acima de 7 dias (ESPERA_PARADA_MS)', () => {
     const res = sinaisDoDia(
-      [],
       [
         { slug: 'no-limite', groupName: 'Banco X', waitingMs: 7 * 24 * H },
         { slug: 'parada', groupName: 'Portaria', waitingMs: 7 * 24 * H + 1 },
@@ -169,53 +126,18 @@ describe('sinaisDoDia', () => {
     expect(res.map((x) => x.slug)).toEqual(['no-limite']);
   });
   it('filtra sinais ignorados e conversas silenciadas (muted)', () => {
-    const filtrados = sinaisDoDia(linhas, esperando, AGORA, {
+    const filtrados = sinaisDoDia(esperando, AGORA, {
       sinaisIgnorados: {
         'norte|espera': '2026-10-12T10:00:00Z',
-        'rota|sem-entrega-30d': '2026-10-12T10:00:00Z',
       },
       muted: {
         bonito: true,
-        casa: true,
       },
     });
     const chaves = filtrados.map((x) => x.chave);
     expect(chaves).not.toContain('norte|espera');
-    expect(chaves).not.toContain('rota|sem-entrega-30d');
     expect(filtrados.some((x) => x.slug === 'bonito')).toBe(false);
-    expect(filtrados.some((x) => x.slug === 'casa')).toBe(false);
-    expect(chaves).toContain('pires|encerrado-ativo');
-  });
-});
-
-describe('contratosNoLimite', () => {
-  const linha = (slug: string, msgsCliente30d: number, c: Partial<Contrato>) => ({
-    slug,
-    nome: slug.toUpperCase(),
-    msgsCliente30d,
-    contrato: { estado: 'ativo' as const, inicio: null, fim: null, valorMensal: null, limiteMensagens: null, nota: '', ...c },
-  });
-  it('só contrato ativo com limite, do mais acima do limite para o mais folgado', () => {
-    const r = contratosNoLimite(
-      [
-        linha('folgado', 40, { limiteMensagens: 200 }),
-        linha('acima', 412, { limiteMensagens: 300 }),
-        linha('perto', 142, { limiteMensagens: 150 }),
-        linha('semLimite', 900, {}),
-        linha('pausado', 500, { estado: 'pausado', limiteMensagens: 100 }),
-        linha('vencido', 500, { limiteMensagens: 100, fim: '2026-10-01' }),
-      ],
-      AGORA,
-    );
-    expect(r).toEqual([
-      { slug: 'acima', nome: 'ACIMA', valor: 412, limite: 300 },
-      { slug: 'perto', nome: 'PERTO', valor: 142, limite: 150 },
-      { slug: 'folgado', nome: 'FOLGADO', valor: 40, limite: 200 },
-    ]);
-  });
-  it('empate no uso vai para quem mandou mais', () => {
-    const r = contratosNoLimite([linha('a', 50, { limiteMensagens: 100 }), linha('b', 100, { limiteMensagens: 200 })], AGORA);
-    expect(r.map((x) => x.slug)).toEqual(['b', 'a']);
+    expect(filtrados).toEqual([]);
   });
 });
 

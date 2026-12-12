@@ -18,7 +18,7 @@ const KEY_NORMALIZE: Record<string, string> = {
   Shift: 'Shift',
 };
 
-function isTypingInField(target: EventTarget | null): boolean {
+export function isTypingInField(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;

@@ -104,17 +104,29 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
   const [vistoEm, setVistoEm] = useState<string>("");
   const [prefs, setPrefs] = useState<PrefsNotificacao>(PREFS_PADRAO);
   const [avisoPermissao, setAvisoPermissao] = useState<string | null>(null);
-  const [rotuloSO, setRotuloSO] = useState("Alerta no navegador");
+  const [pushIndisponivel, setPushIndisponivel] = useState<string | null>(null);
   const [toast, setToast] = useState<NotificacaoItem | null>(null);
 
+  // Sem suporte ou com a permissão bloqueada, o interruptor de avisos do
+  // sistema fica desligado e explicado já na abertura do painel.
   useEffect(() => {
-    const ua = navigator.userAgent || "";
-    const plat = navigator.platform || "";
-    if (/Mac/i.test(plat) || /Macintosh|Mac OS/i.test(ua)) setRotuloSO("Alerta no Mac");
-    else if (/Win/i.test(plat) || /Windows/i.test(ua)) setRotuloSO("Alerta no Windows");
-    else if (/Linux/i.test(plat) || /Linux/i.test(ua)) setRotuloSO("Alerta no Linux");
-    else setRotuloSO("Alerta no navegador");
-  }, []);
+    if (!aberto) return;
+    let motivo: string | null = null;
+    if (!contextoSeguroParaPush()) {
+      motivo = "Os avisos do sistema exigem uma conexão segura (HTTPS). O som e o banner no painel já funcionam aqui.";
+    } else if (typeof Notification === "undefined") {
+      motivo = "Este navegador não oferece avisos do sistema.";
+    } else if (Notification.permission === "denied") {
+      motivo =
+        "Os avisos do sistema estão bloqueados neste navegador. Libere nas configurações do site (ícone de cadeado) e reabra este painel.";
+    }
+    setPushIndisponivel(motivo);
+    if (motivo && prefsRef.current.alertaSistema) {
+      setPrefs(salvarPrefsNotificacao({ alertaSistema: false }));
+    }
+    // Só na abertura: ligar/desligar pelo interruptor não deve reavaliar o aviso.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto]);
 
   const gatilhoRef = useRef<HTMLButtonElement>(null);
   const painelRef = useRef<HTMLDivElement>(null);
@@ -597,22 +609,25 @@ export function Notificacoes({ groups }: { groups: GroupMeta[] }) {
                 type="button"
                 role="switch"
                 aria-checked={prefs.alertaSistema}
+                disabled={pushIndisponivel !== null}
                 onClick={alternarAlertaNativo}
-                title={`Disparar notificação nativa (${rotuloSO}) quando chegar mensagem nova`}
+                title={
+                  pushIndisponivel ?? "Disparar um aviso do sistema quando chegar mensagem nova"
+                }
                 className={`flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium transition-colors ${
                   prefs.alertaSistema
                     ? "bg-accent-soft text-accent"
                     : "text-fg-faint hover:bg-elevated hover:text-fg"
-                }`}
+                } ${pushIndisponivel !== null ? "cursor-not-allowed opacity-50 hover:bg-transparent" : ""}`}
               >
-                <span>{rotuloSO.replace("Alerta no ", "")}</span>
+                <span>Avisos do sistema</span>
               </button>
             </div>
           </div>
 
-          {avisoPermissao && (
+          {(pushIndisponivel ?? avisoPermissao) && (
             <div className="border-b border-line bg-elevated px-3 py-2 text-[11.5px] leading-snug text-fg-dim">
-              {avisoPermissao}
+              {pushIndisponivel ?? avisoPermissao}
             </div>
           )}
 

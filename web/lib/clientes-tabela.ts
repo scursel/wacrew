@@ -1,18 +1,14 @@
 /**
- * Contas da tabela de clientes: atividade por dia, rótulos de contrato e de data,
- * filtros, ordenação e totais. Puro e sem `node:*`: o servidor monta as linhas e o
+ * Contas da tabela de clientes: atividade por dia, rótulos de data, filtros,
+ * ordenação e totais. Puro e sem `node:*`: o servidor monta as linhas e o
  * navegador filtra e ordena com as mesmas funções. Datas sempre em Brasília.
  */
 import { hhmm, minutosBrt } from './agenda-semana';
-import type { Contrato, EstadoContrato } from './dashboard';
-import { dataCurta } from './formatar-data';
 
 const DIA_MS = 86_400_000;
 const OFFSET_MS = 3 * 3_600_000;
-/** Dias da coluna de atividade e da janela de uso do contrato. */
+/** Dias da coluna de atividade. */
 export const DIAS_ATIVIDADE = 30;
-/** Contrato que vence até este número de dias pede renovação (mesma régua do painel). */
-const DIAS_RENOVACAO = 30;
 const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
@@ -26,13 +22,8 @@ export interface LinhaCliente {
   waitingMs: number;
   silenciado: boolean;
   ultimaTimestamp: string | null;
-  /** Mensagens do cliente nos últimos 30 dias: o que o limite do contrato mede. */
+  /** Mensagens do cliente nos últimos 30 dias. */
   msgsCliente30d: number;
-  /** Mensagens do cliente em 30 dias que o contrato comporta; null = sem limite. */
-  limite: number | null;
-  entregas30d: number;
-  entregasTotal: number;
-  contrato: Contrato;
   /** Orçamentos enviados: no autocenter, quem recebeu orçamento é cliente. */
   orcamentos?: number;
 }
@@ -40,11 +31,6 @@ export interface LinhaCliente {
 /** Dias desde a época, contados na meia-noite de Brasília. */
 function diaNum(ms: number): number {
   return Math.floor((ms - OFFSET_MS) / DIA_MS);
-}
-
-/** Mesma contagem para uma data pura `YYYY-MM-DD`. */
-function diaNumDaData(data: string): number {
-  return Math.floor(Date.parse(`${data}T00:00:00Z`) / DIA_MS);
 }
 
 /**
@@ -85,83 +71,16 @@ export function rotuloUltimaMsg(iso: string | null, agoraMs: number): string {
   return d.getUTCFullYear() === anoAgora ? base : `${base} ${d.getUTCFullYear()}`;
 }
 
-/** Data pura `YYYY-MM-DD` curta: "30 out", com o ano só quando não é o atual. */
-export function diaEMes(data: string | null, agoraMs: number): string {
-  if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) return '—';
-  const base = `${Number(data.slice(8, 10))} ${MESES[Number(data.slice(5, 7)) - 1] ?? ''}`;
-  const anoAgora = new Date(agoraMs - OFFSET_MS).getUTCFullYear();
-  return Number(data.slice(0, 4)) === anoAgora ? base : `${base} ${data.slice(0, 4)}`;
-}
-
-/** Dias até o fim do contrato (0 = vence hoje, negativo = já venceu); sem fim → null. */
-export function diasAteFim(c: Contrato, agoraMs: number): number | null {
-  return c.fim ? diaNumDaData(c.fim) - diaNum(agoraMs) : null;
-}
-
-/** Contrato ativo e dentro do prazo: é o que entra na soma mensal. */
-export function contratoValendo(c: Contrato, agoraMs: number): boolean {
-  if (c.estado !== 'ativo') return false;
-  const dias = diasAteFim(c, agoraMs);
-  return dias === null || dias >= 0;
-}
-
-/** Ativo que vence nos próximos 30 dias (inclui hoje). */
-export function renovaEmBreve(c: Contrato, agoraMs: number): boolean {
-  const dias = diasAteFim(c, agoraMs);
-  return c.estado === 'ativo' && dias !== null && dias >= 0 && dias <= DIAS_RENOVACAO;
-}
-
-export type TomContrato = 'ok' | 'warn' | 'danger' | 'neutro' | 'mudo';
-
-/** Estado do contrato numa linha: o tom do ponto e o texto ("Renova em 23 dias"). */
-export function rotuloDoContrato(c: Contrato, agoraMs: number): { tom: TomContrato; texto: string } {
-  switch (c.estado) {
-    case 'ativo': {
-      const dias = diasAteFim(c, agoraMs);
-      if (dias !== null && dias < 0) return { tom: 'danger', texto: `Venceu em ${dataCurta(c.fim)}` };
-      if (dias !== null && dias <= DIAS_RENOVACAO) {
-        const quando = dias === 0 ? 'hoje' : dias === 1 ? 'amanhã' : `em ${dias} dias`;
-        return { tom: 'warn', texto: `Renova ${quando}` };
-      }
-      return { tom: 'ok', texto: 'Ativo' };
-    }
-    case 'pausado':
-      return { tom: 'neutro', texto: 'Pausado' };
-    case 'encerrado':
-      return { tom: 'neutro', texto: 'Encerrado' };
-    default:
-      return { tom: 'mudo', texto: 'Sem contrato' };
-  }
-}
-
-const REAIS_INTEIROS = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
-const REAIS_CENTAVOS = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** `1800` → `R$ 1.800`; centavos só quando há. Sem valor → null. */
-export function formatarReais(v: number | null): string | null {
-  if (v === null || !Number.isFinite(v)) return null;
-  return `R$ ${(Number.isInteger(v) ? REAIS_INTEIROS : REAIS_CENTAVOS).format(v)}`;
-}
-
 /**
- * Cliente de trabalho: tem contrato ou entrega registrada, ou é grupo, ou é conversa
- * direta com etiqueta de empresa. Marcado só como "Pessoal" fica de fora.
+ * Cliente de trabalho: recebeu orçamento, ou é grupo, ou é conversa direta
+ * com etiqueta de empresa. Marcado só como "Pessoal" fica de fora.
  */
-export function ehTrabalho(
-  l: Pick<LinhaCliente, 'tipo' | 'etiquetas' | 'contrato' | 'entregasTotal' | 'orcamentos'>,
-): boolean {
-  if (l.contrato.estado !== 'sem' || l.entregasTotal > 0 || (l.orcamentos ?? 0) > 0) return true;
+export function ehTrabalho(l: Pick<LinhaCliente, 'tipo' | 'etiquetas' | 'orcamentos'>): boolean {
+  if ((l.orcamentos ?? 0) > 0) return true;
   const empresas = l.etiquetas.filter((e) => e !== 'Pessoal');
   if (l.etiquetas.includes('Pessoal') && empresas.length === 0) return false;
   return l.tipo === 'grupo' || empresas.length > 0;
 }
-
-export function acimaDoLimite(l: Pick<LinhaCliente, 'msgsCliente30d' | 'limite'>): boolean {
-  return l.limite !== null && l.limite > 0 && l.msgsCliente30d > l.limite;
-}
-
-/** "renova" é o ativo que vence em até 30 dias; o resto é o estado do contrato. */
-export type FiltroContrato = EstadoContrato | 'renova';
 
 /** Recorte rápido da barra de filtros, um de cada vez, como no filtro de antes. */
 export type Segmento = 'todos' | 'esperando' | 'grupos' | 'dms';
@@ -172,7 +91,6 @@ export interface FiltrosClientes {
   busca: string;
   segmento: Segmento;
   etiqueta: string | null;
-  contrato: FiltroContrato | null;
 }
 
 function semAcento(s: string): string {
@@ -192,26 +110,23 @@ function noSegmento(l: LinhaCliente, s: Segmento): boolean {
 }
 
 /** Tudo menos o segmento: a base das contagens do seletor. */
-function passaNoResto(l: LinhaCliente, f: FiltrosClientes, q: string, agoraMs: number): boolean {
+function passaNoResto(l: LinhaCliente, f: FiltrosClientes, q: string): boolean {
   if (f.contexto === 'trabalho' && !ehTrabalho(l)) return false;
   if (f.etiqueta && !l.etiquetas.includes(f.etiqueta)) return false;
-  if (f.contrato === 'renova' ? !renovaEmBreve(l.contrato, agoraMs) : f.contrato && l.contrato.estado !== f.contrato) {
-    return false;
-  }
   return !q || semAcento(l.nome).includes(q);
 }
 
-export function filtrarLinhas<T extends LinhaCliente>(linhas: T[], f: FiltrosClientes, agoraMs: number): T[] {
+export function filtrarLinhas<T extends LinhaCliente>(linhas: T[], f: FiltrosClientes): T[] {
   const q = semAcento(f.busca);
-  return linhas.filter((l) => noSegmento(l, f.segmento) && passaNoResto(l, f, q, agoraMs));
+  return linhas.filter((l) => noSegmento(l, f.segmento) && passaNoResto(l, f, q));
 }
 
 /** Quantos cairiam em cada segmento com o resto dos filtros como está. */
-export function contagemDosSegmentos(linhas: LinhaCliente[], f: FiltrosClientes, agoraMs: number): Record<Segmento, number> {
+export function contagemDosSegmentos(linhas: LinhaCliente[], f: FiltrosClientes): Record<Segmento, number> {
   const q = semAcento(f.busca);
   const out: Record<Segmento, number> = { todos: 0, esperando: 0, grupos: 0, dms: 0 };
   for (const l of linhas) {
-    if (!passaNoResto(l, f, q, agoraMs)) continue;
+    if (!passaNoResto(l, f, q)) continue;
     out.todos++;
     if (esperando(l)) out.esperando++;
     if (l.tipo === 'grupo') out.grupos++;
@@ -221,7 +136,7 @@ export function contagemDosSegmentos(linhas: LinhaCliente[], f: FiltrosClientes,
 }
 
 /** "espera" é a ordem do servidor: quem espera há mais tempo primeiro, silenciados no fim. */
-export type ChaveOrdem = 'espera' | 'uso' | 'atividade' | 'entregas' | 'ultima' | 'nome' | 'contrato' | 'orcamento';
+export type ChaveOrdem = 'espera' | 'atividade' | 'ultima' | 'nome' | 'orcamento';
 
 export interface Ordem {
   chave: ChaveOrdem;
@@ -232,18 +147,12 @@ const NOMES = new Intl.Collator('pt-BR', { sensitivity: 'base' });
 
 function valorDaOrdem(l: LinhaCliente, chave: ChaveOrdem): number | null {
   switch (chave) {
-    case 'uso':
-      return l.limite !== null && l.limite > 0 ? l.msgsCliente30d / l.limite : null;
     case 'atividade':
       return l.msgsCliente30d;
-    case 'entregas':
-      return l.entregas30d;
     case 'ultima': {
       const ts = l.ultimaTimestamp ? Date.parse(l.ultimaTimestamp) : Number.NaN;
       return Number.isNaN(ts) ? null : ts;
     }
-    case 'contrato':
-      return l.contrato.valorMensal;
     case 'orcamento':
       return l.orcamentos ?? 0;
     default:
@@ -265,25 +174,14 @@ export function ordenarLinhas<T extends LinhaCliente>(linhas: T[], o: Ordem): T[
 
 export interface TotaisTabela {
   clientes: number;
-  /** Soma do valor mensal dos contratos ativos e dentro do prazo. */
-  somaMensal: number;
-  /** Quantos passaram do limite de mensagens do contrato. */
-  acima: number;
-  entregas30d: number;
   /** Esperando resposta, sem contar os silenciados. */
   esperando: number;
 }
 
-export function totaisDaTabela(linhas: LinhaCliente[], agoraMs: number): TotaisTabela {
-  let somaMensal = 0;
-  let acima = 0;
-  let entregas30d = 0;
+export function totaisDaTabela(linhas: LinhaCliente[]): TotaisTabela {
   let aguardam = 0;
   for (const l of linhas) {
-    if (contratoValendo(l.contrato, agoraMs)) somaMensal += l.contrato.valorMensal ?? 0;
-    if (acimaDoLimite(l)) acima++;
-    entregas30d += l.entregas30d;
     if (esperando(l)) aguardam++;
   }
-  return { clientes: linhas.length, somaMensal, acima, entregas30d, esperando: aguardam };
+  return { clientes: linhas.length, esperando: aguardam };
 }

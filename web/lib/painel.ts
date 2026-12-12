@@ -4,9 +4,9 @@ import type { Origem } from './data';
 
 /**
  * Contas do Painel e da faixa de situação do Hoje: volume recebido, primeira
- * resposta (quanto o cliente esperou e quem respondeu), clientes mais ativos,
- * horário em que os clientes escrevem e entregas por mês. Puro: as mensagens já
- * chegam classificadas e o relógio vem do chamador. Dias e horas em Brasília.
+ * resposta (quanto o cliente esperou e quem respondeu), clientes mais ativos
+ * e horário em que os clientes escrevem. Puro: as mensagens já chegam
+ * classificadas e o relógio vem do chamador. Dias e horas em Brasília.
  */
 
 const MIN_MS = 60_000;
@@ -240,7 +240,6 @@ export function serieDiaria(instantes: number[], dias: string[]): number[] {
   return serie;
 }
 
-const MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 export const MESES = [
   'janeiro',
   'fevereiro',
@@ -255,54 +254,6 @@ export const MESES = [
   'novembro',
   'dezembro',
 ];
-
-/** `YYYY-MM` do mês `delta` meses depois de `mes`. */
-function somarMeses(mes: string, delta: number): string {
-  const [a, m] = mes.split('-').map(Number) as [number, number];
-  const total = a * 12 + (m - 1) + delta;
-  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`;
-}
-
-function nomeDoMes(mes: string): string {
-  return MESES[Number(mes.slice(5, 7)) - 1] ?? mes;
-}
-
-export interface EntregasPorMes {
-  meses: Array<{ mes: string; rotulo: string; n: number }>;
-  /**
-   * Média dos meses fechados desde o primeiro com entrega registrada: é a
-   * referência da linha tracejada (o sistema não guarda meta de entregas).
-   */
-  media: number | null;
-  atual: number;
-  anterior: number;
-  nomeMes: string;
-  nomeMesAnterior: string;
-}
-
-export function entregasPorMes(features: Array<{ em: string }>, agoraMs: number, quantos = 12): EntregasPorMes {
-  const atual = diaBrt(agoraMs).slice(0, 7);
-  const meses = Array.from({ length: quantos }, (_, i) => somarMeses(atual, i - quantos + 1));
-  const n = new Map(meses.map((m) => [m, 0]));
-  for (const f of features) {
-    const t = Date.parse(f.em);
-    if (Number.isNaN(t) || t > agoraMs) continue;
-    const m = diaBrt(t).slice(0, 7);
-    if (n.has(m)) n.set(m, (n.get(m) as number) + 1);
-  }
-  const fechados = meses.slice(0, -1);
-  const primeiro = fechados.findIndex((m) => (n.get(m) as number) > 0);
-  const base = primeiro < 0 ? [] : fechados.slice(primeiro);
-  const anterior = somarMeses(atual, -1);
-  return {
-    meses: meses.map((m) => ({ mes: m, rotulo: MESES_CURTOS[Number(m.slice(5, 7)) - 1] as string, n: n.get(m) as number })),
-    media: base.length ? base.reduce((s, m) => s + (n.get(m) as number), 0) / base.length : null,
-    atual: n.get(atual) as number,
-    anterior: n.get(anterior) ?? 0,
-    nomeMes: nomeDoMes(atual),
-    nomeMesAnterior: nomeDoMes(anterior),
-  };
-}
 
 const ORDEM_QUEM: QuemRespondeu[] = ['celular', 'painel', 'equipe', 'ia', 'sem-registro'];
 export const ROTULO_QUEM: Record<QuemRespondeu, string> = {
@@ -332,7 +283,6 @@ export interface Painel {
   maisAtivos: Array<{ slug: string; nome: string; avatarPath: string | null; n: number }>;
   /** Mensagens de cliente por dia da semana (segunda a domingo) e hora. */
   calor: number[][];
-  entregas: EntregasPorMes;
 }
 
 /** Instante em que começa o dia `ymd` em Brasília. */
@@ -340,12 +290,7 @@ function inicioDoDia(ymd: string): number {
   return Date.parse(`${ymd}T00:00:00Z`) + OFFSET_MS;
 }
 
-export function montarPainel(
-  conversas: ConversaPainel[],
-  features: Array<{ em: string }>,
-  agoraMs: number,
-  periodo: Periodo,
-): Painel {
+export function montarPainel(conversas: ConversaPainel[], agoraMs: number, periodo: Periodo): Painel {
   const dias = diasDoPeriodo(agoraMs, periodo);
   const diasAntes = dias.map((d) => somarDiasYmd(d, -periodo));
   const inicio = inicioDoDia(dias[0] as string);
@@ -420,7 +365,6 @@ export function montarPainel(
     quem: ids.map((id, i) => ({ id, rotulo: ROTULO_QUEM[id], n: contagemQuem.get(id) as number, pct: pctQuem[i] as number })),
     maisAtivos: porConversa.sort((a, b) => b.n - a.n || a.slug.localeCompare(b.slug)).slice(0, 5),
     calor,
-    entregas: entregasPorMes(features, agoraMs),
   };
 }
 
@@ -440,10 +384,6 @@ export function conversaDeTrabalho(
   return !(g.slug.startsWith('dm-') && idsDaConta.has(g.slug.slice(3)));
 }
 
-export function textoEntregasAnteriores(anterior: number, nomeMesAnterior: string): string {
-  return anterior === 0 ? `nenhuma em ${nomeMesAnterior}` : `${anterior} em ${nomeMesAnterior}`;
-}
-
 export type TomChip = 'ok' | 'atencao' | 'neutro';
 export interface Rodape {
   chip: { texto: string; tom: TomChip } | null;
@@ -457,9 +397,9 @@ function porcentagem(fracao: number): string {
 
 /**
  * A linha de baixo de cada indicador: a variação num chip e o que ela compara.
- * Mais mensagens e mais entregas ficam verdes; na primeira resposta, verde é cair.
+ * Na primeira resposta, verde é cair.
  */
-export function rodapesDosIndicadores(p: Painel): { recebidas: Rodape; resposta: Rodape; entregas: Rodape } {
+export function rodapesDosIndicadores(p: Painel): { recebidas: Rodape; resposta: Rodape } {
   const dias = `${p.periodo} dias anteriores`;
   const vr = p.recebidas.variacao;
   const recebidas: Rodape =
@@ -479,16 +419,7 @@ export function rodapesDosIndicadores(p: Painel): { recebidas: Rodape; resposta:
     };
   }
 
-  const { atual, anterior, nomeMesAnterior } = p.entregas;
-  const delta = atual - anterior;
-  const entregas: Rodape = {
-    chip:
-      atual === 0 && anterior === 0
-        ? null
-        : { texto: delta > 0 ? `+${delta}` : delta < 0 ? `−${-delta}` : '0', tom: delta > 0 ? 'ok' : 'neutro' },
-    texto: textoEntregasAnteriores(anterior, nomeMesAnterior),
-  };
-  return { recebidas, resposta, entregas };
+  return { recebidas, resposta };
 }
 
 /** O dia de hoje para a faixa de situação e a IA: primeira resposta e o que a IA enviou. */

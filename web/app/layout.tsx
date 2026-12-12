@@ -13,8 +13,8 @@ const serif = Source_Serif_4({
 });
 
 export const metadata: Metadata = {
-  title: "WACrew",
-  description: "Atendimento dos clientes no WhatsApp: quem espera, quem respondeu, contratos e agenda.",
+  title: { default: "WACrew", template: "%s · WACrew" },
+  description: "Atendimento dos clientes no WhatsApp: quem espera, quem respondeu e a agenda do dia.",
   appleWebApp: { capable: true, title: "WACrew", statusBarStyle: "default" },
   icons: { apple: "/apple-touch-icon.png" },
 };

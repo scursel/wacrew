@@ -9,10 +9,6 @@ export function corDoPonto(nome: string): string {
   return corDoMatiz(matizDaEtiqueta(nome));
 }
 
-export function ChipEtiqueta({ nome }: { nome: string }) {
-  return <Etiqueta nome={nome} tamanho="sm" />;
-}
-
 /**
  * Editor inline: chips atuais + conhecidos (toggle) + campo pra criar nova.
  * Salva via /api/triage e devolve a lista nova pro card atualizar otimista.

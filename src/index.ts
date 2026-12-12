@@ -137,12 +137,9 @@ async function main(): Promise<void> {
   // Startup: retoma ciclos incompletos e agenda monitorados sem messages.jsonl.
   void backfillGrupos.agendarMonitorados(groupConfig.watchedEntries().map((e) => e.id));
 
-  // Radar de sem-resposta: pendências + digest pro operador, no padrão do reconciler.
+  // Radar de sem-resposta: pendências para os selos do painel (sem enviar nada ao WhatsApp).
   const radar = new Radar({
     dataDir: env.DATA_DIR,
-    connected: () => conectado,
-    selfJid: () => gateway.selfJid(),
-    sendText: (jid, text) => antiFlood.enviarProtegido(jid, text),
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
   });

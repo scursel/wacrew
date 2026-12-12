@@ -1,14 +1,11 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readStatus } from './config';
-import { montarDashboardAtual } from './dashboard-atual';
 import { conversasDaRequisicao } from './caixa-dados';
 import {
-  type ContratoNoLimite,
-  contratosNoLimite,
   dataPorExtenso,
-  type EstadoColetor,
-  estadoDoColetor,
+  type EstadoWhatsApp,
+  estadoDoWhatsApp,
   interrompidasHoje,
   ESPERA_PARADA_MS,
   resumoEsperando,
@@ -16,7 +13,7 @@ import {
   sinaisDoDia,
 } from './hoje';
 import { buildInbox } from './inbox';
-import { entregasPorMes, resumoDeHoje } from './painel';
+import { resumoDeHoje } from './painel';
 import { conversasDoAtendimento } from './painel-atual';
 import { DATA_DIR } from './paths';
 import { readTriage } from './triage';
@@ -47,13 +44,11 @@ export interface DadosHoje {
   agoraMs: number;
   /** "Segunda, 12 de outubro". */
   data: string;
-  coletor: { estado: EstadoColetor; grupos: number };
+  whatsapp: { estado: EstadoWhatsApp; grupos: number };
   esperando: { total: number; acimaDe4h: number; paradas: number; linhas: LinhaEsperando[] };
   primeiraResposta: { medianaMs: number | null; respostas: number };
-  entregas: { atual: number; anterior: number; nomeMes: string; nomeMesAnterior: string };
   ia: { enviadasHoje: number; interrompidasHoje: number; autonomo: number };
   sinais: { total: number; itens: Array<SinalDoDia & ChatHoje> };
-  limites: { total: number; itens: Array<ContratoNoLimite & ChatHoje> };
   /** Nome e foto por slug, para a fila da IA (que só traz o slug) achar o chat. */
   chats: Record<string, ChatHoje>;
 }
@@ -99,11 +94,9 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-  const [inbox, status, dashboard, features, triagem, conversas, transicoes] = await Promise.all([
+  const [inbox, status, triagem, conversas, transicoes] = await Promise.all([
     buildInbox({ grupos }),
     readStatus(),
-    montarDashboardAtual(),
-    Promise.resolve([]),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),
@@ -114,18 +107,16 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const porSlug = new Map(grupos.map((g) => [g.slug, g]));
   const chat = (slug: string, nome?: string): ChatHoje => chats[slug] ?? { nome: nome ?? slug, avatarPath: null };
 
-  const sinais = sinaisDoDia(dashboard.linhas, inbox, agoraMs, {
+  const sinais = sinaisDoDia(inbox, agoraMs, {
     sinaisIgnorados: triagem.sinaisIgnorados,
     muted: triagem.muted,
   });
-  const limites = contratosNoLimite(dashboard.linhas, agoraMs);
   const hoje = resumoDeHoje(conversas, agoraMs);
-  const entregas = entregasPorMes(features, agoraMs);
 
   return {
     agoraMs,
     data: dataPorExtenso(agoraMs),
-    coletor: { estado: estadoDoColetor(status), grupos: status.watchedCount },
+    whatsapp: { estado: estadoDoWhatsApp(status), grupos: status.watchedCount },
     esperando: {
       ...resumoEsperando(inbox),
       linhas: inbox.filter((i) => i.waitingMs <= ESPERA_PARADA_MS).slice(0, LINHAS_POR_CARD).map((i) => {
@@ -144,12 +135,6 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
       }),
     },
     primeiraResposta: { medianaMs: hoje.medianaMs, respostas: hoje.respostas },
-    entregas: {
-      atual: entregas.atual,
-      anterior: entregas.anterior,
-      nomeMes: entregas.nomeMes,
-      nomeMesAnterior: entregas.nomeMesAnterior,
-    },
     ia: {
       enviadasHoje: hoje.iaEnviadas,
       interrompidasHoje: interrompidasHoje(transicoes, agoraMs),
@@ -158,10 +143,6 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
     sinais: {
       total: sinais.length,
       itens: sinais.slice(0, LINHAS_POR_CARD).map((s) => ({ ...s, ...chat(s.slug, s.nome), nome: s.nome })),
-    },
-    limites: {
-      total: limites.length,
-      itens: limites.slice(0, LINHAS_POR_CARD).map((l) => ({ ...l, avatarPath: chat(l.slug).avatarPath })),
     },
     chats,
   };

@@ -9,8 +9,8 @@ import { SincronizacaoCard } from "../SincronizacaoCard";
 import { TimeCard } from "../TimeCard";
 
 /**
- * Gestão de grupos: tudo que define como o WACrew acompanha os grupos de WhatsApp —
- * quais grupos são capturados, quem é do time e de quanto em quanto o histórico é conferido.
+ * Conversas acompanhadas: tudo que define como o WACrew acompanha os grupos de WhatsApp —
+ * quais grupos mostrar na Caixa, quem é do time e, em Avançado, de quanto em quanto o histórico é conferido.
  */
 export function GestaoGruposView() {
   const [resumos, setResumos] = useState<Partial<Record<IdSecao, Resumo>>>({});
@@ -51,7 +51,7 @@ export function GestaoGruposView() {
     <>
       <CabecalhoPagina
         variante="barra"
-        titulo="Gestão de grupos"
+        titulo="Conversas acompanhadas"
         subtitulo={<span className="max-[860px]:hidden">Quais grupos acompanhar, quem é do time e a sincronização</span>}
         acoes={
           <Link
@@ -69,7 +69,18 @@ export function GestaoGruposView() {
             <ComoFunciona resumos={resumos} />
             <GruposCard aoResumir={resumir} />
             <TimeCard aoResumir={resumir} />
-            <SincronizacaoCard aoResumir={resumir} />
+            <details className="group col-span-full overflow-hidden rounded-card border border-line bg-surface">
+              <summary className="flex cursor-pointer items-center gap-2 px-4 py-3 text-left transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent">
+                <Icone nome="chev-d" tamanho={14} className="shrink-0 text-fg-faint transition-transform motion-reduce:transition-none -rotate-90 group-open:rotate-0" />
+                <span className="text-[13px] font-semibold text-fg">Avançado</span>
+                <span className="min-w-0 truncate text-[12px] text-fg-faint">
+                  Sincronização manual do histórico — só para quem administra o painel.
+                </span>
+              </summary>
+              <div className="border-t border-line p-4">
+                <SincronizacaoCard aoResumir={resumir} />
+              </div>
+            </details>
           </Grade12>
         </div>
       </CorpoPagina>
@@ -82,11 +93,11 @@ const PASSOS: Array<{ id: IdSecao; icone: NomeIcone; titulo: string; texto: stri
     id: "grupos",
     icone: "users",
     titulo: "Escolha os grupos",
-    texto: "Só os grupos monitorados têm as mensagens capturadas. Ao ligar, as recentes (até 30 dias) são pedidas ao celular. Grupo novo começa desligado.",
+    texto: "Só os grupos acompanhados mostram as conversas na Caixa. Ao ligar, as recentes (até 30 dias) são pedidas ao celular. Grupo novo começa desligado.",
     rotuloResumo: (t) => {
-      // Vem como "monitorados/total" (o mesmo resumo da navegação de Configurações).
+      // Vem como "acompanhados/total" (o mesmo resumo da navegação de Configurações).
       const [m, total] = t.split("/");
-      return total ? `${m} de ${total} ${total === "1" ? "grupo monitorado" : "grupos monitorados"}` : t;
+      return total ? `${m} de ${total} ${total === "1" ? "grupo acompanhado" : "grupos acompanhados"}` : t;
     },
   },
   {
@@ -100,7 +111,7 @@ const PASSOS: Array<{ id: IdSecao; icone: NomeIcone; titulo: string; texto: stri
     id: "sincronizacao",
     icone: "refresh",
     titulo: "Deixe sincronizar",
-    texto: "De tempos em tempos o coletor confere o nome dos grupos e busca no WhatsApp as mensagens que faltaram.",
+    texto: "De tempos em tempos o WACrew confere o nome dos grupos e busca no WhatsApp as mensagens que faltaram.",
     rotuloResumo: (t) => `a cada ${t}`,
   },
 ];
@@ -110,7 +121,7 @@ function ComoFunciona({ resumos }: { resumos: Partial<Record<IdSecao, Resumo>> }
   return (
     <Card id="como-funciona" largura="inteiro" titulo="Como funciona" icone={<Icone nome="spark" />}>
       <p className="max-w-[72ch] text-[13.5px] leading-relaxed text-fg-dim">
-        O WACrew acompanha os grupos de WhatsApp onde você atende clientes. Em cada grupo monitorado, o coletor guarda as
+        O WACrew acompanha os grupos de WhatsApp onde você atende clientes. Em cada grupo acompanhado, ele guarda as
         mensagens (texto, áudio e mídia), separa o que o cliente disse do que o seu time respondeu e mostra na Caixa quem
         está esperando resposta.
       </p>
@@ -139,11 +150,7 @@ function ComoFunciona({ resumos }: { resumos: Partial<Record<IdSecao, Resumo>> }
         })}
       </ol>
       <p className="mt-4 text-[12.5px] text-fg-faint">
-        O aviso de quem ficou sem resposta por muito tempo é o{" "}
-        <Link href="/config#radar" className="text-accent underline-offset-2 hover:underline">
-          Radar
-        </Link>
-        , que vale para grupos e conversas diretas.
+        Quem ficou sem resposta aparece na Caixa e no Hoje, para grupos e conversas diretas.
       </p>
     </Card>
   );

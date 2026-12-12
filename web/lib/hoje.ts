@@ -1,13 +1,11 @@
 import { diaBrt, hhmm, minutosBrt } from './agenda-semana';
-import type { Contrato } from './dashboard';
-import { explicarSinal, type LinhaDashboard, type Sinal } from './dashboard';
 import type { Evento } from './google/evento';
 import { MESES } from './painel';
 
 /**
- * Contas da tela Hoje: a frase do dia, a faixa de situação, os sinais, os
- * contratos perto do fim, a fila da IA e a agenda do dia. Puro: dados e relógio
- * vêm do chamador. Datas e horas em Brasília.
+ * Contas da tela Hoje: a frase do dia, a faixa de situação, quem espera há
+ * mais de 24 h, a fila da IA e a agenda do dia. Puro: dados e relógio vêm do
+ * chamador. Datas e horas em Brasília.
  */
 
 const MIN_MS = 60_000;
@@ -68,16 +66,14 @@ export function resumoEsperando(itens: Array<{ waitingMs: number }>): { total: n
   };
 }
 
-export type EstadoColetor = 'conectado' | 'pareando' | 'desconectado';
+export type EstadoWhatsApp = 'conectado' | 'pareando' | 'desconectado';
 
 /** Mesma leitura do ponto de conexão do trilho. */
-export function estadoDoColetor(s: { connection?: string; qr?: string | null } | null): EstadoColetor {
+export function estadoDoWhatsApp(s: { connection?: string; qr?: string | null } | null): EstadoWhatsApp {
   if (s?.connection === 'open') return 'conectado';
   if (s?.qr || s?.connection === 'connecting' || s?.connection === 'qr') return 'pareando';
   return 'desconectado';
 }
-
-export { textoEntregasAnteriores } from './painel';
 
 // ── Sinais ─────────────────────────────────────────────────────────────────
 
@@ -95,30 +91,6 @@ export interface SinalDoDia {
 }
 
 const ORDEM_TOM: Record<TomSinal, number> = { perigo: 0, atencao: 1, neutro: 2 };
-
-function diasEntre(de: string, ate: string): number {
-  return Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / DIA_MS);
-}
-
-function textoDoSinal(sinal: Sinal, contrato: Contrato, hoje: string): { texto: string; tom: TomSinal } {
-  switch (sinal) {
-    case 'encerrado-ativo':
-      return { texto: contrato.estado === 'ativo' ? 'contrato vencido' : 'contrato encerrado', tom: 'perigo' };
-    case 'sem-contrato-ativo':
-      return { texto: 'ativo sem contrato', tom: 'atencao' };
-    case 'pausado-ativo':
-      return { texto: 'pausado, mas ativo', tom: 'atencao' };
-    case 'sem-entrega-30d':
-      return { texto: 'sem entrega há 30 dias', tom: 'atencao' };
-    case 'acima-do-contrato':
-      return { texto: 'acima do contrato', tom: 'atencao' };
-    case 'renovacao-30d': {
-      const dias = contrato.fim ? diasEntre(hoje, contrato.fim) : null;
-      const texto = dias === null ? 'renova em breve' : dias <= 0 ? 'renova hoje' : dias === 1 ? 'renova amanhã' : `renova em ${dias} dias`;
-      return { texto, tom: 'neutro' };
-    }
-  }
-}
 
 export interface OpcoesSinaisDoDia {
   sinaisIgnorados?: Record<string, string>;
@@ -149,17 +121,16 @@ function explicacaoEspera(e: { groupName: string; who?: string; preview?: string
 }
 
 /**
- * Sinais do dia: quem está sem resposta há mais de 24 h (da caixa de entrada) e
- * os sinais de contrato do dashboard, num texto curto. O mais grave primeiro.
+ * Sinais do dia: quem está sem resposta há mais de 24 h (da caixa de entrada),
+ * num texto curto. O mais grave primeiro.
  */
 export function sinaisDoDia(
-  linhas: Array<Pick<LinhaDashboard, 'slug' | 'nome' | 'contrato' | 'sinais'>>,
   esperando: Array<{ slug: string; groupName: string; waitingMs: number; who?: string; preview?: string }>,
   agoraMs: number,
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): SinalDoDia[] {
   const { sinaisIgnorados, muted } = extrairOpcoesSinais(opcoes);
-  const hoje = diaBrt(agoraMs);
+  void agoraMs;
   const out: SinalDoDia[] = [];
   for (const e of esperando) {
     if (e.waitingMs <= DIA_MS || e.waitingMs > ESPERA_PARADA_MS) continue;
@@ -171,50 +142,12 @@ export function sinaisDoDia(
     const explicacao = explicacaoEspera(e);
     out.push({ chave, slug: e.slug, nome: e.groupName, texto, explicacao, tom: 'perigo' });
   }
-  for (const l of linhas) {
-    if (muted?.[l.slug] === true) continue;
-    for (const s of l.sinais) {
-      const chave = `${l.slug}|${s}`;
-      if (Boolean(sinaisIgnorados?.[chave])) continue;
-      out.push({ chave, slug: l.slug, nome: l.nome, explicacao: explicarSinal(s), ...textoDoSinal(s, l.contrato, hoje) });
-    }
-  }
   return out.map((s, i) => ({ s, i })).sort((a, b) => ORDEM_TOM[a.s.tom] - ORDEM_TOM[b.s.tom] || a.i - b.i).map(({ s }) => s);
-}
-
-// ── Contratos no limite ────────────────────────────────────────────────────
-
-export interface ContratoNoLimite {
-  slug: string;
-  nome: string;
-  /** Mensagens do cliente em 30 dias (a mesma conta do sinal "acima do contrato"). */
-  valor: number;
-  /** Mensagens em 30 dias que o plano comporta. */
-  limite: number;
-}
-
-/**
- * Uso dos contratos ativos que têm limite de mensagens, do mais acima do limite
- * para o mais folgado (empate: quem mandou mais). Contrato com fim vencido não
- * está mais ativo, a mesma leitura dos totais do dashboard.
- */
-export function contratosNoLimite(
-  linhas: Array<Pick<LinhaDashboard, 'slug' | 'nome' | 'contrato' | 'msgsCliente30d'>>,
-  agoraMs: number,
-): ContratoNoLimite[] {
-  const hoje = diaBrt(agoraMs);
-  const out: ContratoNoLimite[] = [];
-  for (const l of linhas) {
-    const c = l.contrato;
-    if (c.estado !== 'ativo' || c.limiteMensagens === null || (c.fim !== null && c.fim < hoje)) continue;
-    out.push({ slug: l.slug, nome: l.nome, valor: l.msgsCliente30d, limite: c.limiteMensagens });
-  }
-  return out.sort((x, y) => y.valor / y.limite - x.valor / x.limite || y.valor - x.valor || x.slug.localeCompare(y.slug));
 }
 
 // ── Fila da IA ─────────────────────────────────────────────────────────────
 
-/** O pedaço do resumo de ticket do coletor (`GET /entregas`) que a tela usa. */
+/** O pedaço do resumo de ticket da fila de envio (`GET /entregas`) que a tela usa. */
 export interface TicketResumo {
   ticket: string;
   slug: string;

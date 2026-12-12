@@ -18,10 +18,8 @@ import {
   extensaoDoAudio,
   pessoasDaConversa,
   quandoCurto,
-  resumoContrato,
   rotuloDia,
   rotuloEstadoIa,
-  rotuloSinal,
   ultimoGroupJid,
 } from './caixa';
 
@@ -526,49 +524,11 @@ describe('midiaDaConversa', () => {
   });
 });
 
-describe('resumoContrato', () => {
-  const base = { estado: 'ativo' as const, inicio: '2025-03-10', fim: '2026-10-30', valorMensal: 1800, limiteMensagens: null, nota: '' };
-  it('monta estado, valor, início e renovação', () => {
-    expect(resumoContrato(base, '2026-10-07')).toEqual({
-      estado: { rotulo: 'ativo', tom: 'ok' },
-      valor: 'Mensal · R$ 1.800',
-      inicio: 'mar 2025',
-      renova: '30 out, em 23 dias',
-    });
-  });
-  it('fala de vencido, hoje e amanhã', () => {
-    expect(resumoContrato({ ...base, fim: '2026-10-04' }, '2026-10-07').renova).toBe('4 out, venceu há 3 dias');
-    expect(resumoContrato({ ...base, fim: '2026-10-07' }, '2026-10-07').renova).toBe('7 out, vence hoje');
-    expect(resumoContrato({ ...base, fim: '2026-10-08' }, '2026-10-07').renova).toBe('8 out, amanhã');
-  });
-  it('sem contrato e valores quebrados', () => {
-    expect(resumoContrato(null, '2026-10-07')).toEqual({ estado: { rotulo: 'sem contrato', tom: 'neutro' }, valor: null, inicio: null, renova: null });
-    expect(resumoContrato({ ...base, estado: 'pausado', valorMensal: 1234.5 }, '2026-10-07')).toMatchObject({
-      estado: { rotulo: 'pausado', tom: 'warn' },
-      valor: 'Mensal · R$ 1.234,50',
-    });
-  });
-});
-
-describe('rotuloSinal', () => {
-  it('encurta o sinal do painel para caber num chip', () => {
-    expect(rotuloSinal('sem-contrato-ativo', null, '2026-10-07')).toEqual({ texto: 'ativo sem contrato', tom: 'warn' });
-    expect(rotuloSinal('encerrado-ativo', null, '2026-10-07')).toEqual({ texto: 'contrato encerrado', tom: 'danger' });
-    expect(rotuloSinal('sem-entrega-30d', null, '2026-10-07')).toEqual({ texto: 'sem entrega há 30 dias', tom: 'warn' });
-    expect(rotuloSinal('pausado-ativo', null, '2026-10-07')).toEqual({ texto: 'pausado, mas ativo', tom: 'warn' });
-    const c = { estado: 'ativo' as const, inicio: null, fim: '2026-10-30', valorMensal: null, limiteMensagens: null, nota: '' };
-    expect(rotuloSinal('renovacao-30d', c, '2026-10-07')).toEqual({ texto: 'renova em 23 dias', tom: 'neutro' });
-    expect(rotuloSinal('acima-do-contrato', c, '2026-10-07')).toEqual({ texto: 'acima do contrato', tom: 'warn' });
-  });
-});
-
 describe('desdeQuando', () => {
-  it('usa o início do contrato e cai para a primeira mensagem', () => {
-    expect(desdeQuando({ estado: 'ativo', inicio: '2025-03-10', fim: null, valorMensal: null, limiteMensagens: null, nota: '' }, '2024-01-01T00:00:00Z')).toBe(
-      'cliente desde mar 2025',
-    );
-    expect(desdeQuando(null, '2026-08-01T12:00:00Z')).toBe('conversa desde ago 2026');
-    expect(desdeQuando(null, null)).toBeNull();
+  it('usa a primeira mensagem; sem registro, null', () => {
+    expect(desdeQuando('2026-08-01T12:00:00Z')).toBe('conversa desde ago 2026');
+    expect(desdeQuando(null)).toBeNull();
+    expect(desdeQuando('lixo')).toBeNull();
   });
 });
 

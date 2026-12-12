@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { MedidorUso } from '@/app/components/ui';
 import type {
   ClienteEscritorio,
   ContatoProjetoEscritorio,
@@ -75,6 +74,8 @@ export function PainelClienteEscritorio({
   const [novoContatoPapel, setNovoContatoPapel] = useState('Cliente');
   const [novoContatoDmSlug, setNovoContatoDmSlug] = useState('');
   const [salvandoContato, setSalvandoContato] = useState(false);
+  const [confirmandoRemocao, setConfirmandoRemocao] = useState<string | null>(null);
+  const [erroRemocao, setErroRemocao] = useState<string | null>(null);
 
   useEffect(() => {
     setCanalInterno(canalSelecionado ?? null);
@@ -168,8 +169,9 @@ export function PainelClienteEscritorio({
   }
 
   async function handleRemoverContato(nomeContato: string) {
+    setErroRemocao(null);
     try {
-      await fetch('/api/escritorio/estado', {
+      const res = await fetch('/api/escritorio/estado', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -178,9 +180,12 @@ export function PainelClienteEscritorio({
           contato: { nome: nomeContato },
         }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setConfirmandoRemocao(null);
       onRefreshEstado();
     } catch {
-      // ignore
+      setConfirmandoRemocao(null);
+      setErroRemocao(`Não deu para remover o vínculo de ${nomeContato}. Tente de novo.`);
     }
   }
 
@@ -410,6 +415,11 @@ export function PainelClienteEscritorio({
           )}
 
           {/* Aba do Grupo Principal */}
+          {erroRemocao && (
+            <p role="alert" className="mt-2.5 rounded-md border border-danger/30 bg-danger-bg px-2.5 py-1.5 text-[11px] font-medium text-danger">
+              {erroRemocao}
+            </p>
+          )}
           <div className="mt-2.5 space-y-1.5">
             {cliente.tipo === 'grupo' && (
               <div
@@ -502,19 +512,35 @@ export function PainelClienteEscritorio({
                         </Link>
                       )}
 
-                      {ct.custom && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRemoverContato(ct.nome);
-                          }}
-                          title="Remover vínculo"
-                          className="rounded px-1 text-[10px] text-fg-dim hover:text-danger"
-                        >
-                          ✕
-                        </button>
-                      )}
+                      {ct.custom &&
+                        (confirmandoRemocao === ct.nome ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRemoverContato(ct.nome);
+                            }}
+                            title={`Confirmar a remoção do vínculo de ${ct.nome}`}
+                            aria-label={`Confirmar a remoção do vínculo de ${ct.nome}`}
+                            className="rounded border border-danger/40 bg-danger-bg px-1.5 py-0.5 text-[10px] font-semibold text-danger"
+                          >
+                            Remover?
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setErroRemocao(null);
+                              setConfirmandoRemocao(ct.nome);
+                            }}
+                            title={`Remover vínculo de ${ct.nome}`}
+                            aria-label={`Remover vínculo de ${ct.nome}`}
+                            className="rounded px-1 text-[10px] text-fg-dim hover:text-danger"
+                          >
+                            ✕
+                          </button>
+                        ))}
                     </div>
                   </div>
 
@@ -551,22 +577,6 @@ export function PainelClienteEscritorio({
             </div>
           )}
         </div>
-
-        {/* Sinais do dia se houver */}
-        {cliente.sinais.length > 0 && (
-          <div className="rounded-lg border border-warn-mark/40 bg-warn-bg p-3">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-warn">
-              Sinais de Atenção ({cliente.sinais.length})
-            </div>
-            <ul className="mt-1.5 space-y-1 text-[12px] font-medium text-fg">
-              {cliente.sinais.map((s) => (
-                <li key={s} className="leading-snug">
-                  • {s}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
 
         {/* Notas rápidas do cliente */}
         <div className="rounded-lg border border-line bg-surface-2 p-3">

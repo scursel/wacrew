@@ -139,7 +139,7 @@ function Par({ n, rotulo, primeiro }: { n: number; rotulo: string; primeiro?: bo
   );
 }
 
-/** O que a IA está entregando agora (fila do coletor) e o que ela fez hoje. */
+/** O que a IA está enviando agora (fila de envio) e o que ela fez hoje. */
 export function CardIa({ ia, chats }: { ia: DadosHoje["ia"]; chats: DadosHoje["chats"] }) {
   const { fila } = useHoje();
   const tickets = fila.tipo === "ok" ? ordenarTickets(fila.tickets) : [];
@@ -157,7 +157,7 @@ export function CardIa({ ia, chats }: { ia: DadosHoje["ia"]; chats: DadosHoje["c
           {fila.tipo === "carregando" && <Vazio titulo="Lendo a fila de envio…" />}
           {fila.tipo === "indisponivel" && (
             <Vazio titulo="Fila de envio fora do alcance">
-              Ela mora no coletor. Quando ele responder, as entregas da IA aparecem aqui.
+              Ela mora no serviço do WhatsApp. Quando ele responder, os envios da IA aparecem aqui.
             </Vazio>
           )}
           {fila.tipo === "ok" && tickets.length === 0 && (

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AnelEspera, Avatar, Badge, Card, cn, Contador, Etiqueta, IconButton, MedidorUso, Icone } from "@/app/components/ui";
+import { AnelEspera, Avatar, Badge, Card, cn, Contador, Etiqueta, IconButton, Icone } from "@/app/components/ui";
 import { tipoPeloSlug } from "@/lib/aparencia";
 import type { DadosHoje } from "@/lib/hoje-atual";
 import type { TomSinal } from "@/lib/hoje";
@@ -76,7 +76,7 @@ async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug
   });
 }
 
-/** Contrato, prazo e silêncio: o que pede uma decisão hoje. */
+/** Quem espera há mais de 24 h: o que pede uma decisão hoje. */
 export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
   const [itens, setItens] = useState(sinais.itens);
   const [removidos, setRemovidos] = useState(0);
@@ -121,13 +121,13 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
       meta={<span className="font-mono tabular-nums">{totalExibido}</span>}
       rodape={
         <>
-          <span>contrato, prazo e silêncio</span>
+          <span>quem espera há mais de 24 h</span>
           <LinkRodape href="/dashboard#sinais">Ver no painel</LinkRodape>
         </>
       }
     >
       {itens.length === 0 ? (
-        <Vazio titulo="Nada pedindo decisão">Contratos em dia e ninguém sem resposta há mais de 24 h.</Vazio>
+        <Vazio titulo="Nada pedindo decisão">Ninguém sem resposta há mais de 24 h.</Vazio>
       ) : (
         itens.map((s) => (
           <Linha key={s.chave} className="gap-2">
@@ -158,45 +158,6 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
             </span>
           </Linha>
         ))
-      )}
-    </Card>
-  );
-}
-
-/** Uso dos contratos com limite de mensagens: o âmbar é o que passou do plano. */
-export function CardLimites({ limites }: { limites: DadosHoje["limites"] }) {
-  return (
-    <Card
-      largura="p"
-      altura="padrao"
-      icone={<Icone nome="gauge" />}
-      titulo="Contratos no limite"
-      meta="mensagens, 30 dias"
-      rodape={
-        <>
-          <span>a marca é o limite do plano</span>
-          <LinkRodape href="/clientes">Ver clientes</LinkRodape>
-        </>
-      }
-    >
-      {limites.itens.length === 0 ? (
-        <Vazio titulo="Nenhum contrato com limite">
-          Defina o limite de mensagens no contrato do cliente para acompanhar aqui quem está perto ou acima do plano.
-        </Vazio>
-      ) : (
-        <div className="space-y-4 pt-0.5">
-          {limites.itens.map((l) => (
-            <Link key={l.slug} href={rotas.chat(l.slug)} className={`group block rounded-[6px] ${FOCO}`}>
-              <MedidorUso
-                rotulo={<span className="group-hover:text-accent">{l.nome}</span>}
-                avatar={<Avatar nome={l.nome} tipo={tipoPeloSlug(l.slug)} fotoUrl={foto(l.avatarPath)} tamanho="xs" />}
-                valor={l.valor}
-                limite={l.limite}
-                rotuloAcessivel={`${l.nome}: ${l.valor} de ${l.limite} ${l.limite === 1 ? "mensagem" : "mensagens"} em 30 dias`}
-              />
-            </Link>
-          ))}
-        </div>
       )}
     </Card>
   );
