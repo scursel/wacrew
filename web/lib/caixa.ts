@@ -50,6 +50,8 @@ export interface AtribuicaoFila {
 /** Quem espera resposta: o recorte serializável do item da caixa de entrada. */
 export interface EsperaFila {
   slug: string;
+  /** Linha da conversa (multi-linha); ausente = padrão (montagens antigas). */
+  linha?: string;
   nome: string;
   motivo: 'client-waiting' | 'mentioned';
   /** Quem escreveu a mensagem que abriu a espera. */
@@ -61,7 +63,12 @@ export interface EsperaFila {
 
 /** Uma conversa da lista completa: o recorte serializável do resumo do chat. */
 export interface ConversaFila extends AtribuicaoFila {
+  /** Chave completa da conversa (`<linha>--<slug>` fora da padrão; slug puro nela). */
   slug: string;
+  /** Linha de WhatsApp da conversa (multi-linha). */
+  linha?: string;
+  linhaRotulo?: string | null;
+  linhaCor?: string | null;
   nome: string;
   avatarPath: string | null;
   /** "Quem: texto" da última mensagem. */
@@ -85,6 +92,7 @@ export interface ConversaFila extends AtribuicaoFila {
 export interface EntregaViva {
   ticket: string;
   slug: string;
+  linha?: string;
   estado: string;
   enviados: number;
   total: number;
@@ -115,6 +123,8 @@ export interface DadosFila {
   meusDepartamentos: string[];
   /** Relógio do servidor: a primeira pintura usa ele, sem diferença na hidratação. */
   geradoEm: number;
+  /** Linhas da instalação (só >1 muda a tela: filtro/selo; ausente = 1 linha como hoje). */
+  linhas?: Array<{ id: string; rotulo: string; cor: string; ultimos4: string }>;
 }
 
 export type EstadoIa =
@@ -124,6 +134,10 @@ export type EstadoIa =
 
 export interface LinhaFila extends AtribuicaoFila {
   slug: string;
+  /** Linha da conversa (multi-linha); o selo só aparece com >1 linha. */
+  linha?: string;
+  linhaRotulo?: string | null;
+  linhaCor?: string | null;
   nome: string;
   tipo: 'grupo' | 'dm';
   avatarPath: string | null;
@@ -159,6 +173,8 @@ export interface Fila {
   secoes: SecaoFila[];
   /** Totais das vistas, sem filtro (vão no seletor). Fila e Minhas não contam as paradas, como Esperando. */
   contagens: { esperando: number; ia: number; fila: number; minhas: number };
+  /** Esperando/não-lidas por linha (badges do filtro de linha), sem o filtro aplicado. */
+  contagensPorLinha?: Record<string, { esperando: number; naoLidas: number }>;
   /** Esperando você mais com a IA. */
   abertas: number;
   /** Slugs das linhas visíveis, na ordem da tela. */
@@ -267,6 +283,8 @@ export function montarFila(
     etiquetas?: string[];
     /** Ordenação da lista. */
     ordenacao?: OrdenacaoFila;
+    /** Filtro de linha (multi-linha): id da linha ou 'todas'. */
+    linha?: string;
   },
 ): Fila {
   const porSlug = new Map(entrada.conversas.map((c) => [c.slug, c]));
@@ -274,10 +292,14 @@ export function montarFila(
 
   const base = (slug: string, nomeReserva?: string): LinhaFila => {
     const c = porSlug.get(slug);
+    const puro = slug.includes('--') ? slug.slice(slug.indexOf('--') + 2) : slug;
     return {
       slug,
+      linha: c?.linha ?? (slug.includes('--') ? slug.slice(0, slug.indexOf('--')) : 'principal'),
+      linhaRotulo: c?.linhaRotulo ?? null,
+      linhaCor: c?.linhaCor ?? null,
       nome: c?.nome ?? nomeReserva ?? slug,
-      tipo: slug.startsWith('dm-') ? 'dm' : 'grupo',
+      tipo: puro.startsWith('dm-') ? 'dm' : 'grupo',
       avatarPath: c?.avatarPath ?? null,
       etiqueta: c?.etiquetas[0] ?? null,
       placaPrincipal: c?.placas?.[0] ? formatarPlaca(c.placas[0]) : null,
@@ -355,6 +377,7 @@ export function montarFila(
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
   const qPlaca = normalizarPlaca(opts.filtro ?? '');
   const casa = (l: LinhaFila) => {
+    if (opts.linha && opts.linha !== 'todas' && (l.linha ?? 'principal') !== opts.linha) return false;
     if (tipoFiltro !== 'todos' && l.tipo !== tipoFiltro) return false;
     const convTags = porSlug.get(l.slug)?.etiquetas ?? [];
     if (tagsFiltro.length > 0) {
@@ -455,9 +478,19 @@ export function montarFila(
     }
   }
 
+  const contagensPorLinha: Record<string, { esperando: number; naoLidas: number }> = {};
+  for (const e of entrada.esperando) {
+    const id = e.linha ?? (e.slug.includes('--') ? e.slug.slice(0, e.slug.indexOf('--')) : 'principal');
+    (contagensPorLinha[id] ??= { esperando: 0, naoLidas: 0 }).esperando += 1;
+  }
+  for (const c of entrada.conversas) {
+    const id = c.linha ?? 'principal';
+    (contagensPorLinha[id] ??= { esperando: 0, naoLidas: 0 }).naoLidas += c.naoLidas;
+  }
   return {
     secoes,
     contagens: { esperando: linhasEspera.length, ia: linhasIa.length, fila: filaLivre, minhas: minhasTotal },
+    contagensPorLinha,
     abertas: new Set([...slugsEspera, ...linhasIa.map((l) => l.slug)]).size,
     ordem: secoes.flatMap((s) => s.linhas.map((l) => l.slug)),
   };

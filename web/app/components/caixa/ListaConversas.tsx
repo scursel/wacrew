@@ -14,6 +14,7 @@ import { InboxItem } from "./InboxItem";
 export type DadosCaixa = DadosFila;
 
 const CHAVE_VISTA = "wac-caixa-vista";
+const CHAVE_LINHA = "wac-caixa-linha";
 const CIRCUNFERENCIA = 2 * Math.PI * 6;
 const COR_NIVEL = { neutro: "text-ok", atencao: "text-warn", urgente: "text-danger" } as const;
 const PAGE_SIZE = 80;
@@ -112,6 +113,8 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const dono = rotas.modo === "dono";
   const pathname = usePathname();
   const [vista, setVista] = useState<VistaFila>("esperando");
+  /** Linha de WhatsApp escolhida (multi-linha); 'todas' = sem filtro. */
+  const [linhaSel, setLinhaSel] = useState<string>("todas");
   /** Departamento escolhido no seletor ("" = os da pessoa, ou o primeiro, para o dono). */
   const [depto, setDepto] = useState("");
   const [filtro, setFiltro] = useState("");
@@ -148,6 +151,17 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
       /* sem armazenamento: começa em Esperando */
     }
   }, [dono]);
+
+  useEffect(() => {
+    try {
+      const v = window.localStorage.getItem(CHAVE_LINHA);
+      if (v && (v === "todas" || dados.linhas?.some((l) => l.id === v))) setLinhaSel(v);
+    } catch {
+      /* sem armazenamento: todas as linhas */
+    }
+    // Só na montagem: a lista inicial (prop) já traz as linhas da instalação.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const mudarVista = useCallback((v: VistaFila) => {
     setVista(v);
@@ -260,14 +274,15 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           tipo: tipoFiltro,
           etiquetas: etiquetasSel,
           ordenacao,
+          linha: (atuais.linhas?.length ?? 0) > 1 ? linhaSel : undefined,
         },
       ),
-    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao],
+    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, atuais.linhas, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao, linhaSel],
   );
 
   useEffect(() => {
     setLimiteRender(PAGE_SIZE);
-  }, [vista, filtro, tipoFiltro, etiquetasSel, ordenacao]);
+  }, [vista, filtro, tipoFiltro, etiquetasSel, ordenacao, linhaSel]);
 
   const [bulkErro, setBulkErro] = useState<string | null>(null);
   const [confirmarResolverBulk, setConfirmarResolverBulk] = useState(false);
@@ -404,6 +419,34 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
             { valor: "todas" as const, rotulo: "Todas" },
           ]}
         />
+        {(atuais.linhas?.length ?? 0) > 1 && (
+          <Segmentado
+            rotulo="Linha"
+            valor={linhaSel}
+            aoMudar={(v) => {
+              setLinhaSel(v);
+              try {
+                window.localStorage.setItem(CHAVE_LINHA, v);
+              } catch {
+                /* vale só nesta aba */
+              }
+            }}
+            className="flex-wrap max-[860px]:[&>button]:h-9"
+            opcoes={[
+              {
+                valor: "todas" as const,
+                rotulo: "Todas",
+                num:
+                  Object.values(fila.contagensPorLinha ?? {}).reduce((acc, c) => acc + c.naoLidas, 0) || undefined,
+              },
+              ...(atuais.linhas ?? []).map((l) => ({
+                valor: l.id,
+                rotulo: l.rotulo,
+                num: fila.contagensPorLinha?.[l.id]?.naoLidas || undefined,
+              })),
+            ]}
+          />
+        )}
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <Select
             tamanho="sm"
@@ -698,6 +741,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                     fotoUrl={l.avatarPath ? rotas.midia(l.avatarPath) : null}
                     agoraMs={agora}
                     atual={l.slug === atual}
+                    mostrarLinha={(atuais.linhas?.length ?? 0) > 1}
                     selecionavel={modoBulk}
                     selecionada={selecionadas.has(l.slug)}
                     onToggleSelect={() =>

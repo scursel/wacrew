@@ -80,17 +80,17 @@ const DONO: RotasPainel = {
   midia: (p) => `/api/media/${caminho(p)}`,
   transcrever: (slug, mediaPath) => ({ url: '/api/transcribe', body: { slug, mediaPath } }),
   documento: (_slug, mediaPath) => ({ url: '/api/document', body: { mediaPath } }),
-  reagir: (_slug, m, emoji) => ({
+  reagir: (slug, m, emoji) => ({
     url: '/api/react',
-    body: { jid: m.groupJid, msgId: m.id, participant: m.sender, fromMe: m.fromMe, emoji },
+    body: { jid: m.groupJid, msgId: m.id, participant: m.sender, fromMe: m.fromMe, emoji, slug },
   }),
-  editar: (_slug, m, texto) => ({
+  editar: (slug, m, texto) => ({
     url: '/api/edit-message',
-    body: { jid: m.groupJid, msgId: m.id, text: texto },
+    body: { jid: m.groupJid, msgId: m.id, text: texto, slug },
   }),
-  apagar: (_slug, m) => ({
+  apagar: (slug, m) => ({
     url: '/api/delete-message',
-    body: { jid: m.groupJid, msgId: m.id, participant: m.sender, fromMe: m.fromMe },
+    body: { jid: m.groupJid, msgId: m.id, participant: m.sender, fromMe: m.fromMe, slug },
   }),
   enviarTexto: (slug, jid, texto, opts) =>
     jid
