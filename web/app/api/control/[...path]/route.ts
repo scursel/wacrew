@@ -61,8 +61,17 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
   const resto = new URLSearchParams(params);
   resto.delete("linha");
   const search = resto.toString();
+  // Mesmo teto do coletor (readJson dele): barra antes de ler o corpo inteiro
+  // para a memória do painel — o coletor responderia 413 de qualquer forma.
+  const tamDeclarado = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(tamDeclarado) && tamDeclarado > 1_000_000) {
+    return NextResponse.json({ error: "payload muito grande" }, { status: 413 });
+  }
   let linhaId: string;
   let corpo = req.method === "GET" ? undefined : await req.text();
+  if (corpo !== undefined && Buffer.byteLength(corpo) > 1_000_000) {
+    return NextResponse.json({ error: "payload muito grande" }, { status: 413 });
+  }
   try {
     linhaId = linhaIdDoPedido(
       isMessages ? decodeURIComponent(path[1] ?? "") : undefined,

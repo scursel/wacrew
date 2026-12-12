@@ -6,11 +6,12 @@ let GET: (
   req: Request,
   ctx: { params: Promise<{ path: string[] }> },
 ) => Promise<Response>;
+let POST: typeof GET;
 
 beforeAll(async () => {
   vi.stubEnv('CONTROL_TOKEN', TOKEN);
   vi.resetModules();
-  ({ GET } = await import('@/app/api/control/[...path]/route'));
+  ({ GET, POST } = await import('@/app/api/control/[...path]/route'));
 });
 
 afterAll(() => {
@@ -40,6 +41,21 @@ describe('proxy /api/control', () => {
     expect(res.status).toBe(200);
     const url = String(fetchMock.mock.calls[0]?.[0]);
     expect(url).toBe(`http://127.0.0.1:4310/entregas?jid=${encodeURIComponent(JID)}`);
+  });
+
+  it('corpo acima de 1 MB responde 413 sem chamar o coletor', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await POST(
+      new Request('http://localhost/api/control/send', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'content-length': '2000000' },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ path: ['send'] }) },
+    );
+    expect(res.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('responde 502 com JSON quando o coletor está fora do ar', async () => {
