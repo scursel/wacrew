@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { CabecalhoPagina, Card, CorpoPagina, Grade12, Segmentado, Icone } from "@/app/components/ui";
 import { montarDashboardAtual } from "@/lib/dashboard-atual";
 import { conversasDaRequisicao } from "@/lib/caixa-dados";
@@ -21,6 +22,8 @@ import { GraficoLinha } from "./Graficos";
 import { RelatoriosEquipeCard } from "./RelatoriosEquipeCard";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Painel" };
 
 const numero = new Intl.NumberFormat("pt-BR");
 const umaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
