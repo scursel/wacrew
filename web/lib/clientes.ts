@@ -7,6 +7,7 @@ import { type GroupVerdict, evaluateGroup } from './inbox';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
 import { fundirMensagens, slugsIrmaosDeDm } from './dm-irmaos';
 import { lerContatosCrm } from './contatos-crm';
+import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
 import { lerOrcamentos, precisaVisao, resumirOrcamentos } from './orcamentos';
 import { formatarPlaca } from './placa';
 import { veiculoPrincipal, veiculosEfetivos } from './veiculos';
@@ -45,6 +46,11 @@ export interface ClienteCard {
   ultimoOrcamento: string | null;
   /** Resumo do veículo principal ("ABC1D23 · Civic 2021"); null sem ficha de veículo. */
   veiculo: string | null;
+  /** Etapa atual da OS-lite (Feature 5); null sem OS aberta. */
+  osEtapa?: string | null;
+  osPrevisaoEm?: string | null;
+  /** Previsão vencida derivada (vermelho no quadro). */
+  osAtrasada?: boolean;
 }
 
 /** O que a tabela de clientes mostra além da conversa: atividade e equipe. */
@@ -165,13 +171,14 @@ export function atividadeDoChat(
 /** Monta os cards de todos os chats monitorados, já ordenados para a grade. */
 export async function buildClientes(): Promise<ClienteLinha[]> {
   const now = Date.now();
-  const [groups, contacts, triage, equipe, orcStore, crm] = await Promise.all([
+const [groups, contacts, triage, equipe, orcStore, crm, osMap] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
     lerUsuarios(),
     lerOrcamentos(),
     lerContatosCrm().catch(() => null),
+    lerOS().catch((): Record<string, EstadoOS> => ({})),
   ]);
   const paraVisao: Array<CandidatoVisao & { ts: string }> = [];
   const existentes = new Set(groups.map((g) => g.slug));
@@ -234,8 +241,11 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
           if (!principal) return null;
           const placa = principal.placaNormalizada ? formatarPlaca(principal.placaNormalizada) : '';
           const rotulo = [principal.modelo, principal.ano ? String(principal.ano) : ''].filter(Boolean).join(' ');
-          return [placa, rotulo].filter(Boolean).join(' · ') || null;
+return [placa, rotulo].filter(Boolean).join(' · ') || null;
         })(),
+        osEtapa: osMap[chave]?.etapa ?? null,
+        osPrevisaoEm: osMap[chave]?.previsaoEm ?? null,
+        osAtrasada: previsaoAtrasada(osMap[chave], now),
         ...atividadeDoChat({ slug: g.slug, nome: g.name, mensagens: comPapel }, equipe, now),
       };
     }),

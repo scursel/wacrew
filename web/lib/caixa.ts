@@ -76,6 +76,10 @@ export interface ConversaFila extends AtribuicaoFila {
   etiquetas: string[];
   /** Placas normalizadas dos veículos do cliente (busca da lista aceita placa). */
   placas?: string[];
+  /** Etapa atual da OS-lite (Feature 5); null = sem OS aberta. */
+  osEtapa?: string | null;
+  osPrevisaoEm?: string | null;
+  osAtrasada?: boolean;
   status?: StatusConversa;
   snoozedUntil?: string | null;
   markedUnread?: boolean;
@@ -131,6 +135,10 @@ export interface LinhaFila extends AtribuicaoFila {
   etiqueta: string | null;
   /** Placa formatada do veículo principal, para o chip da linha; null sem veículo com placa. */
   placaPrincipal?: string | null;
+  /** Etapa da OS-lite (Feature 5) para o chip da linha; null sem OS aberta. */
+  osEtapa?: string | null;
+  osPrevisaoEm?: string | null;
+  osAtrasada?: boolean;
   mencao: boolean;
   /** ISO do começo da espera; o anel é calculado com o relógio de quem mostra. */
   esperaDesde: string | null;
@@ -281,6 +289,9 @@ export function montarFila(
       avatarPath: c?.avatarPath ?? null,
       etiqueta: c?.etiquetas[0] ?? null,
       placaPrincipal: c?.placas?.[0] ? formatarPlaca(c.placas[0]) : null,
+      osEtapa: c?.osEtapa ?? null,
+      osPrevisaoEm: c?.osPrevisaoEm ?? null,
+      osAtrasada: c?.osAtrasada ?? false,
       mencao: false,
       esperaDesde: null,
       ia: null,

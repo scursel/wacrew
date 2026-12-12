@@ -12,6 +12,7 @@ import {
   OK_VALIDO_MS,
 } from './caixa';
 import { lerContatosCrm } from './contatos-crm';
+import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
 import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
 import { buildInbox, type InboxItem } from './inbox';
 import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
@@ -41,6 +42,8 @@ export function paraEspera(i: InboxItem): EsperaFila {
 export interface ContextoAtribuicao {
   atribuicoes: Atribuicoes;
   departamentos: Departamento[];
+  /** OS-lite por chave (Feature 5); opcional para contextos antigos/testes. */
+  os?: Record<string, EstadoOS>;
   /** Nome do dono na assinatura e na lista ("Dono" quando o responsável é `@dono`). */
   nomeDono: string;
   /** Login → nome da conta. Sem conta (apagada), o login aparece no lugar do nome. */
@@ -48,13 +51,14 @@ export interface ContextoAtribuicao {
 }
 
 export async function contextoAtribuicao(): Promise<ContextoAtribuicao> {
-  const [atribuicoes, departamentos, nomeDono, usuarios] = await Promise.all([
+  const [atribuicoes, departamentos, nomeDono, usuarios, os] = await Promise.all([
     lerAtribuicoes(),
     lerDepartamentos(),
     lerNomeDono(),
     lerUsuarios(),
+    lerOS(),
   ]);
-  return { atribuicoes, departamentos, nomeDono, nomeDe: new Map(usuarios.map((u) => [u.login, u.nome])) };
+  return { atribuicoes, departamentos, nomeDono, nomeDe: new Map(usuarios.map((u) => [u.login, u.nome])), os };
 }
 
 /** A atribuição da conversa (chave = slug canônico) em nomes. Departamento apagado vira "nenhum". */
@@ -104,7 +108,8 @@ export function paraConversa(
             ? 'aberta'
             : 'resolvida'
           : rawStatus ?? 'aberta';
-  const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
+const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
+  const os = ctx.os?.[chaveCompleta] ?? ctx.os?.[chave] ?? null;
   return {
     slug: g.slug,
     nome: g.name,
@@ -117,7 +122,10 @@ export function paraConversa(
     silenciada: Boolean(g.muted),
     arquivada: Boolean(g.archived),
     etiquetas: g.etiquetas ?? [],
-    ...(placas && placas.length > 0 ? { placas } : {}),
+...(placas && placas.length > 0 ? { placas } : {}),
+    osEtapa: os?.etapa ?? null,
+    osPrevisaoEm: os?.previsaoEm ?? null,
+    osAtrasada: previsaoAtrasada(os, agoraMs),
     status,
     snoozedUntil,
     markedUnread,
@@ -171,6 +179,7 @@ async function perguntasPendentes(): Promise<AguardandoOk[]> {
  * não acharia a atribuição, que fica no slug canônico. Não entra em "Paradas" nem muda a espera.
  */
 function conversaDeApoio(slug: string, nome: string, ctx: ContextoAtribuicao): ConversaFila {
+  const os = ctx.os?.[slug] ?? null;
   return {
     slug,
     nome,
@@ -182,6 +191,9 @@ function conversaDeApoio(slug: string, nome: string, ctx: ContextoAtribuicao): C
     silenciada: false,
     arquivada: false,
     etiquetas: [],
+    osEtapa: os?.etapa ?? null,
+    osPrevisaoEm: os?.previsaoEm ?? null,
+    osAtrasada: previsaoAtrasada(os),
     ...atribuicaoDaConversa(slug, ctx),
   };
 }
