@@ -9,12 +9,15 @@ import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
 import { useRotas } from "../RotasPainel";
 import type { ContatoCrm } from "@/lib/contatos-crm";
+import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, placaValida } from "@/lib/placa";
+import { veiculoPrincipal, veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
-type IdSecao = "resumo" | "contato" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
+type IdSecao = "veiculo" | "resumo" | "contato" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
 
 const CHAVE_SECOES = "wac-painel-secoes";
 const ABERTAS_PADRAO: Record<IdSecao, boolean> = {
+  veiculo: true,
   resumo: true,
   contato: true,
   orcamento: true,
@@ -257,6 +260,29 @@ export function PainelCliente({
 
       <ContextoCard dados={dados} onEtiquetas={onSalvo} />
 
+      <Secao
+        id="veiculo"
+        titulo="Veículo"
+        fim={
+          veiculoPrincipal(dados.veiculos) ? (
+            <span className="min-w-0 truncate font-mono text-[11.5px]">
+              {[
+                veiculoPrincipal(dados.veiculos)?.placaNormalizada
+                  ? formatarPlaca(veiculoPrincipal(dados.veiculos)!.placaNormalizada)
+                  : "",
+                veiculoPrincipal(dados.veiculos)?.modelo ?? "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          ) : undefined
+        }
+        aberta={abertas.veiculo}
+        onAlternar={alternar}
+      >
+        <SecaoVeiculos slug={dados.slug} nome={dados.nome} ehDono={dono !== null} iniciais={dados.veiculos} aoMudar={onSalvo} />
+      </Secao>
+
       {dono && (
         <Secao
           id="resumo"
@@ -484,12 +510,459 @@ function CopilotoAtendente({ slug, onDraft }: { slug: string; onDraft?: (texto: 
   );
 }
 
+const BRL_KM = new Intl.NumberFormat("pt-BR");
+
+function dataCurtaVeiculo(iso: string | undefined): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return "";
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
+function servicoTexto(s: { data?: string; km?: number } | undefined): string {
+  if (!s) return "";
+  return [
+    s.data ? dataCurtaVeiculo(s.data) : "",
+    s.km ? `${BRL_KM.format(s.km)} km` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+type FormVeiculo = {
+  placa: string;
+  marca: string;
+  modelo: string;
+  ano: string;
+  motor: string;
+  medidaPneu: string;
+  kmAtual: string;
+  kmEm: string;
+  oleoData: string;
+  oleoKm: string;
+  revisaoData: string;
+  revisaoKm: string;
+  proximoServico: string;
+  proximoData: string;
+  proximoKm: string;
+  principal: boolean;
+};
+
+const FORM_VAZIO: FormVeiculo = {
+  placa: "",
+  marca: "",
+  modelo: "",
+  ano: "",
+  motor: "",
+  medidaPneu: "",
+  kmAtual: "",
+  kmEm: "",
+  oleoData: "",
+  oleoKm: "",
+  revisaoData: "",
+  revisaoKm: "",
+  proximoServico: "",
+  proximoData: "",
+  proximoKm: "",
+  principal: false,
+};
+
+function formDeVeiculo(v: Veiculo): FormVeiculo {
+  return {
+    placa: v.placaNormalizada ? formatarPlaca(v.placaNormalizada) : "",
+    marca: v.marca ?? "",
+    modelo: v.modelo,
+    ano: v.ano ? String(v.ano) : "",
+    motor: v.motor ?? "",
+    medidaPneu: v.medidaPneu ?? "",
+    kmAtual: v.kmAtual ? String(v.kmAtual) : "",
+    kmEm: v.kmEm?.slice(0, 10) ?? "",
+    oleoData: v.ultimoOleo?.data?.slice(0, 10) ?? "",
+    oleoKm: v.ultimoOleo?.km ? String(v.ultimoOleo.km) : "",
+    revisaoData: v.ultimaRevisao?.data?.slice(0, 10) ?? "",
+    revisaoKm: v.ultimaRevisao?.km ? String(v.ultimaRevisao.km) : "",
+    proximoServico: v.proximo?.servico ?? "",
+    proximoData: v.proximo?.data?.slice(0, 10) ?? "",
+    proximoKm: v.proximo?.km ? String(v.proximo.km) : "",
+    principal: v.principal === true,
+  };
+}
+
+function numeroForm(s: string): number | undefined {
+  const n = Number(s.replace(/[^\d]/g, ""));
+  return s.trim() && Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function veiculoDeForm(f: FormVeiculo, base: Veiculo | null): Veiculo {
+  const servico = (data: string, km: string) => {
+    const d = data || undefined;
+    const k = numeroForm(km);
+    return d || k !== undefined ? { ...(d ? { data: d } : {}), ...(k !== undefined ? { km: k } : {}) } : undefined;
+  };
+  return {
+    id: base?.id ?? "",
+    placaNormalizada: normalizarPlaca(f.placa),
+    marca: f.marca.trim() || undefined,
+    modelo: f.modelo.trim(),
+    ano: numeroForm(f.ano),
+    motor: f.motor.trim() || undefined,
+    kmAtual: numeroForm(f.kmAtual),
+    kmEm: f.kmEm || undefined,
+    medidaPneu: f.medidaPneu.trim() || undefined,
+    ultimoOleo: servico(f.oleoData, f.oleoKm),
+    ultimaRevisao: servico(f.revisaoData, f.revisaoKm),
+    proximo: f.proximoServico.trim()
+      ? {
+          servico: f.proximoServico.trim(),
+          ...(f.proximoData ? { data: f.proximoData } : {}),
+          ...(numeroForm(f.proximoKm) !== undefined ? { km: numeroForm(f.proximoKm) } : {}),
+        }
+      : undefined,
+    principal: f.principal,
+    legadoTexto: base?.legadoTexto,
+    atualizadoEm: base?.atualizadoEm ?? "",
+  };
+}
+
+/**
+ * Ficha do(s) veículo(s) do cliente — visível e editável pelos dois papéis:
+ * o dono salva pela ficha CRM, a equipe pela rota dela (só veículos).
+ * Erro de placa/save aparece na tela; nada falha em silêncio.
+ */
+function SecaoVeiculos({
+  slug,
+  nome,
+  ehDono,
+  iniciais,
+  aoMudar,
+}: {
+  slug: string;
+  nome: string;
+  ehDono: boolean;
+  iniciais: Veiculo[];
+  aoMudar?: () => void;
+}) {
+  const [veiculos, setVeiculos] = useState<Veiculo[]>(iniciais);
+  const [contatoDono, setContatoDono] = useState<ContatoCrm | null>(null);
+  const [editando, setEditando] = useState<number | "novo" | null>(null);
+  const [form, setForm] = useState<FormVeiculo>(FORM_VAZIO);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [confirmandoRemocao, setConfirmandoRemocao] = useState<string | null>(null);
+
+  useEffect(() => {
+    setVeiculos(iniciais);
+  }, [slug, iniciais]);
+
+  useEffect(() => {
+    if (!ehDono) return;
+    let alive = true;
+    fetch(`/api/contatos-crm?id=${encodeURIComponent(slug)}`, { cache: "no-store" })
+      .then(async (r) => {
+        if (!r.ok) throw new Error("ficha indisponível");
+        return (await r.json()) as { contato?: ContatoCrm | null };
+      })
+      .then((d) => {
+        if (!alive || !d?.contato) return;
+        setContatoDono(d.contato);
+        setVeiculos(veiculosEfetivos(d.contato));
+      })
+      .catch(() => {
+        if (alive) setErro("Não foi possível carregar os veículos deste cliente.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ehDono, slug]);
+
+  const campo = (chave: keyof FormVeiculo) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((f) => ({ ...f, [chave]: e.target.value }));
+
+  function abrirNovo() {
+    setErro(null);
+    setConfirmandoRemocao(null);
+    setForm({ ...FORM_VAZIO, principal: veiculos.length === 0 });
+    setEditando("novo");
+  }
+
+  function abrirEdicao(index: number) {
+    const v = veiculos[index];
+    if (!v) return;
+    setErro(null);
+    setConfirmandoRemocao(null);
+    setForm(formDeVeiculo(v));
+    setEditando(index);
+  }
+
+  async function salvarLista(lista: Veiculo[]): Promise<boolean> {
+    try {
+      const res = ehDono
+        ? await fetch("/api/contatos-crm", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: slug,
+              nome: contatoDono?.nome || nome,
+              telefone: contatoDono?.telefone || (slug.startsWith("dm-") ? slug.slice(3) : ""),
+              veiculos: lista,
+            }),
+          })
+        : await fetch("/api/atendimento/veiculos", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chave: slug, nome, veiculos: lista }),
+          });
+      const d = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        contato?: ContatoCrm;
+        veiculos?: Veiculo[];
+      };
+      if (!res.ok) throw new Error(d.error ?? "Não foi possível salvar o veículo. Tente de novo.");
+      if (ehDono && d.contato) {
+        setContatoDono(d.contato);
+        setVeiculos(veiculosEfetivos(d.contato));
+      } else if (d.veiculos) {
+        setVeiculos(d.veiculos);
+      }
+      aoMudar?.();
+      return true;
+    } catch (e) {
+      setErro(e instanceof Error && e.message ? e.message : "Não foi possível salvar o veículo. Tente de novo.");
+      return false;
+    }
+  }
+
+  async function salvarForm(e: React.FormEvent) {
+    e.preventDefault();
+    if (salvando) return;
+    if (!form.modelo.trim()) {
+      setErro("Informe o modelo do veículo (ex.: Civic).");
+      return;
+    }
+    if (form.placa.trim() && !placaValida(form.placa)) {
+      setErro("Placa inválida — confere a placa (ex.: ABC1D23 ou ABC-1234).");
+      return;
+    }
+    setSalvando(true);
+    setErro(null);
+    try {
+      const base = editando === "novo" || editando === null ? null : (veiculos[editando] ?? null);
+      const atualizado = veiculoDeForm(form, base);
+      const lista =
+        editando === "novo" || editando === null
+          ? [...veiculos, atualizado]
+          : veiculos.map((v, i) => (i === editando ? atualizado : v));
+      if (await salvarLista(lista)) setEditando(null);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function remover(v: Veiculo) {
+    setErro(null);
+    setConfirmandoRemocao(null);
+    if (!ehDono) {
+      try {
+        const res = await fetch(
+          `/api/atendimento/veiculos?chave=${encodeURIComponent(slug)}&id=${encodeURIComponent(v.id)}`,
+          { method: "DELETE" },
+        );
+        const d = (await res.json().catch(() => ({}))) as { error?: string; veiculos?: Veiculo[] };
+        if (!res.ok) throw new Error(d.error ?? "Não foi possível remover o veículo. Tente de novo.");
+        if (d.veiculos) setVeiculos(d.veiculos);
+        aoMudar?.();
+      } catch (e) {
+        setErro(e instanceof Error && e.message ? e.message : "Não foi possível remover o veículo. Tente de novo.");
+      }
+      return;
+    }
+    await salvarLista(veiculos.filter((x) => x.id !== v.id));
+  }
+
+  const medidaEstranha = form.medidaPneu.trim() !== "" && !medidaPneuPareceValida(form.medidaPneu);
+
+  return (
+    <div className="space-y-3">
+      {erro && (
+        <p role="alert" className="text-[12.5px] leading-snug text-danger">
+          {erro}
+        </p>
+      )}
+
+      {veiculos.length === 0 && editando === null && (
+        <p className="text-[13px] text-fg-faint">Nenhum veículo na ficha ainda.</p>
+      )}
+
+      {veiculos.map((v, i) => (
+        <div key={v.id || i} className="rounded-card border border-line bg-surface-2 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[15px] font-semibold tracking-wide text-fg">
+              {v.placaNormalizada ? formatarPlaca(v.placaNormalizada) : "Sem placa"}
+            </span>
+            {v.principal && (
+              <span className="rounded-tag bg-elevated px-1.5 py-0.5 text-[11px] font-medium text-fg-dim">
+                principal
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[13px] font-medium text-fg">
+            {[v.marca, v.modelo, v.ano ? String(v.ano) : ""].filter(Boolean).join(" ")}
+          </p>
+          <Pares
+            className="mt-2"
+            itens={[
+              ...(v.motor ? [{ rotulo: "Motor", valor: v.motor }] : []),
+              ...(v.medidaPneu ? [{ rotulo: "Pneu", valor: v.medidaPneu }] : []),
+              ...(v.kmAtual ? [{ rotulo: "Km atual", valor: `${BRL_KM.format(v.kmAtual)} km` }] : []),
+              ...(servicoTexto(v.ultimoOleo) ? [{ rotulo: "Último óleo", valor: servicoTexto(v.ultimoOleo) }] : []),
+              ...(servicoTexto(v.ultimaRevisao) ? [{ rotulo: "Última revisão", valor: servicoTexto(v.ultimaRevisao) }] : []),
+              ...(v.proximo?.servico
+                ? [
+                    {
+                      rotulo: "Próximo",
+                      valor: [
+                        v.proximo.servico,
+                        v.proximo.data ? `em ${dataCurtaVeiculo(v.proximo.data)}` : "",
+                        v.proximo.km ? `aos ${BRL_KM.format(v.proximo.km)} km` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" "),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          {v.legadoTexto && v.legadoTexto !== v.modelo && (
+            <p className="mt-2 text-[12px] italic text-fg-faint">Anotado antes: {v.legadoTexto}</p>
+          )}
+          {editando !== i && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <Button type="button" size="sm" variant="ghost" className="min-h-10" onClick={() => abrirEdicao(i)}>
+                Editar
+              </Button>
+              {v.id !== "legado" &&
+                (confirmandoRemocao === v.id ? (
+                  <>
+                    <span className="text-[12px] text-fg-dim">Remover este veículo?</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="subtle"
+                      className="min-h-10 text-danger"
+                      aria-label={`Confirmar a remoção de ${v.modelo}`}
+                      onClick={() => void remover(v)}
+                    >
+                      Sim, remover
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="min-h-10"
+                      onClick={() => setConfirmandoRemocao(null)}
+                    >
+                      Cancelar
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="min-h-10 text-fg-dim hover:text-danger"
+                    aria-label={`Remover ${v.modelo}`}
+                    onClick={() => setConfirmandoRemocao(v.id)}
+                  >
+                    Remover
+                  </Button>
+                ))}
+            </div>
+          )}
+        </div>
+      ))}
+
+      {editando !== null ? (
+        <form onSubmit={(e) => void salvarForm(e)} className="space-y-2.5 rounded-card border border-line bg-surface-2 p-3">
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <Field label="Placa" htmlFor="vei-placa">
+              <Input id="vei-placa" value={form.placa} onChange={campo("placa")} placeholder="ABC1D23 ou ABC-1234" className="font-mono" />
+            </Field>
+            <Field label="Modelo" htmlFor="vei-modelo">
+              <Input id="vei-modelo" value={form.modelo} onChange={campo("modelo")} placeholder="Ex.: Civic" />
+            </Field>
+            <Field label="Marca" htmlFor="vei-marca">
+              <Input id="vei-marca" value={form.marca} onChange={campo("marca")} placeholder="Ex.: Honda" />
+            </Field>
+            <Field label="Ano" htmlFor="vei-ano">
+              <Input id="vei-ano" inputMode="numeric" value={form.ano} onChange={campo("ano")} placeholder="2021" />
+            </Field>
+            <Field label="Motor" htmlFor="vei-motor">
+              <Input id="vei-motor" value={form.motor} onChange={campo("motor")} placeholder="Ex.: 1.5 turbo" />
+            </Field>
+            <Field label="Medida do pneu" htmlFor="vei-medida">
+              <Input id="vei-medida" value={form.medidaPneu} onChange={campo("medidaPneu")} placeholder="205/55 R16 91V" />
+            </Field>
+            <Field label="Km atual" htmlFor="vei-km">
+              <Input id="vei-km" inputMode="numeric" value={form.kmAtual} onChange={campo("kmAtual")} placeholder="Ex.: 58000" />
+            </Field>
+            <Field label="Data do km" htmlFor="vei-kmem">
+              <Input id="vei-kmem" type="date" value={form.kmEm} onChange={campo("kmEm")} />
+            </Field>
+            <Field label="Último óleo (data)" htmlFor="vei-oleodata">
+              <Input id="vei-oleodata" type="date" value={form.oleoData} onChange={campo("oleoData")} />
+            </Field>
+            <Field label="Último óleo (km)" htmlFor="vei-oleokm">
+              <Input id="vei-oleokm" inputMode="numeric" value={form.oleoKm} onChange={campo("oleoKm")} />
+            </Field>
+            <Field label="Última revisão (data)" htmlFor="vei-revdata">
+              <Input id="vei-revdata" type="date" value={form.revisaoData} onChange={campo("revisaoData")} />
+            </Field>
+            <Field label="Última revisão (km)" htmlFor="vei-revkm">
+              <Input id="vei-revkm" inputMode="numeric" value={form.revisaoKm} onChange={campo("revisaoKm")} />
+            </Field>
+            <Field label="Próximo serviço" htmlFor="vei-prox">
+              <Input id="vei-prox" value={form.proximoServico} onChange={campo("proximoServico")} placeholder="Ex.: revisão" />
+            </Field>
+            <Field label="Próximo (data)" htmlFor="vei-proxdata">
+              <Input id="vei-proxdata" type="date" value={form.proximoData} onChange={campo("proximoData")} />
+            </Field>
+            <Field label="Próximo (km)" htmlFor="vei-proxkm">
+              <Input id="vei-proxkm" inputMode="numeric" value={form.proximoKm} onChange={campo("proximoKm")} />
+            </Field>
+          </div>
+          {medidaEstranha && (
+            <p className="text-[12px] text-warn">Confere a medida do pneu — o formato usado é 205/55 R16.</p>
+          )}
+          <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-[13px] text-fg">
+            <input
+              type="checkbox"
+              checked={form.principal}
+              onChange={(e) => setForm((f) => ({ ...f, principal: e.target.checked }))}
+              className="h-4 w-4 shrink-0 accent-accent"
+            />
+            Veículo principal (o das respostas prontas e da lista)
+          </label>
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <Button type="button" size="sm" variant="ghost" className="min-h-10" onClick={() => setEditando(null)}>
+              Cancelar
+            </Button>
+            <Button type="submit" size="sm" className="min-h-10" loading={salvando}>
+              Salvar veículo
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button type="button" size="sm" variant="subtle" className="min-h-10" onClick={abrirNovo}>
+          + Adicionar veículo
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const [editando, setEditando] = useState(false);
   const [contato, setContato] = useState<ContatoCrm | null>(null);
   const [email, setEmail] = useState("");
   const [empresa, setEmpresa] = useState("");
-  const [veiculo, setVeiculo] = useState("");
   const [notas, setNotas] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -508,7 +981,6 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
         setContato(d.contato);
         setEmail(d.contato.email ?? "");
         setEmpresa(d.contato.empresa ?? "");
-        setVeiculo(d.contato.camposCustom?.veiculo ?? "");
         setNotas(d.contato.notas ?? "");
       })
       .catch(() => {
@@ -536,7 +1008,6 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
           email,
           empresa,
           notas,
-          camposCustom: veiculo.trim() ? { veiculo: veiculo.trim() } : {},
         }),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; contato?: ContatoCrm };
@@ -562,9 +1033,6 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
         <Field label="Empresa" htmlFor="crm-empresa">
           <Input id="crm-empresa" value={empresa} onChange={(e) => setEmpresa(e.target.value)} placeholder="Nome da empresa" />
         </Field>
-        <Field label="Veículo / Placa / Obs." htmlFor="crm-veiculo">
-          <Input id="crm-veiculo" value={veiculo} onChange={(e) => setVeiculo(e.target.value)} placeholder="Ex.: Civic 2021 · ABC-1234" />
-        </Field>
         <Field label="Notas do cliente" htmlFor="crm-notas">
           <Textarea id="crm-notas" rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} />
         </Field>
@@ -585,7 +1053,7 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
     );
   }
 
-  const temDados = Boolean(contato?.email || contato?.empresa || contato?.camposCustom?.veiculo || contato?.notas);
+  const temDados = Boolean(contato?.email || contato?.empresa || contato?.notas);
   return (
     <div>
       {erro && (
@@ -598,7 +1066,6 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
           itens={[
             ...(contato?.email ? [{ rotulo: "E-mail", valor: contato.email }] : []),
             ...(contato?.empresa ? [{ rotulo: "Empresa", valor: contato.empresa }] : []),
-            ...(contato?.camposCustom?.veiculo ? [{ rotulo: "Veículo", valor: contato.camposCustom.veiculo }] : []),
             ...(contato?.notas ? [{ rotulo: "Notas", valor: contato.notas }] : []),
           ]}
         />

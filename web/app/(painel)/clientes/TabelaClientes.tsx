@@ -33,6 +33,7 @@ import {
 const ICONE: Record<ColunaId | "cliente", ReactNode> = {
   cliente: <IcPessoas className="h-3.5 w-3.5" />,
   tipo: <IcHash className="h-3.5 w-3.5" />,
+  veiculo: <IcDoc className="h-3.5 w-3.5" />,
   orcamentos: <IcDoc className="h-3.5 w-3.5" />,
   etiquetas: <IcEtiqueta className="h-3.5 w-3.5" />,
   atividade: <IcGrafico className="h-3.5 w-3.5" />,
@@ -265,6 +266,8 @@ function Celula({
   switch (c.id) {
     case "tipo":
       return <td className={classe}>{l.tipo === "dm" ? "DM" : "Grupo"}</td>;
+    case "veiculo":
+      return <td className={cn(classe, "font-mono text-[12.5px]")}>{l.veiculo ?? VAZIO}</td>;
     case "orcamentos":
       return (
         <td className={classe}>

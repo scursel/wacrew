@@ -9,7 +9,9 @@ import {
   obterContatoCrm,
   removerContatoCrm,
   salvarContatoCrm,
+  salvarVeiculosDoContato,
 } from "./contatos-crm";
+import { veiculosEfetivos } from "./veiculos";
 
 describe("contatos-crm", () => {
   let dir = "";
@@ -61,5 +63,78 @@ describe("contatos-crm", () => {
     const out = exportarContatosCsv(lista);
     expect(out).toContain('"Ana, Paula"');
     expect(out).toContain("VIP|Oficina");
+  });
+});
+
+
+describe("veículos no contato", () => {
+  let dir = "";
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "wac-crm-vei-"));
+  });
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it("round-trip de N veículos com placa normalizada e um principal", async () => {
+    const salvo = await salvarVeiculosDoContato(
+      {
+        ids: ["dm-1"],
+        id: "dm-1",
+        nome: "Carlos",
+        telefone: "5511",
+        veiculos: [
+          { id: "a", placa: "abc-1d23", modelo: "Civic", ano: 2021, medidaPneu: "205/55 R16" },
+          { id: "b", placaNormalizada: "XYZ9876", modelo: "Gol", principal: true },
+        ],
+      },
+      dir,
+    );
+    expect(salvo.veiculos).toHaveLength(2);
+    expect(salvo.veiculos?.[0]?.placaNormalizada).toBe("ABC1D23");
+    expect(salvo.veiculos?.filter((v) => v.principal)).toHaveLength(1);
+    expect(salvo.veiculos?.find((v) => v.principal)?.modelo).toBe("Gol");
+  });
+
+  it("placa inválida e modelo vazio são recusados sem gravar", async () => {
+    await expect(
+      salvarVeiculosDoContato({ ids: ["dm-1"], id: "dm-1", veiculos: [{ placa: "AB123", modelo: "Civic" }] }, dir),
+    ).rejects.toThrow("placa inválida");
+    await expect(
+      salvarVeiculosDoContato({ ids: ["dm-1"], id: "dm-1", veiculos: [{ placaNormalizada: "ABC1234", modelo: " " }] }, dir),
+    ).rejects.toThrow("modelo");
+    expect(await lerContatosCrm(dir)).toEqual({});
+  });
+
+  it("migração preguiçosa: legado vira sintético e o texto sobrevive ao salvar estruturado", async () => {
+    await salvarContatoCrm(
+      { id: "dm-1", nome: "Carlos", telefone: "5511", camposCustom: { veiculo: "Civic 2021 · ABC-1234" } },
+      dir,
+    );
+    const antes = (await obterContatoCrm("dm-1", dir))!;
+    const efetivos = veiculosEfetivos(antes);
+    expect(efetivos[0]?.placaNormalizada).toBe("ABC1234");
+
+    const editado = { ...efetivos[0], modelo: "Civic Touring", id: "v-novo" };
+    const salvo = await salvarVeiculosDoContato({ ids: ["dm-1"], id: "dm-1", veiculos: [editado] }, dir);
+    expect(salvo.veiculos?.[0]?.modelo).toBe("Civic Touring");
+    expect(salvo.veiculos?.[0]?.legadoTexto).toBe("Civic 2021 · ABC-1234");
+    // O campo legado continua intacto no arquivo (sai de cena só quando o dono limpar).
+    expect(salvo.camposCustom?.veiculo).toBe("Civic 2021 · ABC-1234");
+  });
+
+  it("salvarVeiculosDoContato acha o contato por id irmão e não toca nos outros campos", async () => {
+    await salvarContatoCrm(
+      { id: "dm-telefonico", nome: "Maria", telefone: "5511", email: "maria@ex.com", camposCustom: { obs: "x" } },
+      dir,
+    );
+    const salvo = await salvarVeiculosDoContato(
+      { ids: ["dm-lid", "dm-telefonico"], id: "dm-lid", veiculos: [{ placaNormalizada: "BRA2E19", modelo: "Onix" }] },
+      dir,
+    );
+    expect(salvo.id).toBe("dm-telefonico");
+    expect(salvo.email).toBe("maria@ex.com");
+    expect(salvo.camposCustom?.obs).toBe("x");
+    expect(salvo.veiculos?.[0]?.placaNormalizada).toBe("BRA2E19");
   });
 });

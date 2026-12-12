@@ -89,6 +89,20 @@ describe('montarFila', () => {
     expect(ebano).toMatchObject({ mencao: true, etiqueta: 'Contrato' });
   });
 
+  it('filtro aceita placa parcial (formatada ou não) e a linha traz a placa principal formatada', () => {
+    const comPlaca = [
+      ...conversas,
+      conversa('carlos', { nome: 'Carlos', placas: ['ABC1D23'] }),
+    ];
+    const f = montarFila(
+      { esperando: [], conversas: comPlaca, entregas: [], aguardandoOk: [] },
+      { vista: 'todas', filtro: 'abc-1d' },
+    );
+    const todas = f.secoes.flatMap((s) => s.linhas);
+    expect(todas.map((l) => l.slug)).toEqual(['carlos']);
+    expect(todas[0]?.placaPrincipal).toBe('ABC1D23');
+  });
+
   it('Com a IA junta entregas vivas e perguntas esperando o OK', () => {
     const f = montarFila({ esperando, conversas, entregas, aguardandoOk }, { vista: 'ia' });
     expect(f.secoes.map((s) => s.id)).toEqual(['ia']);

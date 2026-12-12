@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
+import type { ResultadoBuscaMensagem, ResultadoBuscaVeiculo } from "@/lib/busca-mensagens";
 import type { GroupSummary } from "@/lib/data";
 import { casaBusca } from "@/lib/busca";
 import { Kbd } from "./ui/Kbd";
@@ -16,6 +16,7 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [msgHits, setMsgHits] = useState<ResultadoBuscaMensagem[]>([]);
+  const [veiculoHits, setVeiculoHits] = useState<ResultadoBuscaVeiculo[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
   const uid = useId();
@@ -55,14 +56,16 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
     const q = query.trim();
     if (!open || q.length < 2) {
       setMsgHits([]);
+      setVeiculoHits([]);
       return;
     }
     const ac = new AbortController();
     const timer = setTimeout(() => {
       fetch(`/api/busca?q=${encodeURIComponent(q)}&limit=8`, { signal: ac.signal })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: { resultados?: ResultadoBuscaMensagem[] } | null) => {
+        .then((d: { resultados?: ResultadoBuscaMensagem[]; veiculos?: ResultadoBuscaVeiculo[] } | null) => {
           if (d?.resultados) setMsgHits(d.resultados);
+          setVeiculoHits(d?.veiculos ?? []);
         })
         .catch(() => {});
     }, 180);
@@ -73,9 +76,21 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
   }, [open, query]);
 
   const filtered = useMemo(() => {
-const q = query.trim();
+    const q = query.trim();
     const base = q ? commands.filter((c) => casaBusca(c.label, q)) : commands;
-    if (q.length < 2 || msgHits.length === 0) return base;
+    if (q.length < 2 || (msgHits.length === 0 && veiculoHits.length === 0)) return base;
+    const go = (path: string) => () => {
+      devolverFoco.current = false;
+      setOpen(false);
+      router.push(path);
+    };
+    const veiculoCmds: Cmd[] = veiculoHits.map((v) => ({
+      id: `v-${v.id}-${v.placa}`,
+      label: `Veículo ${v.placa} — ${v.nome}`,
+      hint: v.modelo,
+      section: "Veículos",
+      run: go(`/g/${v.slug}`),
+    }));
     const msgCmds: Cmd[] = msgHits.map((m) => ({
       id: `m-${m.slug}-${m.id}`,
       label: `${m.groupName}: ${m.trecho}`,
@@ -86,8 +101,8 @@ const q = query.trim();
         router.push(`/g/${m.slug}?msg=${encodeURIComponent(m.id)}`);
       },
     }));
-return [...base, ...msgCmds];
-  }, [commands, query, msgHits, router]);
+    return [...base, ...veiculoCmds, ...msgCmds];
+  }, [commands, query, msgHits, veiculoHits, router]);
 
   const sections = useMemo(() => [...new Set(filtered.map((c) => c.section))], [filtered]);
 
