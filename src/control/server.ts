@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import type { AntiFlood } from '../app/anti-flood.js';
 import type { Regime } from '../app/anti-flood-core.js';
+import type { JobEnvio, JobsStore, TipoJob } from '../app/jobs.js';
 import { env } from '../config/env.js';
 import type { MetaEnvio, OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
@@ -273,6 +274,12 @@ export async function readRecentMessages(
  * API de controle local (apenas 127.0.0.1) para o painel/MCP pedirem envios.
  * O coletor é o único processo com a conexão do WhatsApp, então ele envia.
  */
+export interface JobsControleDeps {
+  store: JobsStore;
+  /** Chamado ao dispensar (ex.: ausência marca a janela como consumida). */
+  aoDispensar?(job: JobEnvio): Promise<void> | void;
+}
+
 export function startControlServer(
   gateway: WhatsAppGateway,
   port: number,
@@ -281,6 +288,7 @@ export function startControlServer(
   radar?: { tickNow(motivo: 'auto' | 'manual'): Promise<unknown> },
   fila?: FilaEnvio,
   antiFlood?: AntiFlood,
+  jobsDeps?: JobsControleDeps,
 ): import('node:http').Server {
   const allowed = allowedDirs.map((d) => resolve(d));
   // Ticket que fechou sem nada enviado (interrompido por mensagem nova, pelo
@@ -804,6 +812,101 @@ export function startControlServer(
             },
           ),
         );
+      return;
+    }
+
+    // Envios agendáveis/aprováveis (spec L6): o painel só cria/aprova/dispense;
+    // quem envia é o Agendador do coletor pela fila humanizada.
+    if (req.url?.startsWith('/jobs')) {
+      if (!jobsDeps) {
+        json(503, { error: 'jobs indisponível' });
+        return;
+      }
+      const urlJobs = new URL(req.url, 'http://localhost');
+      const partesJobs = urlJobs.pathname.split('/').filter(Boolean); // ['jobs', id?, acao?]
+      if (req.method === 'GET' && partesJobs.length === 1) {
+        const estado = urlJobs.searchParams.get('estado') as
+          | 'aguardando_aprovacao'
+          | 'agendada'
+          | 'enviando'
+          | 'enviada'
+          | 'cancelada'
+          | 'falha'
+          | null;
+        json(200, { ok: true, jobs: jobsDeps.store.listar(estado ?? undefined) });
+        return;
+      }
+      if (req.method === 'POST' && partesJobs.length === 1) {
+        readJson(req)
+          .then(async (parsed) => {
+            const b = (parsed ?? {}) as {
+              tipo?: string;
+              chave?: string;
+              slug?: string;
+              jid?: string;
+              texto?: string;
+              executarEm?: string;
+              estado?: string;
+              criadoPor?: string;
+              payload?: Record<string, unknown>;
+            };
+            const tipos: TipoJob[] = ['ausencia', 'followup-orcamento', 'csat'];
+            if (
+              !b.tipo ||
+              !(tipos as string[]).includes(b.tipo) ||
+              !b.jid ||
+              !b.slug ||
+              !b.texto?.trim()
+            ) {
+              json(400, { error: 'tipo, slug, jid e texto são obrigatórios' });
+              return;
+            }
+            const estado =
+              b.estado === 'agendada' || b.estado === 'aguardando_aprovacao'
+                ? b.estado
+                : 'aguardando_aprovacao';
+            const job = await jobsDeps.store.criar({
+              tipo: b.tipo as TipoJob,
+              chave: b.chave?.trim() ? b.chave : b.slug,
+              slug: b.slug,
+              jid: b.jid,
+              texto: b.texto.trim(),
+              executarEm: b.executarEm?.trim() ? b.executarEm : new Date().toISOString(),
+              estado,
+              criadoPor: b.criadoPor?.trim() ? b.criadoPor : 'painel',
+              payload: b.payload,
+            });
+            json(200, { ok: true, job });
+          })
+          .catch((err) =>
+            json(statusDeErro(err, 500), { error: err instanceof Error ? err.message : 'erro' }),
+          );
+        return;
+      }
+      const idJob = partesJobs[1] ? decodificar(partesJobs[1] as string) : null;
+      if (req.method === 'POST' && partesJobs.length === 3 && idJob) {
+        const pendente = (async () => {
+          if (partesJobs[2] === 'aprovar') {
+            const job = await jobsDeps.store.aprovar(idJob);
+            if (!job) return json(404, { error: 'job não encontrado ou já decidido' });
+            json(200, { ok: true, job });
+            return;
+          }
+          if (partesJobs[2] === 'dispensar') {
+            const job = await jobsDeps.store.dispensar(idJob);
+            if (!job) return json(404, { error: 'job não encontrado ou já decidido' });
+            await Promise.resolve(jobsDeps.aoDispensar?.(job)).catch(() => {});
+            json(200, { ok: true, job });
+            return;
+          }
+          json(404, { error: 'rota de job inválida' });
+        })();
+        void pendente.catch((err) =>
+          json(statusDeErro(err, 500), { error: err instanceof Error ? err.message : 'erro' }),
+        );
+        return;
+      }
+      json(404, { error: 'rota de jobs inválida' });
       return;
     }
 

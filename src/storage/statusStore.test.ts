@@ -31,6 +31,20 @@ describe('StatusStore', () => {
     expect(st.connection).toBe('open');
   });
 
+  it('sem setLinha os campos de linha ficam ausentes; com, persistem linha e ultimos4', async () => {
+    const store = new StatusStore(dir);
+    await store.setConnection('open', null);
+    let st = await ler();
+    expect(st.linha).toBeUndefined();
+    expect(st.ultimos4).toBeUndefined();
+
+    await store.setLinha('oficina', '9876');
+    st = await ler();
+    expect(st.linha).toBe('oficina');
+    expect(st.ultimos4).toBe('9876');
+    expect(st.connection).toBe('open');
+  });
+
   it('falha de escrita real (caminho não gravável) rejeita a promise para o chamador tratar', async () => {
     const blocker = join(dir, 'arquivo');
     await writeFile(blocker, 'não é diretório', 'utf8');

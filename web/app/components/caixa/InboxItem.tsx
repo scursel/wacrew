@@ -87,6 +87,14 @@ export function InboxItem({
         ) : (
           linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="shrink-0" />
         )}
+        {linha.placaPrincipal && (
+          <span
+            title={`Veículo do cliente: ${linha.placaPrincipal}`}
+            className="inline-flex h-5 shrink-0 items-center rounded-[5px] border border-line-2 px-1.5 font-mono text-[11px] font-medium text-fg-dim"
+          >
+            {linha.placaPrincipal}
+          </span>
+        )}
         {linha.aguardaOk !== null && linha.ia?.tipo !== "ok" && (
           <span
             title={`A triagem preparou uma pergunta para o cliente; responda "ok ${linha.aguardaOk}" no seu WhatsApp para enviar`}

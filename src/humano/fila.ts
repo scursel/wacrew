@@ -82,6 +82,8 @@ export interface DepsFila {
   antesDeEntregar?(ticket: Ticket): void;
   agora?: () => number;
   rng?: () => number;
+  /** `.team.json` global do painel (multi-linha); default o do DATA_DIR da linha. */
+  equipeFile?: string;
 }
 
 const ARQUIVO_ESTADO = '.fila-envio.json';
@@ -508,7 +510,7 @@ export class FilaEnvio extends EventEmitter {
     if (agora - this.equipe.lidoEm < EQUIPE_TTL_MS) return this.equipe.ids;
     try {
       const raw = JSON.parse(
-        await readFile(join(this.deps.dataDir, ARQUIVO_EQUIPE), 'utf8'),
+        await readFile(this.deps.equipeFile ?? join(this.deps.dataDir, ARQUIVO_EQUIPE), 'utf8'),
       ) as unknown;
       const ids = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
       this.equipe = { ids: new Set(ids), lidoEm: agora };

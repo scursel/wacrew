@@ -1,7 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizarBusca } from './busca';
+import type { ContatoCrm } from './contatos-crm';
+import { slugDeChave } from './linhas';
+import { formatarPlaca } from './placa';
 import { DATA_DIR, safeDataPath } from './paths';
+import { buscarPorPlaca } from './veiculos';
 
 export interface ResultadoBuscaMensagem {
   id: string;
@@ -12,6 +16,18 @@ export interface ResultadoBuscaMensagem {
   timestamp: string;
   trecho: string;
   source: 'mensagem' | 'transcricao';
+}
+
+/** Veículo cuja placa casa com a consulta (seção própria na paleta ⌘K). */
+export interface ResultadoBuscaVeiculo {
+  /** Id do contato no CRM. */
+  id: string;
+  /** Slug/chave da conversa, para navegar. */
+  slug: string;
+  nome: string;
+  /** Placa formatada para exibição. */
+  placa: string;
+  modelo: string;
 }
 
 function extrairTrecho(texto: string, consulta: string): string {
@@ -33,16 +49,16 @@ export async function buscarMensagens(opts: {
   limit?: number;
   offset?: number;
   dataDir?: string;
-}): Promise<{ total: number; resultados: ResultadoBuscaMensagem[] }> {
+}): Promise<{ total: number; resultados: ResultadoBuscaMensagem[]; veiculos: ResultadoBuscaVeiculo[] }> {
   const consulta = opts.q.trim();
   const qNorm = normalizarBusca(consulta);
-  if (!qNorm) return { total: 0, resultados: [] };
+  if (!qNorm) return { total: 0, resultados: [], veiculos: [] };
 
   const root = opts.dataDir ?? DATA_DIR;
   let slugs: string[] = [];
   if (opts.slug) {
     if (opts.allowedSlugs && !opts.allowedSlugs.has(opts.slug)) {
-      return { total: 0, resultados: [] };
+      return { total: 0, resultados: [], veiculos: [] };
     }
     slugs = [opts.slug];
   } else {
@@ -126,8 +142,35 @@ export async function buscarMensagens(opts: {
   hits.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const offset = Math.max(0, opts.offset ?? 0);
   const limit = Math.min(100, Math.max(1, opts.limit ?? 30));
+
+  // Veículos por placa: a mesma consulta que busca mensagens também acha a
+  // ficha do veículo (placa parcial, formatada ou não).
+  let veiculos: ResultadoBuscaVeiculo[] = [];
+  try {
+    const crmRaw = JSON.parse(await readFile(join(opts.dataDir ?? DATA_DIR, '.contatos-crm.json'), 'utf8')) as Record<
+      string,
+      ContatoCrm
+    >;
+    const contatos = Object.values(crmRaw && typeof crmRaw === 'object' ? crmRaw : {}).filter((c) => {
+      if (!c || typeof c !== 'object' || typeof c.id !== 'string') return false;
+      if (opts.slug && slugDeChave(c.id) !== opts.slug) return false;
+      if (opts.allowedSlugs && !opts.allowedSlugs.has(c.id) && !opts.allowedSlugs.has(slugDeChave(c.id))) return false;
+      return true;
+    });
+    veiculos = buscarPorPlaca(contatos, consulta).map((r) => ({
+      id: r.id,
+      slug: slugDeChave(r.id),
+      nome: r.nome,
+      placa: formatarPlaca(r.veiculo.placaNormalizada),
+      modelo: r.veiculo.modelo,
+    }));
+  } catch {
+    veiculos = [];
+  }
+
   return {
     total: hits.length,
     resultados: hits.slice(offset, offset + limit),
+    veiculos,
   };
 }

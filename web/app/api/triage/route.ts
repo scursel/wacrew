@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
+import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setEtiquetasPadrao, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
 import { resolverConversa } from "@/lib/equipe/resolver";
 import { DONO, registrar } from "@/lib/equipe/atribuicoes";
 import { canonicoGlobal, quemNoPainel } from "@/lib/equipe/quem";
@@ -19,7 +19,7 @@ interface BulkValue {
 }
 
 interface TriagePost {
-  action?: "resolved" | "status" | "snooze" | "markedUnread" | "bulk" | "muted" | "note" | "lastSeen" | "copilot" | "alertar" | "autonomo" | "typos" | "etiquetas" | "latenciaMaxima" | "ignorarSinal";
+  action?: "resolved" | "status" | "snooze" | "markedUnread" | "bulk" | "muted" | "note" | "lastSeen" | "copilot" | "alertar" | "autonomo" | "typos" | "etiquetas" | "etiquetasPadrao" | "latenciaMaxima" | "ignorarSinal";
   slug?: string;
   value?: string | boolean | number | null | BulkValue | string[];
 }
@@ -165,6 +165,13 @@ export async function POST(req: Request) {
       }
       await setEtiquetas(slug, value);
       break;
+    case "etiquetasPadrao": {
+      if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) {
+        return NextResponse.json({ error: "value deve ser string[]" }, { status: 400 });
+      }
+      const etiquetasPadrao = await setEtiquetasPadrao(value);
+      return NextResponse.json({ ok: true, etiquetasPadrao });
+    }
     case "ignorarSinal":
       if (typeof value !== "boolean") {
         return NextResponse.json({ error: "value deve ser boolean" }, { status: 400 });

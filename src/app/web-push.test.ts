@@ -69,6 +69,62 @@ describe('web-push collector', () => {
     expect(restantes.map((s) => s.endpoint)).toEqual(['https://push.example/ok']);
   });
 
+  it('multi-linha: muted da chave composta silencia só aquela linha, e o payload aponta pra /g/<linha>--<slug>', async () => {
+    const subsFile = join(dir, 'painel-subs.json');
+    const triageFile = join(dir, 'triage-global.json');
+    await writeFile(
+      subsFile,
+      JSON.stringify([
+        {
+          endpoint: 'https://push.example/ok',
+          keys: { p256dh: 'k1', auth: 'a1' },
+          usuario: 'dono',
+          criadoEm: '2026-01-01T00:00:00Z',
+        },
+      ]),
+    );
+    // A principal silenciou dm-5511 (slug puro); a Oficina silenciou a DE DM-5511 dela (composta).
+    await writeFile(
+      triageFile,
+      JSON.stringify({ muted: { 'dm-5511': true, 'oficina--dm-9999': true } }),
+    );
+    const enviar = vi.fn(async () => ({}) as never);
+
+    // Oficina, conversa NÃO silenciada: envia, com URL/tag da chave composta.
+    await dispararWebPushCollector(
+      dir,
+      { slug: 'dm-5511', titulo: 'Maria', texto: 'Olá!' },
+      enviar as never,
+      { linhaId: 'oficina', triageFile, subsFile },
+    );
+    expect(enviar).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(enviar.mock.calls[0]?.[1] as string) as { url: string; tag: string };
+    expect(payload.url).toBe('/g/oficina--dm-5511');
+    expect(payload.tag).toBe('wac-oficina--dm-5511');
+
+    // Oficina silenciou dm-9999 pela chave composta: não envia.
+    enviar.mockClear();
+    await dispararWebPushCollector(
+      dir,
+      { slug: 'dm-9999', titulo: 'João', texto: 'Oi' },
+      enviar as never,
+      { linhaId: 'oficina', triageFile, subsFile },
+    );
+    expect(enviar).not.toHaveBeenCalled();
+
+    // Principal continua pelo slug puro legado: dm-5511 silenciada, dm-9999 envia com URL legada.
+    enviar.mockClear();
+    await dispararWebPushCollector(
+      dir,
+      { slug: 'dm-9999', titulo: 'João', texto: 'Oi' },
+      enviar as never,
+      { linhaId: 'principal', triageFile, subsFile },
+    );
+    expect(enviar).toHaveBeenCalledTimes(1);
+    const payloadPrincipal = JSON.parse(enviar.mock.calls[0]?.[1] as string) as { url: string };
+    expect(payloadPrincipal.url).toBe('/g/dm-9999');
+  });
+
   it('não envia push para chat silenciado no .triage.json', async () => {
     await writeFile(
       join(dir, '.push-subscriptions.json'),

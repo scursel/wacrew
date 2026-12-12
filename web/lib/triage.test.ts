@@ -159,3 +159,12 @@ describe('setSinalIgnorado', () => {
     expect(t2.sinaisIgnorados['acme|espera']).toBeUndefined();
   });
 });
+
+describe('setEtiquetasPadrao', () => {
+  it('default vazio e união sem duplicar', async () => {
+    expect((await mod.readTriage()).etiquetasPadrao).toEqual([]);
+    expect(await mod.setEtiquetasPadrao(['pneu', 'oleo-revisao'])).toEqual(['pneu', 'oleo-revisao']);
+    expect(await mod.setEtiquetasPadrao(['oleo-revisao', 'freios', ' pneu '])).toEqual(['pneu', 'oleo-revisao', 'freios']);
+    expect((await mod.readTriage()).etiquetasPadrao).toEqual(['pneu', 'oleo-revisao', 'freios']);
+  });
+});
