@@ -19,6 +19,8 @@ export interface AgendadorDeps {
   rechecar?(job: JobEnvio): Promise<string | null> | string | null;
   /** Job esgotou as tentativas (estado `falha`): a feature libera o estado dela. */
   aoFalhar?(job: JobEnvio): Promise<void> | void;
+  /** Logo antes de enfileirar (recheque aprovada): a feature grava o que precisa (ex.: envio do CSAT). */
+  antesDeEnviar?(job: JobEnvio): Promise<void> | void;
   agora?: () => number;
   intervaloMs?: number;
 }
@@ -74,6 +76,11 @@ export class Agendador {
         'agendador: job cancelado na recheque',
       );
       return;
+    }
+    try {
+      await this.deps.antesDeEnviar?.(job);
+    } catch (err) {
+      logger.warn({ err, jobId: job.id }, 'agendador: antesDeEnviar falhou, seguindo com o envio');
     }
     await this.deps.jobs.marcar(job.id, { estado: 'enviando' });
     try {

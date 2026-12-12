@@ -25,6 +25,7 @@ import { Ausencia } from './app/ausencia.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
+import { CsatColetor } from './app/csat.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { JobsStore } from './app/jobs.js';
 import { Radar } from './app/radar.js';
@@ -195,10 +196,17 @@ async function main(): Promise<void> {
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
   });
+  const csat = new CsatColetor({
+    dataDir: env.DATA_DIR,
+    triageFile: env.WAC_TRIAGE_FILE,
+    linhaId: env.WAC_LINHA_ID,
+  });
   const agendador = new Agendador({
     jobs,
     fila,
-    rechecar: (job) => (job.tipo === 'ausencia' ? ausencia.rechecar(job) : null),
+    rechecar: (job) =>
+      job.tipo === 'ausencia' ? ausencia.rechecar(job) : job.tipo === 'csat' ? csat.rechecar(job) : null,
+    antesDeEnviar: (job) => csat.antesDeEnviar(job),
     aoFalhar: (job) => ausencia.aoFalhar(job),
   });
   agendador.start();
@@ -212,6 +220,12 @@ async function main(): Promise<void> {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
       fila.aoMensagem(msg);
+      // CSAT (F7): resposta do cliente à pergunta aberta, só em DM.
+      if (!msg.fromMe && msg.isDirect) {
+        void csat
+          .aoMensagemRecebida({ slug: msg.conversationSlug, texto: msg.text })
+          .catch((err) => logger.warn({ err }, 'csat: falha ao registrar a resposta.'));
+      }
       // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
         const slug = msg.conversationSlug;

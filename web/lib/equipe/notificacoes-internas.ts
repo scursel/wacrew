@@ -7,7 +7,7 @@ import { DATA_DIR } from '../paths';
 export interface NotificacaoInterna {
   id: string;
   para: string;
-  tipo: 'mencao' | 'delegacao';
+  tipo: 'mencao' | 'delegacao' | 'csat';
   slug: string;
   de: string;
   deNome: string;
