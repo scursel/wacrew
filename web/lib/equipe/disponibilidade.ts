@@ -40,16 +40,29 @@ export async function escolherProximoRoundRobin(
 ): Promise<string | null> {
   if (membros.length === 0) return null;
   const mapaDisp = disp ?? (await lerDisponibilidade(dataDir));
-  // Considera 'online' (e quem ainda não definiu status explícito fica fora ou online? Somente 'online' para round-robin previsível).
-  const elegiveis = membros.filter((m) => mapaDisp[m] === 'online');
+  // Sem registro de disponibilidade vale 'online' — o mesmo default da API
+  // (GET /api/atendimento/disponibilidade) e da sidebar. Só 'ocupado'/'offline'
+  // explícitos tiram a pessoa da rotação.
+  const elegiveis = membros.filter((m) => (mapaDisp[m] ?? 'online') === 'online');
   if (elegiveis.length === 0) return null;
 
   let escolhido: string | null = null;
-  await alterarJsonAtomico<Record<string, number>>(arquivoRR(dataDir), {}, (rr) => {
+  // O cursor guarda o login do último escolhido, não um índice: índice trocava de
+  // pessoa quando um membro saía ou entrava. Número gravado por versão antiga era
+  // o índice do próximo na lista da época — vale uma vez e já grava login.
+  await alterarJsonAtomico<Record<string, string | number>>(arquivoRR(dataDir), {}, (rr) => {
     if (!rr || typeof rr !== 'object' || Array.isArray(rr)) throw new Error('round-robin inválido');
-    const idx = (rr[departamentoId] ?? 0) % elegiveis.length;
+    const ultimo = rr[departamentoId];
+    let idx: number;
+    if (typeof ultimo === 'number' && Number.isFinite(ultimo)) {
+      const n = elegiveis.length;
+      idx = ((Math.floor(ultimo) % n) + n) % n;
+    } else {
+      const idxUltimo = typeof ultimo === 'string' ? elegiveis.indexOf(ultimo) : -1;
+      idx = (idxUltimo + 1) % elegiveis.length;
+    }
     escolhido = elegiveis[idx] ?? null;
-    rr[departamentoId] = (idx + 1) % elegiveis.length;
+    if (escolhido) rr[departamentoId] = escolhido;
   });
   return escolhido;
 }

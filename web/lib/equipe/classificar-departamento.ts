@@ -177,7 +177,6 @@ async function classificarUm(
   destino: DestinoIA,
   desde: string | undefined,
 ): Promise<boolean> {
-  const agoraIso = new Date().toISOString();
   try {
     const historico = await historicoDo(slug);
     if (!historico.length) {
@@ -203,10 +202,12 @@ async function classificarUm(
       falhouEm.set(slug, Date.now());
       return false;
     }
-    // A base do "já li até aqui" é o último item que a IA de fato leu; se o começo
-    // da espera (desde) ou o instante da resposta forem mais novos, vale o mais novo —
-    // resposta atrasada não pode deixar a fila reclassificando a cada poll.
-    const viuAte = maxIso(historico.at(-1)?.ts, desde, agoraIso) ?? agoraIso;
+    // "Já li até aqui" é a última mensagem efetivamente enviada ao modelo — nunca a
+    // hora da resposta: mensagem do cliente que chega durante a chamada ela não viu,
+    // e carimbar "agora" encobria um resolver posterior a essa leitura (e uma espera
+    // nova depois dele) em `precisaClassificar`. `desde` só entra de reserva quando a
+    // última linha não traz timestamp legível.
+    const viuAte = maxIso(historico.at(-1)?.ts) ?? maxIso(desde);
     // Departamento deletado (ou trocado pra manual) enquanto a chamada estava em voo:
     // não regrava o id que o operador acabou de tirar.
     const antes = (await lerAtribuicoes())[slug];

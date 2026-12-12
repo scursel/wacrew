@@ -107,6 +107,48 @@ describe('setLatenciaMaxima', () => {
   });
 });
 
+describe('setStatus sincroniza o corte resolved (F6)', () => {
+  it('cenário 1: resolvida posta como pendente apaga o corte e não volta a resolvida', async () => {
+    await mod.setResolved('conv-pendente', '2026-11-25T10:00:00.000Z');
+    await mod.setStatus('conv-pendente', 'pendente');
+    const s = await mod.readTriage();
+    expect(s.status['conv-pendente']).toBe('pendente');
+    expect(s.resolved['conv-pendente']).toBeUndefined();
+  });
+
+  it('cenário 2: resolvida depois de mensagem nova grava corte novo (e limpa o snooze)', async () => {
+    const corteAntigo = '2026-11-25T10:00:00.000Z';
+    const msgNova = '2026-11-25T12:00:00.000Z';
+    await mod.setResolved('conv-re-resolvida', corteAntigo);
+    await mod.setSnooze('conv-re-resolvida', '2099-01-01T00:00:00.000Z');
+    await mod.setStatus('conv-re-resolvida', 'resolvida');
+    const s = await mod.readTriage();
+    expect(s.status['conv-re-resolvida']).toBe('resolvida');
+    expect(s.snoozedUntil['conv-re-resolvida']).toBeUndefined();
+    // O corte novo passa da mensagem que reabriu a conversa: ela não continua "aberta".
+    expect(Date.parse(s.resolved['conv-re-resolvida'] ?? '')).toBeGreaterThan(Date.parse(msgNova));
+  });
+
+  it('aberta e null (reabrir) também apagam o corte', async () => {
+    await mod.setResolved('conv-reaberta', '2026-11-25T10:00:00.000Z');
+    await mod.setStatus('conv-reaberta', 'aberta');
+    expect((await mod.readTriage()).resolved['conv-reaberta']).toBeUndefined();
+
+    await mod.setResolved('conv-reaberta-2', '2026-11-25T10:00:00.000Z');
+    await mod.setStatus('conv-reaberta-2', null);
+    const s = await mod.readTriage();
+    expect(s.resolved['conv-reaberta-2']).toBeUndefined();
+    expect(s.status['conv-reaberta-2']).toBeUndefined();
+  });
+
+  it('adiada não cria corte de resolvida', async () => {
+    await mod.setStatus('conv-adiada', 'adiada');
+    const s = await mod.readTriage();
+    expect(s.status['conv-adiada']).toBe('adiada');
+    expect(s.resolved['conv-adiada']).toBeUndefined();
+  });
+});
+
 describe('setSinalIgnorado', () => {
   it('grava timestamp ISO ao ignorar e remove a chave ao desfazer', async () => {
     await mod.setSinalIgnorado('acme|espera', true);

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
 import { resolverConversa } from "@/lib/equipe/resolver";
+import { DONO } from "@/lib/equipe/atribuicoes";
+import { quemNoPainel } from "@/lib/equipe/quem";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,6 +34,11 @@ export async function POST(req: Request) {
 
   const { action, slug, value } = body;
 
+  // Quem resolve/reabre assina o histórico de atribuição: o admin com acesso à área do
+  // dono entra com o próprio login; o dono (e o dev local sem login) segue como @dono.
+  const quem = await quemNoPainel().catch(() => null);
+  const por = quem?.papel === "atendente" ? quem.login : DONO;
+
   if (action === "bulk") {
     const bulk = (value && typeof value === "object" && !Array.isArray(value) ? value : null) as BulkValue | null;
     const slugs = Array.isArray(bulk?.slugs) ? bulk.slugs.filter((s): s is string => typeof s === "string" && Boolean(s)) : [];
@@ -43,7 +50,7 @@ export async function POST(req: Request) {
     for (const s of slugs) {
       switch (bulk.op) {
         case "resolver":
-          await resolverConversa(s, agora);
+          await resolverConversa(s, agora, por);
           break;
         case "silenciar":
           await setMuted(s, bulk.muted ?? true);
@@ -70,7 +77,7 @@ export async function POST(req: Request) {
       if (typeof value !== "string") {
         return NextResponse.json({ error: "value deve ser string" }, { status: 400 });
       }
-      await resolverConversa(slug, value);
+      await resolverConversa(slug, value, por);
       break;
     case "status":
       if (value !== null && value !== "aberta" && value !== "pendente" && value !== "adiada" && value !== "resolvida") {

@@ -85,12 +85,16 @@ export function paraConversa(
   const rawStatus = triage?.status[g.slug];
   const resolved = triage?.resolved[g.slug];
   const reopenedAfterResolve = Boolean(resolved && g.lastTimestamp && g.lastTimestamp > resolved);
+  // 'pendente'/'aberta' explícitos vencem um corte `resolved` antigo ainda gravado ao lado
+  // (estado legado de antes da sincronização em setStatus): quem pôs pendente já reabriu.
   const status =
     snoozedUntil
       ? 'adiada'
       : rawStatus === 'adiada'
         ? 'aberta'
-        : rawStatus === 'resolvida' || (resolved && !reopenedAfterResolve)
+        : rawStatus === 'pendente' || rawStatus === 'aberta'
+          ? rawStatus
+          : rawStatus === 'resolvida' || (resolved && !reopenedAfterResolve)
           ? reopenedAfterResolve
             ? 'aberta'
             : 'resolvida'
