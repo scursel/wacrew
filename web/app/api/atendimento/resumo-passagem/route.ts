@@ -5,7 +5,7 @@ import { dsGroupMessages, dsListGroups } from '@/lib/data-source';
 import { resolverIrmaosDm } from '@/lib/dm-conversa';
 import { fundirMensagens } from '@/lib/dm-irmaos';
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from '@/lib/equipe/acesso';
-import { lerAtribuicoes } from '@/lib/equipe/atribuicoes';
+import { lerAtribuicoes, type Atribuicoes } from '@/lib/equipe/atribuicoes';
 import { chaveCanonicoDaConversa } from '@/lib/equipe/chave-conversa';
 import { lerDepartamentos } from '@/lib/equipe/departamentos';
 import { slugsExistentes } from '@/lib/equipe/identidade';
@@ -15,7 +15,7 @@ import {
   ultimaPerguntaSemResposta,
   type VeiculoPassagem,
 } from '@/lib/equipe/resumo-passagem';
-import { juntarHistoricosResumos, lerResumos } from '@/lib/resumo-conversa';
+import { juntarHistoricosResumos, lerResumos, type ResumoConversa } from '@/lib/resumo-conversa';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,8 +61,8 @@ export async function GET(req: Request) {
     const [listas, grupos, todosResumos, atribuicoes, deptos, veiculo] = await Promise.all([
       Promise.all(irmaos.map((s) => dsGroupMessages(s).catch(() => []))),
       dsListGroups().catch(() => []),
-      lerResumos().catch(() => ({})),
-      lerAtribuicoes().catch(() => ({})),
+      lerResumos().catch((): Record<string, ResumoConversa> => ({})),
+      lerAtribuicoes().catch((): Atribuicoes => ({})),
       lerDepartamentos().catch(() => []),
       veiculoDaConversa([slug, chave, ...irmaos]).catch(() => null),
     ]);
