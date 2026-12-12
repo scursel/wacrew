@@ -260,9 +260,11 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           tipo: tipoFiltro,
           etiquetas: etiquetasSel,
           ordenacao,
+          slaMetas: atuais.slaMetas,
+          expediente: atuais.expediente ?? null,
         },
       ),
-    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao],
+    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, atuais.slaMetas, atuais.expediente, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao],
   );
 
   useEffect(() => {

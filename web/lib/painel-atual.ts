@@ -1,7 +1,10 @@
 import { join } from 'node:path';
-import { conversasDaRequisicao } from './caixa-dados';
+import { contextoAtribuicao, conversasDaRequisicao } from './caixa-dados';
 import { buildContacts, numberFromJid, roleOf } from './contacts';
 import { readGroupRecords } from './data';
+import { lerDepartamentos } from './equipe/departamentos';
+import { canonicoGlobal } from './equipe/quem';
+import { lerExpedienteWeb } from './expediente-web';
 import { cachedByStat } from './file-cache';
 import {
   autorDaMensagem,
@@ -58,11 +61,13 @@ async function transicoesDaFila(): Promise<TransicaoDaFila[]> {
 export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
   const agora = Date.now();
   if (cache && agora - cache.emMs < CACHE_MS) return cache.valor;
-  const [grupos, triagem, contatos, transicoes] = await Promise.all([
+  const [grupos, triagem, contatos, transicoes, ctxAtribuicao, canonicoDe] = await Promise.all([
     conversasDaRequisicao(),
     readTriage(),
     buildContacts(),
     transicoesDaFila(),
+    contextoAtribuicao().catch(() => null),
+    canonicoGlobal().catch(() => (s: string) => s),
   ]);
   const dono = process.env.PANEL_USER?.trim() || null;
   const daFila = janelasDaFila(transicoes);
@@ -88,15 +93,32 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
           })
           .filter((m) => !Number.isNaN(m.ms))
           .sort((a, b) => a.ms - b.ms);
-        return { slug: g.slug, nome: g.name, avatarPath: g.avatarPath, msgs };
+        const departamentoId =
+          ctxAtribuicao?.atribuicoes[canonicoDe(g.slug)]?.departamento ??
+          ctxAtribuicao?.atribuicoes[g.slug]?.departamento ??
+          null;
+        return {
+          slug: g.slug,
+          nome: g.name,
+          avatarPath: g.avatarPath,
+          msgs,
+          ...(departamentoId ? { departamentoId } : {}),
+        };
       }),
   );
   cache = { emMs: agora, valor };
   return valor;
 }
 
-/** O Painel do período. */
+/** O Painel do período (com o SLA por departamento, quando há departamentos). */
 export async function painelAtual(periodo: Periodo): Promise<Painel> {
-  const conversas = await conversasDoAtendimento();
-  return montarPainel(conversas, Date.now(), periodo);
+  const [conversas, deptos, expediente] = await Promise.all([
+    conversasDoAtendimento(),
+    lerDepartamentos().catch(() => []),
+    lerExpedienteWeb().catch(() => null),
+  ]);
+  return montarPainel(conversas, Date.now(), periodo, {
+    departamentos: deptos.map((d) => ({ id: d.id, nome: d.nome, metaMin: d.metaPrimeiraRespostaMin ?? null })),
+    expediente,
+  });
 }

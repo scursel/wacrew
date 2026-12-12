@@ -12,15 +12,25 @@ export function DepartamentosCard({ departamentos, usuarios, nomeDono, rodar }: 
 }) {
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
+  const [metaNova, setMetaNova] = useState("");
   const [criando, setCriando] = useState(false);
 
   async function criar(e: React.FormEvent) {
     e.preventDefault();
     setCriando(true);
     try {
-      if (await rodar({ acao: "dep-criar", nome: nome.trim(), descricao: descricao.trim() })) {
+      const metaNum = Number(metaNova);
+      if (
+        await rodar({
+          acao: "dep-criar",
+          nome: nome.trim(),
+          descricao: descricao.trim(),
+          ...(metaNova.trim() && Number.isFinite(metaNum) && metaNum > 0 ? { metaPrimeiraRespostaMin: metaNum } : {}),
+        })
+      ) {
         setNome("");
         setDescricao("");
+        setMetaNova("");
       }
     } finally {
       setCriando(false);
@@ -43,6 +53,9 @@ export function DepartamentosCard({ departamentos, usuarios, nomeDono, rodar }: 
         <Field label="Descrição" htmlFor="dep-novo-descricao" className="min-w-[180px] flex-1">
           <Input id="dep-novo-descricao" value={descricao} onChange={(e) => setDescricao(e.target.value)} />
         </Field>
+        <Field label="Meta de 1ª resposta (min de expediente)" htmlFor="dep-nova-meta" className="w-[220px]">
+          <Input id="dep-nova-meta" inputMode="numeric" value={metaNova} onChange={(e) => setMetaNova(e.target.value)} placeholder="Sem meta" />
+        </Field>
         <Button type="submit" size="sm" loading={criando} disabled={!nome.trim()}>Criar departamento</Button>
       </form>
     </Card>
@@ -58,6 +71,7 @@ function DepartamentoItem({ departamento, usuarios, nomeDono, rodar }: {
   const [editando, setEditando] = useState(false);
   const [nome, setNome] = useState(departamento.nome);
   const [descricao, setDescricao] = useState(departamento.descricao);
+  const [meta, setMeta] = useState(departamento.metaPrimeiraRespostaMin ? String(departamento.metaPrimeiraRespostaMin) : "");
   const [ocupado, setOcupado] = useState(false);
   const ativos = usuarios.filter((u) => u.ativo);
 
@@ -65,7 +79,12 @@ function DepartamentoItem({ departamento, usuarios, nomeDono, rodar }: {
     e.preventDefault();
     setOcupado(true);
     try {
-      if (await rodar({ acao: "dep-editar", id: departamento.id, nome: nome.trim(), descricao: descricao.trim() })) setEditando(false);
+      const metaNum = meta.trim() === "" ? null : Number(meta);
+      if (metaNum !== null && !(Number.isFinite(metaNum) && metaNum > 0)) return;
+      if (
+        await rodar({ acao: "dep-editar", id: departamento.id, nome: nome.trim(), descricao: descricao.trim(), metaPrimeiraRespostaMin: metaNum })
+      )
+        setEditando(false);
     } finally {
       setOcupado(false);
     }
@@ -91,6 +110,15 @@ function DepartamentoItem({ departamento, usuarios, nomeDono, rodar }: {
           <Field label="Descrição" htmlFor={`dep-descricao-${departamento.id}`} className="min-w-[180px] flex-1">
             <Input id={`dep-descricao-${departamento.id}`} value={descricao} onChange={(e) => setDescricao(e.target.value)} />
           </Field>
+          <Field label="Meta de 1ª resposta (min de expediente)" htmlFor={`dep-meta-${departamento.id}`} className="w-[220px]">
+            <Input
+              id={`dep-meta-${departamento.id}`}
+              inputMode="numeric"
+              value={meta}
+              onChange={(e) => setMeta(e.target.value)}
+              placeholder="Sem meta"
+            />
+          </Field>
           <Button type="submit" size="sm" loading={ocupado} disabled={!nome.trim()}>Salvar</Button>
           <Button variant="ghost" size="sm" disabled={ocupado} onClick={() => setEditando(false)}>Cancelar</Button>
         </form>
@@ -99,9 +127,14 @@ function DepartamentoItem({ departamento, usuarios, nomeDono, rodar }: {
           <div>
             <h4 className="text-[13.5px] font-semibold text-fg">{departamento.nome}</h4>
             {departamento.descricao && <p className="mt-1 text-[13px] text-fg-dim">{departamento.descricao}</p>}
+            {departamento.metaPrimeiraRespostaMin ? (
+              <p className="mt-1 text-[12px] text-fg-faint">
+                Meta de 1ª resposta: {departamento.metaPrimeiraRespostaMin} min de expediente
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="subtle" size="sm" disabled={ocupado} onClick={() => { setNome(departamento.nome); setDescricao(departamento.descricao); setEditando(true); }}>Renomear</Button>
+            <Button variant="subtle" size="sm" disabled={ocupado} onClick={() => { setNome(departamento.nome); setDescricao(departamento.descricao); setMeta(departamento.metaPrimeiraRespostaMin ? String(departamento.metaPrimeiraRespostaMin) : ""); setEditando(true); }}>Renomear</Button>
             <BotaoConfirmar pergunta={`Apagar ${departamento.nome}? As conversas ficam sem departamento.`} confirmar="Apagar departamento" disabled={ocupado} aoConfirmar={async () => void (await rodar({ acao: "dep-apagar", id: departamento.id }))}>Apagar…</BotaoConfirmar>
           </div>
         </div>

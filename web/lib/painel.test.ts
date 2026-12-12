@@ -252,6 +252,33 @@ describe('montarPainel', () => {
   });
 });
 
+describe('montarPainel — SLA por departamento', () => {
+  const SEG = (hBrt: string) => `2026-10-12T${hBrt}:00.000Z`; // SEG 12/10, horas em UTC (Brasília = UTC−3)
+  it('% dentro da meta bate com a soma das conversas do período; sem meta aparece sem meta', () => {
+    const dentro = { ...conversa('a', [[SEG('11:00'), 'cliente'], [SEG('11:30'), 'equipe']], 'A'), departamentoId: 'oficina' };
+    const estourou = { ...conversa('b', [[SEG('11:00'), 'cliente'], [SEG('13:00'), 'equipe']], 'B'), departamentoId: 'oficina' };
+    const semMeta = { ...conversa('c', [[SEG('11:00'), 'cliente'], [SEG('11:10'), 'equipe']], 'C'), departamentoId: 'vendas' };
+    const semDepto = conversa('d', [[SEG('11:00'), 'cliente'], [SEG('15:00'), 'equipe']], 'D');
+    const p = montarPainel([dentro, estourou, semMeta, semDepto], AGORA, 7, {
+      departamentos: [
+        { id: 'oficina', nome: 'Oficina', metaMin: 60 },
+        { id: 'vendas', nome: 'Vendas', metaMin: null },
+        { id: 'financeiro', nome: 'Financeiro', metaMin: 30 },
+      ],
+      expediente: null,
+    });
+    expect(p.slaPorDepartamento).toEqual([
+      { id: 'oficina', nome: 'Oficina', metaMin: 60, total: 2, dentro: 1, estouradas: 1, pct: 50 },
+      { id: 'vendas', nome: 'Vendas', metaMin: null, total: 1, dentro: 1, estouradas: 0, pct: null },
+      { id: 'financeiro', nome: 'Financeiro', metaMin: 30, total: 0, dentro: 0, estouradas: 0, pct: null },
+    ]);
+  });
+
+  it('sem o parâmetro de SLA, a lista vem vazia (compatibilidade)', () => {
+    expect(montarPainel([], AGORA, 7).slaPorDepartamento).toEqual([]);
+  });
+});
+
 describe('conversaDeTrabalho', () => {
   const dono = new Set(['5511999990000']);
   it('fica de fora o que o painel silenciou, o que é só pessoal e a conversa consigo mesmo', () => {
