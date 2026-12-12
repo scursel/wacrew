@@ -2,30 +2,19 @@
 
 import { Etiqueta, Segmentado, cn } from "@/app/components/ui";
 import { COLUNAS, type ColunaId, type EscolhaColunas, colunaVisivel } from "@/lib/clientes-colunas";
-import type { ChaveOrdem, FiltroContrato, FiltrosClientes, Ordem, Segmento } from "@/lib/clientes-tabela";
+import type { ChaveOrdem, FiltrosClientes, Ordem, Segmento } from "@/lib/clientes-tabela";
 import { IcAtividade, IcBusca, IcColunas, IcFechar, IcMais, IcOrdem, IcSetaBaixo } from "./icones";
 import { DivisorMenu, ItemMenu, MenuSuspenso, SecaoMenu } from "./MenuSuspenso";
 import { RadarBadge } from "./RadarBadge";
 import { SyncWidget } from "./SyncWidget";
 
-export type FiltrosExtras = Pick<FiltrosClientes, "segmento" | "etiqueta" | "contrato">;
-
-const CONTRATOS: Array<{ valor: FiltroContrato; rotulo: string }> = [
-  { valor: "ativo", rotulo: "ativo" },
-  { valor: "renova", rotulo: "renova em até 30 dias" },
-  { valor: "pausado", rotulo: "pausado" },
-  { valor: "encerrado", rotulo: "encerrado" },
-  { valor: "sem", rotulo: "sem contrato" },
-];
+export type FiltrosExtras = Pick<FiltrosClientes, "segmento" | "etiqueta">;
 
 const ORDENS: Array<{ chave: ChaveOrdem; rotulo: string; dica?: string }> = [
   { chave: "espera", rotulo: "Maior espera", dica: "Quem espera resposta há mais tempo primeiro" },
   { chave: "orcamento", rotulo: "Orçamentos", dica: "Quem recebeu mais orçamentos primeiro" },
-  { chave: "uso", rotulo: "Uso do contrato" },
   { chave: "atividade", rotulo: "Atividade" },
-  { chave: "entregas", rotulo: "Entregas" },
   { chave: "ultima", rotulo: "Última mensagem" },
-  { chave: "contrato", rotulo: "Valor do contrato" },
   { chave: "nome", rotulo: "Nome" },
 ];
 
@@ -36,7 +25,7 @@ const BOTAO_FANTASMA = `${BOTAO} text-fg-dim hover:bg-elevated hover:text-fg`;
 
 /**
  * Barra de filtros da tela de clientes: visão (clientes ou todas as conversas), recorte
- * com contagem, etiquetas, contrato, busca e, à direita, radar, sincronização, atividade,
+ * com contagem, etiquetas, busca e, à direita, radar, sincronização, atividade,
  * ordem e colunas.
  */
 export function BarraClientes({
@@ -75,7 +64,6 @@ export function BarraClientes({
   aoAlternarMetricas: () => void;
 }) {
   const mudar = (p: Partial<FiltrosExtras>) => aoMudarFiltros({ ...filtros, ...p });
-  const contrato = filtros.contrato ? CONTRATOS.find((c) => c.valor === filtros.contrato)?.rotulo ?? filtros.contrato : null;
   const rotuloOrdem = ORDENS.find((o) => o.chave === ordem.chave)?.rotulo ?? "Ordem";
   const telaLarga = typeof window !== "undefined" && window.matchMedia("(min-width: 1600px)").matches;
 
@@ -172,69 +160,38 @@ export function BarraClientes({
         </span>
       )}
 
-      {contrato && (
-        <span className="inline-flex h-7 items-center gap-1 rounded-control border border-line-2 bg-surface-2 pl-2.5 pr-1 text-[12.5px] text-fg max-[860px]:order-2 max-[860px]:h-10">
-          Contrato: {contrato}
-          <button
-            type="button"
-            onClick={() => mudar({ contrato: null })}
-            aria-label={`Tirar o filtro contrato ${contrato}`}
-            className="grid h-5 w-5 place-items-center rounded-[4px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-8 max-[860px]:w-8"
-          >
-            <IcFechar className="h-3 w-3" />
-          </button>
-        </span>
+      {etiquetas.length > 0 && (
+        <MenuSuspenso
+          rotulo="Acrescentar filtro"
+          className="max-[860px]:order-1"
+          classeGatilho={`${BOTAO} border border-dashed border-line-2 text-fg-dim hover:border-fg-mute hover:text-fg`}
+          conteudoGatilho={
+            <>
+              <IcMais className="h-3.5 w-3.5" />
+              Filtro
+            </>
+          }
+        >
+          {(fechar) => (
+            <>
+              <SecaoMenu>Etiqueta</SecaoMenu>
+              {etiquetas.map((e) => (
+                <ItemMenu
+                  key={e}
+                  tipo="radio"
+                  marcado={filtros.etiqueta === e}
+                  aoEscolher={() => {
+                    mudar({ etiqueta: filtros.etiqueta === e ? null : e });
+                    fechar();
+                  }}
+                >
+                  {e}
+                </ItemMenu>
+              ))}
+            </>
+          )}
+        </MenuSuspenso>
       )}
-
-      <MenuSuspenso
-        rotulo="Acrescentar filtro"
-        className="max-[860px]:order-1"
-        classeGatilho={`${BOTAO} border border-dashed border-line-2 text-fg-dim hover:border-fg-mute hover:text-fg`}
-        conteudoGatilho={
-          <>
-            <IcMais className="h-3.5 w-3.5" />
-            Filtro
-          </>
-        }
-      >
-        {(fechar) => (
-          <>
-            <SecaoMenu>Contrato</SecaoMenu>
-            {CONTRATOS.map((c) => (
-              <ItemMenu
-                key={c.valor}
-                tipo="radio"
-                marcado={filtros.contrato === c.valor}
-                aoEscolher={() => {
-                  mudar({ contrato: filtros.contrato === c.valor ? null : c.valor });
-                  fechar();
-                }}
-              >
-                {c.rotulo.charAt(0).toUpperCase() + c.rotulo.slice(1)}
-              </ItemMenu>
-            ))}
-            {etiquetas.length > 0 && (
-              <>
-                <DivisorMenu />
-                <SecaoMenu>Etiqueta</SecaoMenu>
-                {etiquetas.map((e) => (
-                  <ItemMenu
-                    key={e}
-                    tipo="radio"
-                    marcado={filtros.etiqueta === e}
-                    aoEscolher={() => {
-                      mudar({ etiqueta: filtros.etiqueta === e ? null : e });
-                      fechar();
-                    }}
-                  >
-                    {e}
-                  </ItemMenu>
-                ))}
-              </>
-            )}
-          </>
-        )}
-      </MenuSuspenso>
 
       <label className="relative flex items-center max-[860px]:order-3 max-[860px]:w-full">
         <IcBusca className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-fg-faint" />

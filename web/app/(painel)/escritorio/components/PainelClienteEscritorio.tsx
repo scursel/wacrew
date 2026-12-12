@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { MedidorUso } from '@/app/components/ui';
 import type {
   ClienteEscritorio,
   ContatoProjetoEscritorio,
@@ -551,22 +550,6 @@ export function PainelClienteEscritorio({
             </div>
           )}
         </div>
-
-        {/* Sinais do dia se houver */}
-        {cliente.sinais.length > 0 && (
-          <div className="rounded-lg border border-warn-mark/40 bg-warn-bg p-3">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-warn">
-              Sinais de Atenção ({cliente.sinais.length})
-            </div>
-            <ul className="mt-1.5 space-y-1 text-[12px] font-medium text-fg">
-              {cliente.sinais.map((s) => (
-                <li key={s} className="leading-snug">
-                  • {s}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
 
         {/* Notas rápidas do cliente */}
         <div className="rounded-lg border border-line bg-surface-2 p-3">

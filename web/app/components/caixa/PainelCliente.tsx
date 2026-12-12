@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type MidiaResumo, type PainelCliente as Dados, type Tom, quandoCurto } from "@/lib/caixa";
+import { type MidiaResumo, type PainelCliente as Dados, quandoCurto } from "@/lib/caixa";
 import { instanteLongo } from "@/lib/formatar-data";
 import { ContextoCard } from "../ContextoCard";
 import { BotaoOrcamento } from "../BotaoOrcamento";
@@ -9,7 +9,7 @@ import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
 import { useRotas } from "../RotasPainel";
 import type { ContatoCrm } from "@/lib/contatos-crm";
-import { Avatar, Button, Field, IconButton, Input, MedidorUso, Pares, Textarea, Toggle, cn, Icone } from "../ui";
+import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 
 type IdSecao = "resumo" | "contato" | "orcamento" | "pessoas" | "notas" | "copiloto" | "midia";
 
@@ -24,8 +24,6 @@ const ABERTAS_PADRAO: Record<IdSecao, boolean> = {
   midia: false,
 };
 const PESSOAS_VISIVEIS = 6;
-
-const PONTO: Record<Tom, string> = { ok: "bg-ok", neutro: "bg-fg-mute", warn: "bg-warn-mark", danger: "bg-danger" };
 
 function Secao({
   id,
@@ -98,7 +96,7 @@ function Miniatura({ m }: { m: MidiaResumo }) {
 }
 
 /**
- * Painel do cliente, à direita da conversa: quem é, contrato, pessoas, notas,
+ * Painel do cliente, à direita da conversa: quem é, pessoas, notas,
  * copiloto e mídia, em seções que recolhem. Abre e fecha com o botão do
  * cabeçalho; abaixo de 1360 px abre por cima da conversa. Na área da equipe
  * aparecem só as pessoas e a mídia.
@@ -122,7 +120,7 @@ export function PainelCliente({
   agora: number;
   onFechar: () => void;
   onDraft?: (texto: string) => void;
-  /** Algo mudou no servidor (etiqueta, contrato): atualiza a fila e o painel. */
+  /** Algo mudou no servidor (etiqueta, ficha): atualiza a fila e o painel. */
   onSalvo?: () => void;
   /** Muda quando o operador clica em "Resumir" no compositor: abre a seção e gera um novo resumo. */
   pedidoResumo?: number;

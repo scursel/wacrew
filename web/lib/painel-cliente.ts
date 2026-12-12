@@ -1,7 +1,6 @@
 import { cache } from 'react';
-import { desdeQuando, midiaDaConversa, type PainelCliente, pessoasDaConversa, resumoContrato, rotuloSinal, chaveDia } from './caixa';
+import { desdeQuando, midiaDaConversa, type PainelCliente, pessoasDaConversa } from './caixa';
 import { buildContacts, displayNameOf, pessoaDe, roleOf } from './contacts';
-import { explicarSinal, montarDashboard } from './dashboard';
 import type { MessageRecord } from './data';
 import { autonomoDosIrmaos } from './dm-irmaos';
 import type { TriageState } from './triage';
@@ -21,7 +20,7 @@ interface Base {
 
 /**
  * Painel do cliente da conversa. Sem `triage`, é a versão da equipe: só
- * quem fala e a mídia, nada de etiqueta, contrato, sinal ou modo da IA.
+ * quem fala e a mídia, nada de etiqueta ou modo da IA.
  */
 export async function dadosDoPainel(b: Base, triage: TriageState | null): Promise<PainelCliente> {
   const contatos = await contatosDaRequisicao();
@@ -39,35 +38,15 @@ export async function dadosDoPainel(b: Base, triage: TriageState | null): Promis
     pessoas,
     midia: midiaDaConversa(b.registros),
   };
-  if (!triage) return { ...base, desde: desdeQuando(null, b.registros[0]?.timestamp ?? null), dono: null };
+  const desde = desdeQuando(b.registros[0]?.timestamp ?? null);
+  if (!triage) return { ...base, desde, dono: null };
 
-  const agora = Date.now();
-  const hoje = chaveDia(new Date(agora).toISOString());
-  const contratos = {};
-  const features: never[] = [];
-  const contrato = null;
-  const linha = montarDashboard(
-    [{ slug: b.slug, nome: b.nome, mensagens: b.registros.map((r) => ({ timestamp: r.timestamp, fromMe: Boolean(r.fromMe) })) }],
-    contratos,
-    features,
-    agora,
-  ).linhas[0];
-  // Como no painel: conversa direta só tem sinal quando há negócio registrado (contrato ou entrega).
-  const comNegocio = base.tipo === 'grupo' || contrato !== null || features.length > 0;
   return {
     ...base,
-    desde: desdeQuando(contrato, b.registros[0]?.timestamp ?? null),
+    desde,
     dono: {
       etiquetas: triage.etiquetas[b.slug] ?? [],
       conhecidas: [...new Set(Object.values(triage.etiquetas).flat())],
-      sinais: comNegocio
-        ? (linha?.sinais ?? []).map((s) => ({ id: s, ...rotuloSinal(s, contrato, hoje), explicacao: explicarSinal(s) }))
-        : [],
-      contrato,
-      resumo: resumoContrato(contrato, hoje),
-      entregas: { d30: linha?.features30d ?? 0, total: linha?.featuresTotal ?? features.length },
-      mensagensCliente30d: linha?.msgsCliente30d ?? 0,
-      limiteMensagens: null,
       autonomo: autonomoDosIrmaos(triage.autonomo, b.irmaos ?? [b.slug]),
       copiloto: Boolean(triage.copilot[b.slug] || (b.irmaos ?? []).some((s) => triage.copilot[s])),
       silenciado: Boolean(triage.muted[b.slug]),

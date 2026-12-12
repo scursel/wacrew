@@ -17,7 +17,7 @@ import {
   TempoGrande,
 } from "./Blocos";
 import { DashboardView } from "./DashboardView";
-import { GraficoColunas, GraficoLinha } from "./Graficos";
+import { GraficoLinha } from "./Graficos";
 import { RelatoriosEquipeCard } from "./RelatoriosEquipeCard";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +27,7 @@ const umaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 /** Barrinhas dos indicadores: as duas últimas semanas. */
 const BARRINHAS = 14;
 
-/** Como o atendimento anda: volume, velocidade, quem responde e o que foi entregue; e os contratos. */
+/** Como o atendimento anda: volume, velocidade e quem responde. */
 export default async function PainelPage({
   searchParams,
 }: {
@@ -42,7 +42,7 @@ export default async function PainelPage({
     readTriage(),
   ]);
   const rodapes = rodapesDosIndicadores(p);
-  const sinais = sinaisDoDia(dados.linhas, inbox, Date.now(), {
+  const sinais = sinaisDoDia(inbox, Date.now(), {
     sinaisIgnorados: triagem.sinaisIgnorados,
     muted: triagem.muted,
   });
@@ -53,7 +53,7 @@ export default async function PainelPage({
     <CorpoPagina>
       <CabecalhoPagina
         titulo="Painel"
-        subtitulo="Como o atendimento anda: volume, velocidade, quem responde e o que foi entregue."
+        subtitulo="Como o atendimento anda: volume, velocidade e quem responde."
         acoes={
           <Segmentado
             rotulo="Período"

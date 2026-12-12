@@ -32,8 +32,8 @@ const CHAVE_METRICAS = "wac-metricas-aberto";
 /** Etiquetas sugeridas antes do primeiro uso (as em uso nos chats somam a estas). */
 const SEMENTES = ["Pessoal"];
 const ORDEM_PADRAO: Ordem = { chave: "espera", desc: true };
-const SEM_FILTRO: FiltrosExtras = { segmento: "todos", etiqueta: null, contrato: null };
-const CHAVES_ORDEM: ChaveOrdem[] = ["espera", "uso", "atividade", "entregas", "ultima", "nome", "contrato", "orcamento"];
+const SEM_FILTRO: FiltrosExtras = { segmento: "todos", etiqueta: null };
+const CHAVES_ORDEM: ChaveOrdem[] = ["espera", "atividade", "ultima", "nome", "orcamento"];
 
 function ler(chave: string): string | null {
   try {
@@ -93,9 +93,9 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
   const doContexto = contexto === "trabalho" ? linhas.filter(ehTrabalho) : linhas;
   const esperando = doContexto.filter((l) => l.aguardando && !l.silenciado).length;
   const todosFiltros = { contexto, busca, ...filtros };
-  const visiveis = ordenarLinhas(filtrarLinhas(linhas, todosFiltros, agoraMs), ordem);
-  const contagem = contagemDosSegmentos(linhas, todosFiltros, agoraMs);
-  const comFiltro = busca.trim() !== "" || filtros.segmento !== "todos" || filtros.etiqueta !== null || filtros.contrato !== null;
+  const visiveis = ordenarLinhas(filtrarLinhas(linhas, todosFiltros), ordem);
+  const contagem = contagemDosSegmentos(linhas, todosFiltros);
+  const comFiltro = busca.trim() !== "" || filtros.segmento !== "todos" || filtros.etiqueta !== null;
 
   function trocarModo(m: Modo) {
     setModo(m);
@@ -154,8 +154,8 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
       title={contexto === "trabalho" ? "Nenhum cliente ainda" : "Nenhuma conversa ainda"}
       description={
         contexto === "trabalho"
-          ? "Quem recebeu orçamento (texto, PDF ou foto) aparece aqui sozinho. Também entram grupos monitorados e conversas com etiqueta. As outras ficam em Todas as conversas."
-          : "As conversas aparecem aqui assim que o coletor guardar a primeira mensagem."
+          ? "Quem recebeu orçamento (texto, PDF ou foto) aparece aqui sozinho. Também entram grupos acompanhados e conversas com etiqueta. As outras ficam em Todas as conversas."
+          : "As conversas aparecem aqui assim que a primeira mensagem chegar."
       }
     />
   );
@@ -233,7 +233,7 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
           escolha={escolha}
           ordem={ordem}
           aoOrdenar={ordenarPor}
-          totais={totaisDaTabela(visiveis, agoraMs)}
+          totais={totaisDaTabela(visiveis)}
           conhecidas={conhecidas}
           agoraMs={agoraMs}
           vazio={vazio}

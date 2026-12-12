@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Avatar, Badge, Card, cn, IconButton, Pares, Icone } from "@/app/components/ui";
 import { tipoPeloSlug } from "@/lib/aparencia";
 import type { Dashboard, LinhaDashboard } from "@/lib/dashboard";
-import { dataCurta, instanteCurto, instanteLongo } from "@/lib/formatar-data";
+import { instanteLongo } from "@/lib/formatar-data";
 import type { SinalDoDia, TomSinal } from "@/lib/hoje";
 import { rotasPainel } from "@/lib/rotas-painel";
 import { FOCO } from "../_hoje/pecas";
@@ -18,40 +18,14 @@ async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug
   });
 }
 
-type Coluna =
-  | "nome"
-  | "contrato"
-  | "msgs30d"
-  | "features30d"
-  | "msgsPorFeature30d"
-  | "valorPorFeature"
-  | "ultimaFeatureEm";
+type Coluna = "nome" | "msgs30d";
 
 type Ordem = "asc" | "desc";
 
 const COLUNAS: Array<{ id: Coluna; rotulo: string; direita?: boolean }> = [
   { id: "nome", rotulo: "Cliente" },
-  { id: "contrato", rotulo: "Contrato" },
   { id: "msgs30d", rotulo: "Msgs 30 d (cliente / total)", direita: true },
-  { id: "features30d", rotulo: "Entregas 30 d / total", direita: true },
-  { id: "msgsPorFeature30d", rotulo: "Msgs por entrega", direita: true },
-  { id: "valorPorFeature", rotulo: "Valor por entrega", direita: true },
-  { id: "ultimaFeatureEm", rotulo: "Última entrega", direita: true },
 ];
-
-const ROTULO_ESTADO: Record<LinhaDashboard["contrato"]["estado"], string> = {
-  ativo: "ativo",
-  pausado: "pausado",
-  encerrado: "encerrado",
-  sem: "sem contrato",
-};
-
-const COR_ESTADO: Record<LinhaDashboard["contrato"]["estado"], string> = {
-  ativo: "bg-ok",
-  pausado: "bg-warn-mark",
-  encerrado: "bg-fg-mute",
-  sem: "bg-fg-mute",
-};
 
 const VARIANTE_TOM: Record<TomSinal, "danger" | "warn" | "neutral"> = { perigo: "danger", atencao: "warn", neutro: "neutral" };
 
@@ -59,34 +33,22 @@ const rotas = rotasPainel("dono");
 /** Sinais visíveis antes de "Ver todos": o resto fica a um clique. */
 const SINAIS_INICIAIS = 8;
 const numero = new Intl.NumberFormat("pt-BR");
-const umaCasa = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
 /** Valor comparável por coluna — chave numérica quando faz sentido, string caso contrário. */
 function chaveOrdenacao(l: LinhaDashboard, col: Coluna): number | string {
   switch (col) {
     case "nome":
       return l.nome.toLowerCase();
-    case "contrato":
-      return `${ROTULO_ESTADO[l.contrato.estado]} ${l.contrato.fim ?? ""}`;
     case "msgs30d":
       // A coluna mostra "cliente / total" e é a metade do cliente que o modelo
-      // usa nos sinais e no desempate — ordenar por ela mantém tela e regra juntas.
+      // usa no desempate — ordenar por ela mantém tela e regra juntas.
       return l.msgsCliente30d;
-    case "features30d":
-      return l.features30d;
-    case "msgsPorFeature30d":
-      return l.msgsPorFeature30d ?? -1;
-    case "valorPorFeature":
-      return l.valorPorFeature ?? -1;
-    case "ultimaFeatureEm":
-      return l.ultimaFeatureEm ?? "";
   }
 }
 
 /**
- * Contratos e entregas por cliente (últimos 30 dias): os sinais com o que fazer,
- * os totais e a tabela ordenável. É o que a tela de dashboard sempre mostrou.
+ * Quem espera há mais de 24 h (sinais), os totais e a atividade por cliente
+ * nos últimos 30 dias, com a tabela ordenável.
  */
 export function DashboardView({
   dados,
@@ -98,7 +60,7 @@ export function DashboardView({
   fotos: Record<string, string | null>;
 }) {
   // null = estado inicial, mantém a ordem que já vem do modelo (montarDashboard):
-  // mais sinais primeiro, depois mais mensagens de cliente, depois slug.
+  // mais mensagens de cliente primeiro, depois slug.
   const [coluna, setColuna] = useState<Coluna | null>(null);
   const [ordem, setOrdem] = useState<Ordem>("asc");
   const [todosSinais, setTodosSinais] = useState(false);
@@ -168,7 +130,7 @@ export function DashboardView({
           meta={<span className="font-mono tabular-nums">{listaSinais.length}</span>}
           rodape={
             <>
-              <span>contrato, prazo e silêncio, o mais grave primeiro</span>
+              <span>quem espera há mais de 24 h, o mais grave primeiro</span>
               {listaSinais.length > SINAIS_INICIAIS && (
                 <button
                   type="button"
@@ -184,7 +146,7 @@ export function DashboardView({
         >
           {listaSinais.length === 0 ? (
             <p className="py-6 text-center text-[12.5px] text-fg-faint">
-              Nenhum sinal: contratos em dia e ninguém sem resposta há mais de 24 h.
+              Ninguém sem resposta há mais de 24 h.
             </p>
           ) : (
             <ul>
@@ -240,10 +202,7 @@ export function DashboardView({
           className="[&_dd]:font-mono [&_dd]:tabular-nums"
           itens={[
             { rotulo: "Clientes", valor: numero.format(dados.totais.clientes) },
-            { rotulo: "Contratos ativos", valor: numero.format(dados.totais.ativos) },
-            { rotulo: "Encerrados", valor: numero.format(dados.totais.encerrados) },
-            { rotulo: "Entregas", valor: numero.format(dados.totais.features30d) },
-            { rotulo: "Com sinal", valor: numero.format(dados.totais.comSinal) },
+            { rotulo: "Esperando há mais de 24 h", valor: numero.format(listaSinais.length) },
           ]}
         />
       </Card>
@@ -251,13 +210,13 @@ export function DashboardView({
       <Card
         largura="inteiro"
         icone={<Icone nome="package" />}
-        titulo="Contratos e entregas por cliente"
+        titulo="Atividade por cliente"
         meta="últimos 30 dias"
         className="[&>div]:px-0 [&>div]:pb-0"
         rodape={<span className="font-mono tabular-nums">gerado em {instanteLongo(dados.geradoEm)}</span>}
       >
         <div className="overflow-x-auto border-t border-line">
-          <table className="w-full min-w-[860px] border-separate border-spacing-0 text-[13px]">
+          <table className="w-full min-w-[480px] border-separate border-spacing-0 text-[13px]">
             <thead>
               <tr>
                 {COLUNAS.map((c) => {
@@ -292,7 +251,7 @@ export function DashboardView({
               {linhas.length === 0 ? (
                 <tr>
                   <td colSpan={COLUNAS.length} className="px-5 py-8 text-center text-[12.5px] text-fg-faint">
-                    Nenhum cliente com contrato ou entrega ainda. Os grupos monitorados aparecem aqui.
+                    Nenhuma conversa com atividade nos últimos 30 dias ainda.
                   </td>
                 </tr>
               ) : (
@@ -304,22 +263,9 @@ export function DashboardView({
                         <span className="max-w-[260px] truncate">{l.nome}</span>
                       </Link>
                     </td>
-                    <td className="h-12 whitespace-nowrap border-b border-line px-3.5 text-fg-dim group-last/linha:border-b-0">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden className={cn("h-2 w-2 rounded-full", COR_ESTADO[l.contrato.estado])} />
-                        {ROTULO_ESTADO[l.contrato.estado]}
-                      </span>
-                      {l.contrato.fim && <span className="font-mono text-[12px] text-fg-faint"> · até {dataCurta(l.contrato.fim)}</span>}
-                    </td>
                     <Numero>
                       {numero.format(l.msgsCliente30d)} / {numero.format(l.msgs30d)}
                     </Numero>
-                    <Numero>
-                      {numero.format(l.features30d)} / {numero.format(l.featuresTotal)}
-                    </Numero>
-                    <Numero>{l.msgsPorFeature30d !== null ? umaCasa.format(l.msgsPorFeature30d) : "—"}</Numero>
-                    <Numero>{l.valorPorFeature !== null ? moeda.format(l.valorPorFeature) : "—"}</Numero>
-                    <Numero ultima>{instanteCurto(l.ultimaFeatureEm)}</Numero>
                   </tr>
                 ))
               )}

@@ -1,7 +1,6 @@
 import { atividadeDiaria } from './clientes-tabela';
 import { type Role, buildContacts, numberFromJid, roleOf } from './contacts';
-import { CONTRATO_PADRAO, type Contrato, type Feature } from './dashboard';
-import { type Sinal, ehDoCliente, montarDashboard } from './dashboard';
+import { ehDoCliente, montarDashboard } from './dashboard';
 import { type GroupSummary, listGroups, readGroupRecords } from './data';
 import { lerUsuarios } from './equipe/usuarios';
 import { type GroupVerdict, evaluateGroup } from './inbox';
@@ -30,7 +29,7 @@ export interface ClienteCard {
   naoLidas: number;
   /** true se o WhatsApp conhece atividade mais nova que a última msg local. */
   desatualizado: boolean;
-  /** Etiquetas do chat (empresa/contrato), definidas pelo operador ou pela IA. */
+  /** Etiquetas do chat, definidas pelo operador ou pela IA. */
   etiquetas: string[];
   /** true se a última palavra é do cliente (sem resposta sua depois). */
   aguardando: boolean;
@@ -43,25 +42,17 @@ export interface ClienteCard {
   ultimoOrcamento: string | null;
 }
 
-/** O que a tabela de clientes mostra além da conversa: atividade, contrato, entregas e equipe. */
-export interface NegocioDoChat {
+/** O que a tabela de clientes mostra além da conversa: atividade e equipe. */
+export interface AtividadeDoChat {
   /** Mensagens do cliente por dia de Brasília nos últimos 30 dias, do mais antigo para hoje. */
   atividade30d: number[];
-  /** Mensagens do cliente em 30 dias, a mesma conta do painel e do sinal "acima do contrato". */
+  /** Mensagens do cliente em 30 dias, a mesma conta do painel. */
   msgsCliente30d: number;
-  contrato: Contrato;
-  /** Mensagens do cliente em 30 dias que o contrato comporta; null = sem limite. */
-  limite: number | null;
-  entregas30d: number;
-  entregasTotal: number;
-  msgsPorEntrega: number | null;
-  valorPorEntrega: number | null;
-  sinais: Sinal[];
   /** Quem da equipe tem o chat liberado (nome, ou o login quando não há nome). */
   equipe: string[];
 }
 
-export type ClienteLinha = ClienteCard & NegocioDoChat;
+export type ClienteLinha = ClienteCard & AtividadeDoChat;
 
 const NOTA_MAX = 80;
 const MS_7D = 7 * 24 * 60 * 60 * 1000;
@@ -139,19 +130,16 @@ export function esperaDoChat(
 }
 
 /**
- * Contrato, entregas, equipe e atividade de um chat. Os sinais e as contas por
- * entrega vêm do mesmo cálculo do painel, para as duas telas dizerem o mesmo.
- * A atividade conta só o que o cliente mandou (sem a equipe): é a régua do limite.
+ * Atividade e equipe de um chat. A conta de mensagens do cliente em 30 dias é
+ * a mesma do painel, para as duas telas dizerem o mesmo. A atividade conta só
+ * o que o cliente mandou (sem a equipe).
  */
-export function negocioDoChat(
+export function atividadeDoChat(
   chat: { slug: string; nome: string; mensagens: ReadonlyArray<{ timestamp: string; fromMe?: boolean; papel?: Role }> },
-  contratos: Record<string, Contrato>,
-  features: Feature[],
   equipe: ReadonlyArray<{ login: string; nome: string; ativo: boolean; chats: string[] }>,
   agoraMs: number,
-): NegocioDoChat {
+): AtividadeDoChat {
   const atividade30d = atividadeDiaria(chat.mensagens.filter(ehDoCliente), agoraMs);
-  const doChat = features.filter((f) => f.slug === chat.slug);
   const [linha] = montarDashboard(
     [
       {
@@ -160,21 +148,11 @@ export function negocioDoChat(
         mensagens: chat.mensagens.map((m) => ({ timestamp: m.timestamp, fromMe: Boolean(m.fromMe), papel: m.papel })),
       },
     ],
-    contratos,
-    doChat,
     agoraMs,
   ).linhas;
-  const contrato = contratos[chat.slug] ?? CONTRATO_PADRAO;
   return {
     atividade30d,
     msgsCliente30d: linha?.msgsCliente30d ?? 0,
-    contrato,
-    limite: contrato.limiteMensagens ?? null,
-    entregas30d: linha?.features30d ?? 0,
-    entregasTotal: doChat.length,
-    msgsPorEntrega: linha?.msgsPorFeature30d ?? null,
-    valorPorEntrega: linha?.valorPorFeature ?? null,
-    sinais: linha?.sinais ?? [],
     equipe: equipe.filter((u) => u.ativo && u.chats.includes(chat.slug)).map((u) => u.nome.trim() || u.login),
   };
 }
@@ -182,12 +160,10 @@ export function negocioDoChat(
 /** Monta os cards de todos os chats monitorados, já ordenados para a grade. */
 export async function buildClientes(): Promise<ClienteLinha[]> {
   const now = Date.now();
-  const [groups, contacts, triage, contratos, features, equipe, orcStore] = await Promise.all([
+  const [groups, contacts, triage, equipe, orcStore] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
-    Promise.resolve({} as Record<string, Contrato>),
-    Promise.resolve([] as Feature[]),
     lerUsuarios(),
     lerOrcamentos(),
   ]);
@@ -243,7 +219,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         waitingLabel: sla?.label ?? null,
         orcamentos: orc.total,
         ultimoOrcamento: orc.ultimo,
-        ...negocioDoChat({ slug: g.slug, nome: g.name, mensagens: comPapel }, contratos, features, equipe, now),
+        ...atividadeDoChat({ slug: g.slug, nome: g.name, mensagens: comPapel }, equipe, now),
       };
     }),
   );

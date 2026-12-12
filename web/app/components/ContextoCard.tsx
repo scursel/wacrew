@@ -1,17 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { PainelCliente, Tom } from "@/lib/caixa";
+import type { PainelCliente } from "@/lib/caixa";
 import { EditorEtiquetas } from "./Etiqueta";
 import { useRotas } from "./RotasPainel";
-import { Avatar, Badge, Etiqueta, Icone } from "./ui";
-
-const VARIANTE: Record<Tom, "ok" | "neutral" | "warn" | "danger"> = { ok: "ok", neutro: "neutral", warn: "warn", danger: "danger" };
+import { Avatar, Etiqueta, Icone } from "./ui";
 
 /**
- * Topo do painel do cliente: quem é, desde quando, as etiquetas (editáveis) e
- * os sinais do painel que pedem decisão. Evita voltar à lista só para lembrar
- * com quem se está falando.
+ * Topo do painel do cliente: quem é, desde quando e as etiquetas (editáveis).
+ * Evita voltar à lista só para lembrar com quem se está falando.
  */
 export function ContextoCard({ dados, onEtiquetas }: { dados: PainelCliente; onEtiquetas?: () => void }) {
   const rotas = useRotas();
@@ -64,11 +61,6 @@ export function ContextoCard({ dados, onEtiquetas }: { dados: PainelCliente; onE
             <Icone nome="plus" tamanho={12} />
             {etiquetas.length === 0 ? "Etiqueta" : <span className="sr-only">Editar etiquetas</span>}
           </button>
-          {dono?.sinais.map((s) => (
-            <span key={s.id} title={s.explicacao}>
-              <Badge variant={VARIANTE[s.tom]}>{s.texto}</Badge>
-            </span>
-          ))}
           {editando && (
             <EditorEtiquetas
               slug={dados.slug}
