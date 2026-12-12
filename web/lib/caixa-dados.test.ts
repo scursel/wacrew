@@ -1,4 +1,5 @@
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -228,18 +229,40 @@ describe('fila com as atribuições gravadas em .equipe', () => {
 describe('classificação da IA e espera de DM partida', () => {
   const eq = () => join(tmp, 'data', '.equipe');
 
-  it('filaDaEquipe passa os slugs da espera à classificação e não espera por ela', async () => {
+  it('filaDaEquipe e filaDoDono só leem: não disparam a classificação nem tocam os arquivos de atribuição', async () => {
+    await mkdir(eq(), { recursive: true });
+    await writeFile(join(eq(), 'atribuicoes.json'), JSON.stringify({ 'grupo-a': ATRIBUICAO_IA }));
+    await writeFile(join(eq(), 'atribuicoes.jsonl'), `${JSON.stringify({ ts: '2026-11-25T10:00:00.000Z', slug: 'grupo-a', tipo: 'sugestao', departamento: 'suporte' })}\n`);
+    const hash = async (f: string) => createHash('sha256').update(await readFile(join(eq(), f))).digest('hex');
+    const antes = { json: await hash('atribuicoes.json'), jsonl: await hash('atribuicoes.jsonl') };
+    classificarPendentes.mockClear();
+
     buildInbox.mockResolvedValueOnce([esperaFake('grupo-a', 'Grupo A')]);
-    const f = await mod.filaDaEquipe(new Set(['grupo-a']), (s) => s, [grupo('grupo-a')], 'ana');
-    expect(classificarPendentes).toHaveBeenCalledWith([{ slug: 'grupo-a', desde: expect.any(String) }]);
-    expect(f.esperando.map((e) => e.slug)).toEqual(['grupo-a']);
+    const fEq = await mod.filaDaEquipe(new Set(['grupo-a']), (s) => s, [grupo('grupo-a')], 'ana');
+    buildInbox.mockResolvedValueOnce([esperaFake('grupo-b', 'Grupo B')]);
+    const fDono = await mod.filaDoDono();
+
+    expect(fEq.esperando.map((e) => e.slug)).toEqual(['grupo-a']);
+    expect(fDono.esperando.map((e) => e.slug)).toEqual(['grupo-b']);
+    expect(classificarPendentes).not.toHaveBeenCalled();
+    expect({ json: await hash('atribuicoes.json'), jsonl: await hash('atribuicoes.jsonl') }).toEqual(antes);
   });
 
-  it('filaDoDono também dispara a classificação com os slugs da espera, sem esperar', async () => {
-    buildInbox.mockResolvedValueOnce([esperaFake('grupo-b', 'Grupo B')]);
-    const f = await mod.filaDoDono();
-    expect(classificarPendentes).toHaveBeenCalledWith([{ slug: 'grupo-b', desde: expect.any(String) }]);
-    expect(f.esperando.map((e) => e.slug)).toEqual(['grupo-b']);
+  it('classificarEsperandoDoDono monta a espera canônica e classifica pelo caminho explícito', async () => {
+    irmaos.set('dm-lid', 'dm-tel');
+    buildInbox.mockResolvedValueOnce([esperaFake('dm-lid', 'Carla')]);
+    classificarPendentes.mockResolvedValueOnce(undefined);
+    await mod.classificarEsperandoDoDono();
+    irmaos.clear();
+    expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'dm-tel', desde: expect.any(String) }]);
+  });
+
+  it('classificarEsperandoDaEquipe classifica a espera dos chats liberados, já canônica', async () => {
+    buildInbox.mockResolvedValueOnce([esperaFake('grupo-a', 'Grupo A')]);
+    classificarPendentes.mockResolvedValueOnce(undefined);
+    await mod.classificarEsperandoDaEquipe(new Set(['grupo-a']), (s) => s);
+    expect(buildInbox).toHaveBeenLastCalledWith({ slugs: new Set(['grupo-a']), ignorarSilenciados: true, canonicoDe: expect.any(Function) });
+    expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'grupo-a', desde: expect.any(String) }]);
   });
 
   it('a espera de DM partida acha a atribuição pelo slug canônico, mesmo sem a conversa canônica na lista', async () => {
@@ -262,7 +285,7 @@ describe('classificação da IA e espera de DM partida', () => {
     expect(montarFila(f, { vista: 'fila' }).ordem).toEqual([]);
   });
 
-  it('filaDoDono: lado LID da DM partida mostra a atribuição gravada no telefone e classifica pelo canônico', async () => {
+  it('filaDoDono: lado LID da DM partida mostra a atribuição gravada no telefone', async () => {
     await mkdir(eq(), { recursive: true });
     await writeFile(
       join(eq(), 'usuarios.json'),
@@ -278,7 +301,6 @@ describe('classificação da IA e espera de DM partida', () => {
 
     const linha = montarFila(f, { vista: 'esperando' }).secoes[0]?.linhas.find((l) => l.slug === 'dm-lid');
     expect(linha).toMatchObject({ responsavel: 'ana', departamentoNome: 'Suporte' });
-    expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'dm-tel', desde: expect.any(String) }]);
   });
 });
 

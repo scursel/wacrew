@@ -19,7 +19,7 @@ import { buildInbox, type InboxItem } from './inbox';
 import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, normalizarChave, separarChave } from './linhas';
 import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
-import { classificarPendentes } from '@/lib/equipe/classificar-departamento';
+import { type PendenteDepartamento, classificarPendentes } from '@/lib/equipe/classificar-departamento';
 import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
 import type { Quem } from '@/lib/equipe/autenticar';
@@ -276,7 +276,6 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
-  const slugsEmEspera = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
   const placasDe = (chave: string, slug: string, canonico: string) =>
     placasPorId.get(chave) ?? placasPorId.get(slug) ?? placasPorId.get(canonico);
   const dados: DadosFila = {
@@ -303,8 +302,8 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     slaMetas: metasSla(ctx.departamentos),
     expediente,
   };
-  // A IA classifica em segundo plano: a fila não espera por ela (a função não lança).
-  void classificarPendentes(slugsEmEspera);
+  // Leitura pura: classificar (que grava a sugestão da IA) é o POST explícito
+  // `classificarEsperandoDoDono`, chamado pela UI — nunca efeito de um GET.
   return dados;
 }
 
@@ -327,7 +326,6 @@ export async function filaDaEquipe(
     lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
-  const slugsEmEspera = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // Atribuição no slug canônico (o mesmo da espera): DM partida (telefone × LID) é uma conversa só.
@@ -350,9 +348,32 @@ export async function filaDaEquipe(
     slaMetas: metasSla(ctx.departamentos),
     expediente,
   };
-  // Slugs já canônicos (agruparConversas). A IA classifica em segundo plano, sem atrasar a fila.
-  void classificarPendentes(slugsEmEspera);
+  // Leitura pura (idem `filaDoDono`): a classificação mora no POST explícito da equipe.
   return dados;
+}
+
+/**
+ * Caminho explícito de escrita da sugestão de departamento da IA: monta a espera
+ * no servidor (canônica, só os chats de quem chamou) e classifica em segundo plano.
+ * Chamado pelos POSTs `/api/caixa/classificar` e `/api/atendimento/classificar`,
+ * disparados pela UI ao montar/ atualizar a fila — os GETs da fila não escrevem nada.
+ * `classificarPendentes` não lança por conversa; uma falha ao montar a espera
+ * propaga para quem chamou tratar (o POST a engole: a fila segue sem sugestão).
+ */
+export async function classificarEsperandoDoDono(): Promise<void> {
+  const [inbox, canonicoDe] = await Promise.all([buildInbox(), canonicoGlobal()]);
+  const pendentes: PendenteDepartamento[] = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
+  await classificarPendentes(pendentes);
+}
+
+export async function classificarEsperandoDaEquipe(
+  chats: ReadonlySet<string>,
+  canonicoDe: (slug: string) => string,
+): Promise<void> {
+  // Slugs já canônicos (agruparConversas), como na espera de `filaDaEquipe`.
+  const inbox = await buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe });
+  const pendentes: PendenteDepartamento[] = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
+  await classificarPendentes(pendentes);
 }
 
 /** Atribuição da conversa aberta, pronta para a tela: nomes, departamentos e quem pode receber. */

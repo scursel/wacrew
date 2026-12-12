@@ -9,6 +9,7 @@ describe('rotas do dono', () => {
     expect(r.inicio).toBe('/');
     expect(r.caixa).toBe('/inbox');
     expect(r.fila).toBe('/api/caixa/fila');
+    expect(r.classificar).toBe('/api/caixa/classificar');
     expect(r.chat('grupo-a')).toBe('/g/grupo-a');
     expect(r.status).toBe('/api/status');
     expect(r.mensagens('grupo a')).toBe('/api/messages?slug=grupo%20a');
@@ -40,6 +41,7 @@ describe('rotas do atendimento', () => {
     expect(r.inicio).toBe('/atendimento');
     expect(r.caixa).toBe('/atendimento');
     expect(r.fila).toBe('/api/atendimento/fila');
+    expect(r.classificar).toBe('/api/atendimento/classificar');
     expect(r.chat('g')).toBe('/atendimento/g/g');
     expect(r.status).toBe('/api/atendimento/status');
     expect(r.mensagens('g', { before: 'M1', limit: 150 })).toBe('/api/atendimento/mensagens?slug=g&before=M1&limit=150');

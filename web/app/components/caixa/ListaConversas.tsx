@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
 import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila, vistaSalva } from "@/lib/caixa";
 import { ErroAtribuicao, erroDaRespostaAtribuicao } from "@/lib/equipe/erro-atribuicao";
@@ -179,6 +179,21 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     return () => clearInterval(id);
   }, []);
 
+  // A sugestão de departamento da IA nasce de um POST explícito (o GET da fila só
+  // lê): dispara ao montar e a cada atualização bem-sucedida; o servidor monta a
+  // espera e ignora quem já foi classificado, então repetir é barato e seguro.
+  const dispararClassificacao = useCallback(() => {
+    void fetch(rotas.classificar, { method: "POST" }).catch(() => {
+      /* sem rede: a próxima atualização dispara de novo */
+    });
+  }, [rotas]);
+  const classificacaoInicial = useRef(false);
+  useEffect(() => {
+    if (classificacaoInicial.current) return;
+    classificacaoInicial.current = true;
+    dispararClassificacao();
+  }, [dispararClassificacao]);
+
   // Quem espera e as não lidas: SSE dispara atualização imediata; polling fica só como rede de segurança.
   const buscarFila = useCallback(async () => {
     try {
@@ -187,10 +202,11 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
       const d = (await res.json()) as DadosFila;
       setAtuais(d);
       if (dono) setIa({ entregas: d.entregas, aguardandoOk: d.aguardandoOk });
+      dispararClassificacao();
     } catch {
       /* painel reiniciando: fica o último estado */
     }
-  }, [rotas, dono]);
+  }, [rotas, dono, dispararClassificacao]);
 
   useEffect(() => {
     const intervalo = tempoReal?.ativo ? 60_000 : 20_000;
