@@ -96,7 +96,7 @@ export function InboxItem({
             {linha.placaPrincipal}
           </span>
         )}
-        {linha.osEtapa && (
+{linha.osEtapa && (
           <span
             title={linha.osAtrasada ? "Previsão do serviço vencida" : "Etapa atual do serviço"}
             className={cn(
@@ -107,6 +107,19 @@ export function InboxItem({
             )}
           >
             {ROTULO_ETAPA_OFICINA[linha.osEtapa as EtapaOficina] ?? linha.osEtapa}
+          </span>
+        )}
+        {linha.slaNivel && linha.slaNivel !== "ok" && (
+          <span
+            title={`Meta de primeira resposta: ${linha.slaMetaMin ?? "?"} min de expediente — ${linha.slaPct ?? "?"}% consumido`}
+            className={cn(
+              "inline-flex h-5 shrink-0 items-center rounded-[5px] border px-1.5 text-[11px] font-medium",
+              linha.slaNivel === "estourada"
+                ? "border-danger/40 bg-danger-bg text-danger"
+                : "border-warn-mark/40 bg-warn-bg text-warn",
+            )}
+          >
+            {linha.slaNivel === "estourada" ? "SLA estourado" : `SLA ${linha.slaPct ?? "?"}%`}
           </span>
         )}
         {linha.aguardaOk !== null && linha.ia?.tipo !== "ok" && (
@@ -123,7 +136,7 @@ export function InboxItem({
         {linha.ia ? (
           <EstadoDaIa ia={linha.ia} />
         ) : linha.esperaDesde ? (
-          <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} />
+          <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} />
         ) : (
           <>
             {linha.silenciada && <Icone nome="mute" tamanho={13} className="text-fg-mute" aria-label="Silenciada" />}

@@ -101,6 +101,31 @@ describe('montarFila', () => {
     const todas = f.secoes.flatMap((s) => s.linhas);
     expect(todas.map((l) => l.slug)).toEqual(['carlos']);
     expect(todas[0]?.placaPrincipal).toBe('ABC1D23');
+
+    // Mesma placa nas duas grafias: antiga guardada, consulta Mercosul.
+    const comAntiga = [{ ...conversa('carlos', { nome: 'Carlos' }), placas: ['ABC1234'] }];
+    const f2 = montarFila(
+      { esperando: [], conversas: comAntiga, entregas: [], aguardandoOk: [] },
+      { vista: 'todas', filtro: 'ABC1C34' },
+    );
+    expect(f2.secoes.flatMap((s) => s.linhas).map((l) => l.slug)).toEqual(['carlos']);
+  });
+
+  it('SLA: linha com espera no departamento com meta ganha nível, % e meta', () => {
+    const comDept = [conversa('norte', { nome: 'Norte', departamento: 'oficina' })];
+    const esp = [espera('norte', '2026-10-07T09:00:00Z', { nome: 'Norte' })];
+    const f = montarFila(
+      { esperando: esp, conversas: comDept, entregas: [], aguardandoOk: [] },
+      { vista: 'esperando', agoraMs: Date.parse('2026-10-07T11:20:00Z'), slaMetas: { oficina: 100 } },
+    );
+    const linha = f.secoes[0]?.linhas[0];
+    expect(linha).toMatchObject({ slaNivel: 'estourada', slaPct: 140, slaMetaMin: 100 });
+    // Sem meta para o departamento, nada de SLA na linha.
+    const f2 = montarFila(
+      { esperando: esp, conversas: comDept, entregas: [], aguardandoOk: [] },
+      { vista: 'esperando', agoraMs: Date.parse('2026-10-07T11:20:00Z'), slaMetas: { vendas: 100 } },
+    );
+    expect(f2.secoes[0]?.linhas[0]?.slaNivel).toBeUndefined();
   });
 
   it('Com a IA junta entregas vivas e perguntas esperando o OK', () => {

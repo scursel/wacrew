@@ -3,7 +3,7 @@
  * no contato do CRM. Sem `node:*` — servidor e navegador usam o mesmo código.
  * A escrita (com validação dura) mora em `contatos-crm.ts`.
  */
-import { formatarPlaca, parecePlaca } from './placa';
+import { formatarPlaca, parecePlaca, placaCasa } from './placa';
 
 export interface ServicoVeiculo {
   data?: string;
@@ -86,7 +86,8 @@ export function buscarPorPlaca(
   const out: ResultadoBuscaPlaca[] = [];
   for (const c of contatos) {
     for (const v of veiculosEfetivos(c)) {
-      if (v.placaNormalizada && v.placaNormalizada.includes(q)) {
+      // Casa as duas grafias: antiga e Mercosul são o mesmo carro.
+      if (v.placaNormalizada && placaCasa(q, v.placaNormalizada)) {
         out.push({ id: c.id, nome: c.nome, veiculo: v });
       }
     }

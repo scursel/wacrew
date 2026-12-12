@@ -127,7 +127,7 @@ export default async function PainelPage({
 
         <RelatoriosEquipeCard periodo={periodo} />
 
-        <DashboardView dados={dados} sinais={sinais} fotos={fotos} />
+        <DashboardView dados={dados} sinais={sinais} fotos={fotos} sla={p.slaPorDepartamento} />
       </Grade12>
     </CorpoPagina>
   );

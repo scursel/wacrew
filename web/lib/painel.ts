@@ -1,6 +1,7 @@
 import { diaBrt, minutosBrt } from './agenda-semana';
 import { formatarEspera } from './aparencia';
 import type { Origem } from './data';
+import { calcularEsperaComercialMs, type ExpedienteWebConfig } from './expediente-comum';
 
 /**
  * Contas do Painel e da faixa de situação do Hoje: volume recebido, primeira
@@ -129,6 +130,8 @@ export interface ConversaPainel {
   avatarPath: string | null;
   /** Em ordem cronológica. */
   msgs: MsgAtendimento[];
+  /** Departamento atual da conversa (para o SLA por departamento); ausente/null = sem departamento. */
+  departamentoId?: string | null;
 }
 
 export interface Resposta {
@@ -283,6 +286,23 @@ export interface Painel {
   maisAtivos: Array<{ slug: string; nome: string; avatarPath: string | null; n: number }>;
   /** Mensagens de cliente por dia da semana (segunda a domingo) e hora. */
   calor: number[][];
+  /** SLA de primeira resposta por departamento no período (vazio sem o parâmetro de metas). */
+  slaPorDepartamento: LinhaSlaDepartamento[];
+}
+
+export interface LinhaSlaDepartamento {
+  id: string;
+  nome: string;
+  /** Meta em minutos de expediente; null = departamento sem meta definida. */
+  metaMin: number | null;
+  /** Respostas no período (conversas do departamento). */
+  total: number;
+  /** Quantas dentro da meta (espera comercial ≤ meta); sem meta, conta todas. */
+  dentro: number;
+  /** Quantas estouraram a meta. */
+  estouradas: number;
+  /** % dentro da meta; null sem meta ou sem respostas. */
+  pct: number | null;
 }
 
 /** Instante em que começa o dia `ymd` em Brasília. */
@@ -290,7 +310,15 @@ function inicioDoDia(ymd: string): number {
   return Date.parse(`${ymd}T00:00:00Z`) + OFFSET_MS;
 }
 
-export function montarPainel(conversas: ConversaPainel[], agoraMs: number, periodo: Periodo): Painel {
+export function montarPainel(
+  conversas: ConversaPainel[],
+  agoraMs: number,
+  periodo: Periodo,
+  sla?: {
+    departamentos: ReadonlyArray<{ id: string; nome: string; metaMin?: number | null }>;
+    expediente?: ExpedienteWebConfig | null;
+  },
+): Painel {
   const dias = diasDoPeriodo(agoraMs, periodo);
   const diasAntes = dias.map((d) => somarDiasYmd(d, -periodo));
   const inicio = inicioDoDia(dias[0] as string);
@@ -304,6 +332,7 @@ export function montarPainel(conversas: ConversaPainel[], agoraMs: number, perio
   const respostasAntes: Resposta[] = [];
   const porConversa: Painel['maisAtivos'] = [];
   const calor = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  const slaStats = new Map<string, { total: number; dentro: number; estouradas: number }>();
 
   for (const c of conversas) {
     let n = 0;
@@ -322,8 +351,21 @@ export function montarPainel(conversas: ConversaPainel[], agoraMs: number, perio
     }
     if (n > 0) porConversa.push({ slug: c.slug, nome: c.nome, avatarPath: c.avatarPath, n });
     for (const r of respostasDaConversa(c.msgs)) {
-      if (noPeriodo(r.ms)) respostas.push(r);
-      else if (noAnterior(r.ms)) respostasAntes.push(r);
+      if (noPeriodo(r.ms)) {
+        respostas.push(r);
+        if (sla && c.departamentoId) {
+          const meta = sla.departamentos.find((d) => d.id === c.departamentoId)?.metaMin ?? null;
+          const comercialMs =
+            sla.expediente?.ativo
+              ? calcularEsperaComercialMs(new Date(r.ms - r.esperaMs).toISOString(), r.ms, sla.expediente)
+              : r.esperaMs;
+          const st = slaStats.get(c.departamentoId) ?? { total: 0, dentro: 0, estouradas: 0 };
+          st.total++;
+          if (meta && comercialMs > meta * 60_000) st.estouradas++;
+          else st.dentro++;
+          slaStats.set(c.departamentoId, st);
+        }
+      } else if (noAnterior(r.ms)) respostasAntes.push(r);
     }
   }
 
@@ -365,6 +407,30 @@ export function montarPainel(conversas: ConversaPainel[], agoraMs: number, perio
     quem: ids.map((id, i) => ({ id, rotulo: ROTULO_QUEM[id], n: contagemQuem.get(id) as number, pct: pctQuem[i] as number })),
     maisAtivos: porConversa.sort((a, b) => b.n - a.n || a.slug.localeCompare(b.slug)).slice(0, 5),
     calor,
+    slaPorDepartamento: sla
+      ? [
+          ...sla.departamentos.map((d) => {
+            const st = slaStats.get(d.id) ?? { total: 0, dentro: 0, estouradas: 0 };
+            const metaMin = d.metaMin && d.metaMin > 0 ? d.metaMin : null;
+            return {
+              id: d.id,
+              nome: d.nome,
+              metaMin,
+              total: st.total,
+              dentro: st.dentro,
+              estouradas: st.estouradas,
+              pct: metaMin && st.total > 0 ? Math.round((st.dentro / st.total) * 100) : null,
+            };
+          }),
+          ...[...slaStats.keys()]
+            .filter((id) => !sla.departamentos.some((d) => d.id === id))
+            .sort()
+            .map((id) => {
+              const st = slaStats.get(id) as { total: number; dentro: number; estouradas: number };
+              return { id, nome: id, metaMin: null, total: st.total, dentro: st.dentro, estouradas: st.estouradas, pct: null };
+            }),
+        ]
+      : [],
   };
 }
 
