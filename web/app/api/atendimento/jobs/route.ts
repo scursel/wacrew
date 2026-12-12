@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { aprovarJob, dispensarJob, listarJobs } from "@/lib/jobs";
+import { slugDeChave } from "@/lib/linhas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,6 +44,16 @@ export async function POST(req: Request) {
       throw new ErroHttp(400, "id, chave e acao (aprovar|dispensar) são obrigatórios");
     }
     exigirChat(a, chave);
+    // A posse é do job armazenado, não da chave declarada no corpo: aprovar/dispensar
+    // job de outra conversa (mesmo passando uma chave liberada) é 404 sem vazar existência.
+    const slugChave = slugDeChave(chave);
+    const encontrado = (await listarJobs()).find((j) => j.id === id);
+    if (
+      !encontrado ||
+      (encontrado.chave !== chave && encontrado.chave !== slugChave && encontrado.slug !== chave && encontrado.slug !== slugChave)
+    ) {
+      throw new ErroHttp(404, "não encontrado");
+    }
     const job = body.acao === "aprovar" ? await aprovarJob(id) : await dispensarJob(id);
     return NextResponse.json({ ok: true, job });
   } catch (e) {

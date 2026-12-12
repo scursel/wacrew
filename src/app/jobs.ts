@@ -75,6 +75,18 @@ export class JobsStore {
     } catch {
       this.jobs = [];
     }
+    // Crash entre marcar 'enviando' e concluir: o job não pode ficar preso nesse
+    // estado para sempre (o agendador só pega 'agendada'). Volta para a fila —
+    // a entrega duplicada, se o crash foi depois do enfileirar, é barrada pela
+    // trava de repetição da fila humanizada.
+    let mudou = false;
+    for (const j of this.jobs) {
+      if (j.estado === 'enviando') {
+        j.estado = 'agendada';
+        mudou = true;
+      }
+    }
+    if (mudou) await this.persistir();
   }
 
   private persistir(): Promise<void> {
@@ -143,10 +155,28 @@ export class JobsStore {
     return { ...j };
   }
 
-  /** Recusa do anti-flood/fila: reagenda em +1h até o teto de tentativas virar falha visível. */
+  /**
+   * Transição condicionada ao estado atual (check-and-set síncrono antes do await):
+   * devolve null sem tocar no job quando ele já saiu dos estados esperados — é o que
+   * impede um tick em andamento de ressuscitar um job dispensado no meio do caminho.
+   */
+  async transicionar(
+    id: string,
+    de: EstadoJob[],
+    patch: Partial<Omit<JobEnvio, 'id'>>,
+  ): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j || !de.includes(j.estado)) return null;
+    Object.assign(j, patch);
+    await this.persistir();
+    return { ...j };
+  }
+
+  /** Recusa do anti-flood/fila: reagenda em +1h até o teto de tentativas virar falha visível. Só vale a partir de `enviando` — recusa sobre job já decidido não o ressuscita. */
   async registrarRecusa(id: string): Promise<JobEnvio | null> {
     const j = this.jobs.find((x) => x.id === id);
     if (!j) return null;
+    if (j.estado !== 'enviando') return { ...j };
     j.tentativas += 1;
     if (j.tentativas >= MAX_TENTATIVAS) {
       j.estado = 'falha';

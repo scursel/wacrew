@@ -123,9 +123,19 @@ describe('pack autocenter', () => {
   it('sem o departamento cadastrado, o item entra visível a todos e é contado', () => {
     seq = 0;
     const { inserir, semDepartamento } = planejarSemadura([], deptos.slice(0, 1), gerarId);
-    const deVendas = inserir.filter((i) => i.texto.includes('montagem'));
+    const deVendas = inserir.filter((i) => i.atalho === 'preco-pneu');
+    expect(deVendas).toHaveLength(1);
     expect(deVendas.every((i) => i.departamentoId === null)).toBe(true);
     expect(semDepartamento).toBeGreaterThan(0);
+  });
+
+  it('pack não afirma horário, montagem inclusa nem pagamento fixos; saudação sem {{nome}}', () => {
+    const todos = PACK_AUTOCENTER.map((i) => i.texto).join('\n');
+    expect(todos).not.toMatch(/8h|18h|segunda a sábado/i);
+    expect(todos).not.toContain('montagem e balanceamento inclusos');
+    expect(todos.toLocaleLowerCase('pt-BR')).not.toContain('aceitamos pix');
+    expect(PACK_AUTOCENTER.find((i) => i.atalho === 'bom-dia')?.texto).not.toContain('{{nome}}');
+    expect(PACK_AUTOCENTER.find((i) => i.atalho === 'status-carro')?.texto).not.toContain('{{nome}}');
   });
 
   it('semear duas vezes é idempotente (atalho existente é pulado, nunca sobrescrito)', async () => {

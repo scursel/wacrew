@@ -1,7 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { passagemVisivelPara } from "@/lib/equipe/resumo-passagem";
 import { Button } from "../ui";
+
+const CHAVE_DISPENSA = (slug: string) => `wac-passagem-dispensada:${slug}`;
+
+function lerDispensado(slug: string): string | null {
+  try {
+    return window.localStorage.getItem(CHAVE_DISPENSA(slug));
+  } catch {
+    return null;
+  }
+}
 
 interface EventoDelegacao {
   ts: string;
@@ -19,16 +30,17 @@ interface EventoDelegacao {
  * Card da última passagem (F8) no topo do painel do cliente: quem passou a
  * conversa, o motivo e o resumo da passagem, para quem recebe continuar sem
  * reler tudo. Busca os eventos de atribuição da conversa; sem passagem com
- * resumo, não aparece nada. "Entendi" dispensa só nesta visita à conversa.
+ * resumo, não aparece nada. Só quem recebeu vê o card; "Entendi" dispensa o
+ * evento até a próxima passagem (persistido por conversa).
  */
-export function CardPassagem({ slug }: { slug: string }) {
+export function CardPassagem({ slug, eu }: { slug: string; eu?: string }) {
   const [evento, setEvento] = useState<EventoDelegacao | null>(null);
   const [dispensadoEm, setDispensadoEm] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     setEvento(null);
-    setDispensadoEm(null);
+    setDispensadoEm(lerDispensado(slug));
     fetch(`/api/atendimento/atribuicao?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { eventos?: EventoDelegacao[] } | null) => {
@@ -44,7 +56,7 @@ export function CardPassagem({ slug }: { slug: string }) {
     };
   }, [slug]);
 
-  if (!evento || dispensadoEm === evento.ts) return null;
+  if (!evento || dispensadoEm === evento.ts || !passagemVisivelPara(evento, eu)) return null;
   const resumo = evento.resumo?.trim() || evento.nota?.trim() || "";
   const quando = Number.isFinite(Date.parse(evento.ts))
     ? new Date(evento.ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
@@ -61,7 +73,19 @@ export function CardPassagem({ slug }: { slug: string }) {
             </span>
           )}
           {quando && <span className="text-fg-faint">{quando}</span>}
-          <Button size="sm" variant="ghost" className="ml-auto min-h-10 sm:min-h-0" onClick={() => setDispensadoEm(evento.ts)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto min-h-10 sm:min-h-0"
+            onClick={() => {
+              setDispensadoEm(evento.ts);
+              try {
+                window.localStorage.setItem(CHAVE_DISPENSA(slug), evento.ts);
+              } catch {
+                /* sem armazenamento: dispensa só nesta visita */
+              }
+            }}
+          >
             Entendi
           </Button>
         </div>

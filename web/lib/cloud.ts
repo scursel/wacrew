@@ -81,7 +81,8 @@ export async function cloudJson<T>(path: string): Promise<T> {
 async function cloudHttpError(path: string, res: Response): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
   const detail = typeof body?.error === 'string' && body.error ? `: ${body.error}` : '';
-  const message = `nuvem ${path} -> HTTP ${res.status}${detail}`;
+  // Sem corpo legível, vale a mensagem amigável do GET (401/403/404 nomeando a env).
+  const message = detail ? `nuvem ${path} -> HTTP ${res.status}${detail}` : mensagemHttp(path, res.status);
   return erroAntiFlood(res.status, body, message) ?? new Error(message);
 }
 

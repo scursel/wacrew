@@ -72,6 +72,20 @@ describe('cloudPost', () => {
       }),
     );
   });
+  it('401 sem corpo JSON nomeia WAC_CLOUD_USER/PASS também no POST', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Unauthorized', { status: 401 }));
+    const { cloudPost } = await import('./cloud');
+    await expect(cloudPost('/api/send', {})).rejects.toThrow(/WAC_CLOUD_USER/);
+  });
+
+  it('404 de rota /api/ sem corpo nomeia WAC_CLOUD_URL também no POST', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('Not Found', { status: 404 }));
+    const { cloudPost } = await import('./cloud');
+    await expect(cloudPost('/api/send', {})).rejects.toThrow(/WAC_CLOUD_URL/);
+  });
+
   it('lança em HTTP não-2xx', async () => {
     vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('erro', { status: 500 }));

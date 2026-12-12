@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { reduzirMovimento } from "@/lib/movimento";
 import type { PresencaAgente } from "@/lib/equipe/presenca-interna";
 import { textoPresencaCabecalho } from "@/lib/equipe/presenca-interna";
 
@@ -12,6 +13,8 @@ import { textoPresencaCabecalho } from "@/lib/equipe/presenca-interna";
  */
 export function SeloPresencaConversa({ slug }: { slug: string }) {
   const [outros, setOutros] = useState<PresencaAgente[]>([]);
+  const [reduzir, setReduzir] = useState(false);
+  useEffect(() => setReduzir(reduzirMovimento()), []);
 
   useEffect(() => {
     let alive = true;
@@ -42,7 +45,7 @@ export function SeloPresencaConversa({ slug }: { slug: string }) {
       title="Outra pessoa da equipe está nesta conversa agora — vocês podem acabar respondendo juntos"
       className="inline-flex items-center gap-1.5 whitespace-nowrap text-warn"
     >
-      <span className="h-2 w-2 animate-pulse rounded-full bg-warn" />
+      <span className={`h-2 w-2 rounded-full bg-warn ${reduzir ? "" : "animate-pulse"}`} />
       {texto}
     </span>
   );

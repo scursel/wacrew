@@ -140,6 +140,24 @@ describe("veículos no contato", () => {
     expect(salvo.camposCustom?.veiculo).toBe("Civic 2021 · ABC-1234");
   });
 
+  it("removerId filtra sobre a lista atual dentro da escrita atômica (sem lost update)", async () => {
+    const dois = [
+      { id: "a", placaNormalizada: "ABC1D23", modelo: "Civic" },
+      { id: "b", placaNormalizada: "XYZ9876", modelo: "Gol" },
+    ];
+    await salvarVeiculosDoContato({ ids: ["dm-1"], id: "dm-1", veiculos: dois }, dir);
+    // O dono adiciona um terceiro entre a leitura da rota e a remoção.
+    await salvarVeiculosDoContato(
+      { ids: ["dm-1"], id: "dm-1", veiculos: [...dois, { id: "c", placaNormalizada: "BRA2E19", modelo: "Onix" }] },
+      dir,
+    );
+    const salvo = await salvarVeiculosDoContato(
+      { ids: ["dm-1"], id: "dm-1", veiculos: [dois[1]], removerId: "a" },
+      dir,
+    );
+    expect(salvo.veiculos?.map((v) => v.id)).toEqual(["b", "c"]);
+  });
+
   it("salvarVeiculosDoContato acha o contato por id irmão e não toca nos outros campos", async () => {
     await salvarContatoCrm(
       { id: "dm-telefonico", nome: "Maria", telefone: "5511", email: "maria@ex.com", camposCustom: { obs: "x" } },
