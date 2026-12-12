@@ -21,6 +21,7 @@ const registro = {
   GROUPS_CONFIG: process.env.GROUPS_CONFIG || '',
   CONTROL_PORT: process.env.CONTROL_PORT || '',
   WAC_LINHA_ID: process.env.WAC_LINHA_ID || '',
+  PAIR_NUMBER: process.env.PAIR_NUMBER || '',
 };
 writeFileSync(logDir + '/' + id + '-' + process.pid + '.json', JSON.stringify(registro));
 appendFileSync(logDir + '/starts.log', id + ' ' + process.pid + '\\n');
@@ -41,6 +42,7 @@ interface Inicio {
   GROUPS_CONFIG: string;
   CONTROL_PORT: string;
   WAC_LINHA_ID: string;
+  PAIR_NUMBER: string;
 }
 
 interface SupervisorHandle {
@@ -248,8 +250,10 @@ describe('supervisor — 1 linha sem registro (como hoje)', () => {
 describe('supervisor — registro com 2 linhas', () => {
   it('cada coletor recebe AUTH_DIR/DATA_DIR/CONTROL_PORT/GROUPS_CONFIG da sua linha', async () => {
     escreverRegistro(registroDuasLinhas());
-    subir({ WAC_DATA_DIR: dataDir }); // sem AUTH_DIR/DATA_DIR de coletor: vale o registro
+    // PAIR_NUMBER global: só a padrão pode herdá-lo (as demais pareiam pela UI)
+    subir({ WAC_DATA_DIR: dataDir, PAIR_NUMBER: '5511999999999' }); // sem AUTH_DIR/DATA_DIR de coletor: vale o registro
     const principal = await esperarInicio('principal');
+    expect(principal.PAIR_NUMBER).toBe('5511999999999');
     expect(principal.DATA_DIR).toBe(dataDir);
     expect(principal.AUTH_DIR).toBe(join(raiz, 'auth'));
     expect(principal.GROUPS_CONFIG).toBe(join(raiz, 'groups.config.json'));
@@ -261,6 +265,7 @@ describe('supervisor — registro com 2 linhas', () => {
     expect(oficina.GROUPS_CONFIG).toBe(join(raiz, 'groups-oficina.config.json'));
     expect(oficina.CONTROL_PORT).toBe('4311');
     expect(oficina.WAC_LINHA_ID).toBe('oficina');
+    expect(oficina.PAIR_NUMBER).toBe('');
   }, 20000);
 
   it('matar um coletor reinicia só ele', async () => {

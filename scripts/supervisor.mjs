@@ -190,6 +190,7 @@ export function dataDirPainelDoAmbiente(env = process.env) {
 function coletorPadraoDoAmbiente(env, dataDirPainel) {
   return {
     id: 'principal',
+    padrao: true,
     env: {
       AUTH_DIR: env.AUTH_DIR || resolve(dataDirPainel, '..', 'auth'),
       DATA_DIR: env.DATA_DIR || dataDirPainel,
@@ -235,6 +236,7 @@ export function planoAtual(env = process.env) {
     .filter((l) => l.ativa)
     .map((l) => ({
       id: l.id,
+      padrao: l.padrao,
       env: {
         AUTH_DIR: resolve(dataDirPainel, l.authDir),
         DATA_DIR: resolve(dataDirPainel, l.dataDir),
@@ -282,7 +284,7 @@ export function adquirirLock(arquivo) {
 
 function serialDe(spec) {
   const env = Object.keys(spec.env).sort().map((k) => `${k}=${spec.env[k]}`).join('\n');
-  return `${spec.cmd.join(' ')}\n${env}`;
+  return `${spec.cmd.join(' ')}\npadrao=${spec.padrao === true}\n${env}`;
 }
 
 export function main() {
@@ -358,9 +360,15 @@ export function main() {
     }
     const [bin, ...args] = spec.cmd;
     console.log(`[supervisor] ${key}: subindo (${spec.cmd.join(' ')})`);
+    const envFilho = { ...process.env, ...spec.env };
+    // PAIR_NUMBER é do processo inteiro: herdado, parearia o MESMO número em
+    // toda linha — e conectar o mesmo número duas vezes derruba a sessão.
+    // Só a linha padrão mantém o pareamento headless por env; as demais
+    // nascem para QR/pareamento pela UI da linha (fatia 8).
+    if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
     const child = spawn(bin, args, {
       cwd: RAIZ_REPO,
-      env: { ...process.env, ...spec.env },
+      env: envFilho,
       stdio: 'inherit',
       detached: true,
     });
@@ -458,7 +466,7 @@ export function main() {
     const desejados = new Map();
     if (painelCmd.length > 0) desejados.set('painel', { cmd: painelCmd, env: {} });
     for (const c of plano.coletores) {
-      desejados.set(`linha:${c.id}`, { cmd: coletorCmd, env: c.env });
+      desejados.set(`linha:${c.id}`, { cmd: coletorCmd, env: c.env, padrao: c.padrao === true });
     }
     desejadosAtuais = desejados;
 
