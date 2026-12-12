@@ -51,7 +51,7 @@ async function fila(gw: ReturnType<typeof gatewayFalso>['gw']) {
  * inteira rodando em paralelo: a leitura do disco passa das voltas e o teste avança antes dela.
  */
 async function flush() {
-// Folga para disco lento (sandbox/CI): com 10 voltas o tick às vezes não terminava a gravação.
+  // Folga para disco lento (sandbox/CI): com 10 voltas o tick às vezes não terminava a gravação.
   for (let i = 0; i < 100; i++) await new Promise((r) => setImmediate(r));
 }
 async function avancar(ms: number) {

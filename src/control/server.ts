@@ -190,7 +190,7 @@ function statusDeErro(err: unknown, padrao: number): number {
 
 function readJson(req: import('node:http').IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
-const partes: Buffer[] = [];
+    const partes: Buffer[] = [];
     let bytes = 0;
     req.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
@@ -662,7 +662,7 @@ export function startControlServer(
           }
         })
         .catch((err) =>
-json(err instanceof NumeroInexistente ? 400 : statusDeErro(err, 500), {
+          json(err instanceof NumeroInexistente ? 400 : statusDeErro(err, 500), {
             error: err instanceof Error ? err.message : 'erro',
           }),
         );

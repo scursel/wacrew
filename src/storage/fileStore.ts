@@ -169,7 +169,7 @@ export class FileStore implements MessageStore {
     fileName: string,
     data: Readable,
   ): Promise<string> {
-return serializarArquivo(this.groupDir(groupSlug), async () => {
+    return serializarArquivo(this.groupDir(groupSlug), async () => {
       const dir = join(this.groupDir(groupSlug), kind);
       await mkdir(dir, { recursive: true });
       const fullPath = join(dir, fileName);
@@ -273,7 +273,7 @@ return serializarArquivo(this.groupDir(groupSlug), async () => {
 
   /** Foto do grupo: cache sobrescrito a cada refresh em <slug>/avatar.jpg. */
   async saveAvatar(groupSlug: string, data: Readable): Promise<void> {
-return serializarArquivo(this.groupDir(groupSlug), async () => {
+    return serializarArquivo(this.groupDir(groupSlug), async () => {
       const dir = this.groupDir(groupSlug);
       await mkdir(dir, { recursive: true });
       await gravarAtomico(join(dir, 'avatar.jpg'), data);
