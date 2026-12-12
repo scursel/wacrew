@@ -27,7 +27,7 @@ import { CoordenadorHistorico } from './app/coordenador-historico.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { obterChavesVapid } from './app/web-push.js';
-import { env } from './config/env.js';
+import { env, ultimos4DoJid } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
 import type { GroupInfo } from './core/message.js';
@@ -72,6 +72,13 @@ async function main(): Promise<void> {
         disconnectReason: s.disconnectReason,
       })
       .catch((err) => logger.error({ err }, 'Falha ao gravar o status do coletor.'));
+    // Identidade da linha (multi-linha): selo + últimos 4 do número próprio. Só na
+    // linha principal o status fica sem os campos (byte-idêntico ao legado).
+    if (s.connection === 'open') {
+      status
+        .setLinha(env.WAC_LINHA_ID, ultimos4DoJid(gateway.selfJid()))
+        .catch((err) => logger.error({ err }, 'Falha ao gravar a linha no status do coletor.'));
+    }
   });
 
   const antiFlood = new AntiFlood({
@@ -86,6 +93,7 @@ async function main(): Promise<void> {
     gateway,
     conectado: () => conectado,
     antesDeEntregar: (ticket) => antiFlood.revalidarTicket(ticket),
+    equipeFile: env.WAC_TEAM_FILE,
   });
   fila.on('entrega', (t) => {
     if (t.estado === 'interrompido') {
@@ -97,7 +105,7 @@ async function main(): Promise<void> {
   });
 
   // Garante chaves VAPID persistentes para Web Push (env ou .vapid-keys.json).
-  void obterChavesVapid(env.DATA_DIR).catch((err) => {
+  void obterChavesVapid(env.DATA_DIR, env.WAC_VAPID_FILE).catch((err) => {
     logger.warn({ err }, 'Falha ao inicializar chaves VAPID para Web Push.');
   });
 
@@ -144,6 +152,8 @@ async function main(): Promise<void> {
     dataDir: env.DATA_DIR,
     lastActivityOf: (slug) => gateway.lastActivityOf(slug),
     phoneOf: (userPart) => gateway.phoneOfContact(userPart),
+    linhaId: env.WAC_LINHA_ID,
+    triageFile: env.WAC_TRIAGE_FILE,
   });
   void radar.start();
 
@@ -226,7 +236,8 @@ async function main(): Promise<void> {
   const server = startControlServer(
     gateway,
     env.CONTROL_PORT,
-    [env.DATA_DIR, tmpdir()],
+    // Mídia já coletada de outra pasta (reenvio multi-linha) entra pelas pastas extras.
+    [env.DATA_DIR, tmpdir(), ...env.CONTROL_ALLOWED_DIRS],
     reconciler,
     radar,
     fila,
