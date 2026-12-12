@@ -1,7 +1,14 @@
 // Acesso READ-ONLY à instância da nuvem (sync de texto + mídia sob demanda).
 
 import { erroAntiFlood } from './anti-flood-feedback';
-import { contaAtiva } from './contas';
+import { contaAtiva, erroDeContas } from './contas';
+
+/** Sem nuvem por configuração inválida, o erro nomeia a variável e a causa (sem credencial);
+ *  sem configuração nenhuma, continua sendo o "não configurado" de sempre. */
+function erroSemCloud(): Error {
+  const erro = erroDeContas();
+  return new Error(erro ? `configuração de contas inválida: ${erro}` : 'WAC_CLOUD_URL não configurado');
+}
 
 /** Base da nuvem (sem barra final). Lida NA HORA da chamada, não no carregamento do
  * módulo: o MCP server carrega o .env no boot, então este módulo pode ser importado
@@ -27,7 +34,7 @@ function authHeaders(): Record<string, string> {
  * maior). */
 export async function cloudFetch(path: string): Promise<Response> {
   const base = cloudUrl();
-  if (!base) throw new Error('WAC_CLOUD_URL não configurado');
+  if (!base) throw erroSemCloud();
   const res = await fetch(`${base}${path}`, {
     headers: authHeaders(),
     signal: AbortSignal.timeout(120_000),
@@ -122,7 +129,7 @@ export async function cloudPostTo(
 
 export async function cloudPost(path: string, body: unknown, opts: CloudReqOpts = {}): Promise<Response> {
   const destino = cloudDestinoDoEnv();
-  if (!destino) throw new Error('WAC_CLOUD_URL não configurado');
+  if (!destino) throw erroSemCloud();
   return cloudPostTo(destino, path, body, opts);
 }
 
@@ -135,7 +142,7 @@ export async function cloudPostForm(
   opts: CloudReqOpts = {},
 ): Promise<Response> {
   const base = cloudUrl();
-  if (!base) throw new Error('WAC_CLOUD_URL não configurado');
+  if (!base) throw erroSemCloud();
   const res = await fetch(`${base}${path}`, {
     method: 'POST',
     headers: authHeaders(),
@@ -156,7 +163,7 @@ export async function cloudRequest(
   opts: CloudReqOpts = {},
 ): Promise<Response> {
   const base = cloudUrl();
-  if (!base) throw new Error('WAC_CLOUD_URL não configurado');
+  if (!base) throw erroSemCloud();
   const res = await fetch(`${base}${path}`, {
     method: metodo,
     headers: { ...authHeaders(), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
