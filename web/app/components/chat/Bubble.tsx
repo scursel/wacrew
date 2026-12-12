@@ -116,8 +116,10 @@ function MessageActions({
           aria-label="Ações da mensagem"
           title="Ações da mensagem"
           className={cn(
-            "absolute -top-2 z-10 grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden",
-            mine ? "left-2" : "right-2",
+            // No toque o ⋯ mora AO LADO da bolha (40px, fora do texto e do horário);
+            // o espaço dele vem do teto de largura mobile do invólucro em `Bubble`.
+            "absolute top-0 z-10 grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden",
+            mine ? "-left-11" : "-right-11",
           )}
         >
           <span aria-hidden className="text-[15px] leading-none">
@@ -718,9 +720,12 @@ export function Bubble({
     </div>
   );
 
+  // No mobile (≤860px) o teto da bolha reserva 48px para o ⋯ de 40px morar fora
+  // dela, ao lado: mensagem curta ou longa, recebida ou enviada, nunca fica sob o
+  // botão nem sob o horário, e as reações embaixo seguem livres.
   if (mine) {
     return (
-      <div className={cn("flex max-w-[76%] flex-col items-end self-end max-[860px]:max-w-[92%]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+      <div className={cn("flex max-w-[76%] flex-col items-end self-end max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
         {!continua && <QuemEscreveu m={m} mine autoria={autoria} entrega={entrega} contacts={contacts} />}
         {corpo}
         {rodape}
@@ -729,14 +734,14 @@ export function Bubble({
   }
   if (direta) {
     return (
-      <div className={cn("flex max-w-[76%] flex-col items-start self-start max-[860px]:max-w-[92%]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+      <div className={cn("flex max-w-[76%] flex-col items-start self-start max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
         {corpo}
         {rodape}
       </div>
     );
   }
   return (
-    <div className={cn("flex max-w-[76%] items-start gap-2.5 self-start max-[860px]:max-w-[92%]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+    <div className={cn("flex max-w-[76%] items-start gap-2.5 self-start max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
       {continua ? <span className="w-7 shrink-0" aria-hidden /> : <Avatar nome={m.senderName} tipo="dm" tamanho="sm" className="mt-px" />}
       <div className="flex min-w-0 flex-col items-start">
         {!continua && <QuemEscreveu m={m} mine={false} autoria={null} contacts={contacts} />}
