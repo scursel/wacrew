@@ -194,7 +194,7 @@ lerContatosCrm().catch(() => ({})),
     muted: triagem.muted,
     csatBaixas: csatLista
       .filter((c) => c.nota <= corteCsat)
-      .map((c) => ({ slug: c.slug, nome: chats[c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
+      .map((c) => ({ slug: c.chave ?? c.slug, nome: chats[c.chave ?? c.slug]?.nome, nota: c.nota, timestamp: c.timestamp })),
     orcamentosSemRetorno: await orcamentosSemRetorno(chats),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
