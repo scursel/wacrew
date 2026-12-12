@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Contacts } from '../contacts';
 import type { RegistroLinhas } from '../linhas';
-import { destinoDaChave, destinoDoSlug } from './destino';
+import { destinoDaChave, destinoDoSlug, jidConfereComChave } from './destino';
 
 const REGISTRO2: RegistroLinhas = {
   versao: 1,
@@ -126,6 +126,20 @@ describe('destinoDoSlug', () => {
       expect(linhasConfig).toEqual([]); // registro bastou, config nem foi lido
       expect(await destinoDaChave('oficina--grupo-sem-registro', { ...deps, registros: semRegistros })).toBeNull();
       expect(linhasConfig).toEqual(['oficina']);
+    });
+
+    it('jidConfereComChave: aceita LID↔telefone da linha, recusa destino de outra conversa', async () => {
+      const contatosDaLinha = async () =>
+        ({
+          phones: new Map([['98200000000001', '5511777777777']]),
+          lids: new Set(['98200000000001']),
+          hasSidecar: true,
+        }) as unknown as Contacts;
+      const deps = { contatos, grupos, registros: semRegistros, contatosDaLinha, registro: REGISTRO2 };
+      // Composer pode mandar o jid pelo LID; o destino resolvido é o telefone.
+      expect(await jidConfereComChave('oficina--dm-98200000000001', '98200000000001@lid', deps)).toBe(true);
+      expect(await jidConfereComChave('oficina--dm-98200000000001', '5511777777777@s.whatsapp.net', deps)).toBe(true);
+      expect(await jidConfereComChave('oficina--dm-98200000000001', '5511666666666@s.whatsapp.net', deps)).toBe(false);
     });
   });
 });

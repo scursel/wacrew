@@ -441,3 +441,36 @@ describe('agenda (só na nuvem)', () => {
     });
   });
 });
+
+describe('resolverChaveDoGrupo (multi-linha)', () => {
+  const registro = {
+    versao: 1 as const,
+    linhas: [
+      { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+      { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+    ],
+  };
+  const deCadaLinha = [
+    { linha: 'principal', grupos: [{ id: '111@g.us', name: 'Grupo A', slug: 'grupo-a' }], slugs: ['dm-5511', 'grupo-a'] },
+    { linha: 'oficina', grupos: [{ id: '222@g.us', name: 'Grupo B', slug: 'grupo-b' }], slugs: ['dm-5511', 'grupo-b'] },
+  ];
+
+  it('chave composta conhecida volta normalizada; nome único resolve para a linha dele', async () => {
+    const { resolverChaveDoGrupo } = await import('./data-source');
+    expect(resolverChaveDoGrupo('oficina--dm-5511', deCadaLinha, registro)).toBe('oficina--dm-5511');
+    expect(resolverChaveDoGrupo('Grupo B', deCadaLinha, registro)).toBe('oficina--grupo-b');
+    expect(resolverChaveDoGrupo('111@g.us', deCadaLinha, registro)).toBe('grupo-a');
+  });
+
+  it('slug que existe nas duas linhas é ambíguo: erro listando as chaves, nunca chute', async () => {
+    const { resolverChaveDoGrupo } = await import('./data-source');
+    expect(() => resolverChaveDoGrupo('dm-5511', deCadaLinha, registro)).toThrow(/dm-5511.*oficina--dm-5511|oficina--dm-5511.*dm-5511/);
+    expect(() => resolverChaveDoGrupo('dm-5511', deCadaLinha, registro)).toThrow(/mais de uma linha/);
+  });
+
+  it('com uma linha só, o comportamento é o legado', async () => {
+    const { resolverChaveDoGrupo } = await import('./data-source');
+    expect(resolverChaveDoGrupo('dm-5511', [deCadaLinha[0]], registro)).toBe('dm-5511');
+    expect(resolverChaveDoGrupo('Nome Novo', [{ linha: 'principal', grupos: [{ id: '1@g.us', name: 'Nome Novo' }], slugs: [] }], registro)).toBe('nome-novo');
+  });
+});

@@ -58,3 +58,25 @@ export async function destinoDaChave(chaveOuSlug: string, deps: Deps = PADRAO): 
 export async function destinoDoSlug(slug: string, deps: Deps = PADRAO): Promise<string | null> {
   return destinoDaChave(slug, deps);
 }
+
+/**
+ * O jid confere com a conversa da chave? (fatia 3: envio do dono validado
+ * no servidor — trocar de linha numa conversa existente é impossível por
+ * construção.) Compara o user-part, aceitando a equivalência LID↔telefone
+ * do sidecar da linha (o composer pode mandar o jid pelo LID e o destino
+ * resolvido é o telefone, e vice-versa). Sem destino conhecido, confere
+ * (comportamento legado: quem trava é o coletor, não o painel).
+ */
+export async function jidConfereComChave(chaveOuSlug: string, jid: string, deps: Deps = PADRAO): Promise<boolean> {
+  const registro = deps.registro ?? registroDeLinhas();
+  const { linha } = separarChave(chaveOuSlug, registro);
+  const destino = await destinoDaChave(chaveOuSlug, deps).catch(() => null);
+  if (!destino) return true;
+  const parte = (j: string) => j.split('@')[0]?.split(':')[0] ?? '';
+  const bp = parte(jid);
+  const dp = parte(destino);
+  if (dp === bp) return true;
+  const contatos = deps.contatosDaLinha ? await deps.contatosDaLinha(linha).catch(() => null) : null;
+  const bpFone = contatos?.phones.get(bp) ?? bp;
+  return dp === bpFone;
+}

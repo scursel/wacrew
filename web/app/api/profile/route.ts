@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CONTROL_URL } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -7,10 +7,11 @@ interface ProfileBody {
   name?: string;
   status?: string;
   picturePath?: string;
+  linha?: string;
 }
 
-async function fwd(rota: string, body: unknown): Promise<void> {
-  const res = await fetch(`${CONTROL_URL}${rota}`, {
+async function fwd(controle: string, rota: string, body: unknown): Promise<void> {
+  const res = await fetch(`${controle}${rota}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -20,14 +21,20 @@ async function fwd(rota: string, body: unknown): Promise<void> {
 }
 
 export async function POST(req: Request) {
-  const { name, status, picturePath } = (await req.json()) as ProfileBody;
+  const { name, status, picturePath, linha } = (await req.json()) as ProfileBody;
   if (!name && !status && !picturePath) {
     return NextResponse.json({ error: "nada para editar" }, { status: 400 });
   }
+  let controle: string;
   try {
-    if (name) await fwd("/profile/name", { name });
-    if (status) await fwd("/profile/status", { status });
-    if (picturePath) await fwd("/profile/picture", { path: picturePath });
+    controle = urlDeControleDoPedido(null, linha ?? null);
+  } catch {
+    return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
+  }
+  try {
+    if (name) await fwd(controle, "/profile/name", { name });
+    if (status) await fwd(controle, "/profile/status", { status });
+    if (picturePath) await fwd(controle, "/profile/picture", { path: picturePath });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json(

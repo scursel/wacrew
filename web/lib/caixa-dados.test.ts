@@ -294,3 +294,42 @@ describe('identidadeDaCaixa', () => {
     expect(mod.identidadeDaCaixa(quem, 'scursel')).toEqual({ eu: 'ana', donoLogin: 'ana' });
   });
 });
+
+describe('multi-linha: entregas e eventos por linha', () => {
+  it('iaDaCaixa consulta as portas das duas linhas e funde com a chave da conversa', async () => {
+    await writeFile(join(tmp, 'data', '.linhas.json'), JSON.stringify({
+      versao: 1,
+      linhas: [
+        { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+        { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+      ],
+    }));
+    const urls: string[] = [];
+    const fetchReal = globalThis.fetch;
+    globalThis.fetch = (async (url: unknown) => {
+      const u = String(url);
+      urls.push(u);
+      const slug = u.startsWith('http://127.0.0.1:4311') ? 'dm-5511' : 'grupo-a';
+      return new Response(JSON.stringify({
+        entregas: [{ ticket: `t-${slug}`, slug, estado: 'entregando', enviados: 1, total: 2, entregarEm: '' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    try {
+      const ia = await mod.iaDaCaixa();
+      expect(urls.sort()).toEqual(['http://127.0.0.1:4310/entregas', 'http://127.0.0.1:4311/entregas']);
+      expect(ia.entregas.map((e) => e.slug).sort()).toEqual(['grupo-a', 'oficina--dm-5511']);
+    } finally {
+      globalThis.fetch = fetchReal;
+    }
+  });
+
+  it('eventosDaConversa lê o .entregas.jsonl da linha da chave', async () => {
+    const dirOficina = join(tmp, 'data', 'linhas', 'oficina');
+    await mkdir(dirOficina, { recursive: true });
+    await appendFile(join(dirOficina, '.entregas.jsonl'), evento('dm-5511', '2026-11-25T10:00:00.000Z'));
+    await appendFile(join(dirOficina, '.entregas.jsonl'), evento('outra', '2026-11-25T10:01:00.000Z'));
+    const eventos = await mod.eventosDaConversa('oficina--dm-5511');
+    expect(eventos).toHaveLength(1);
+    expect(eventos[0].slug).toBe('dm-5511');
+  });
+});

@@ -5,9 +5,12 @@ import {
   dataDirDaLinha as dataDirAbsolutoDaLinha,
   idDaLinhaPadrao,
   lerLinhasSincrono,
+  linhaDeChave,
   linhaPadrao,
   linhaPorId,
+  normalizarChave,
   registroSintetizado,
+  separarChave,
   type Linha,
   type RegistroLinhas,
 } from './linhas';
@@ -169,6 +172,29 @@ export function groupsConfigDaLinha(id?: string, registro: RegistroLinhas = regi
  */
 export function controlUrlDaLinha(id?: string, registro: RegistroLinhas = registroDeLinhas()): string {
   return controlUrlDoRegistro(linhaResolvida(id, registro).id, registro);
+}
+
+/**
+ * Resolução de linha de um pedido HTTP (fatia 3): com chave/slug, a linha
+ * sai DA CHAVE no servidor (nunca de um parâmetro livre); sem chave, vale
+ * o `linha` explícito validado contra o registro (desconhecido lança);
+ * sem nenhum dos dois, a padrão — comportamento de hoje.
+ */
+export function linhaIdDoPedido(chaveOuSlug?: string | null, linhaExplicita?: string | null): string {
+  const registro = registroDeLinhas();
+  if (chaveOuSlug) return linhaDeChave(normalizarChave(chaveOuSlug, registro), registro);
+  if (linhaExplicita) return linhaResolvida(linhaExplicita, registro).id;
+  return idDaLinhaPadrao(registro);
+}
+
+export function urlDeControleDoPedido(chaveOuSlug?: string | null, linhaExplicita?: string | null): string {
+  return controlUrlDaLinha(linhaIdDoPedido(chaveOuSlug, linhaExplicita));
+}
+
+/** Slug puro (dentro da linha) de uma chave recebida num pedido. */
+export function slugPuroDoPedido(chaveOuSlug: string): string {
+  const registro = registroDeLinhas();
+  return separarChave(normalizarChave(chaveOuSlug, registro), registro).slug;
 }
 
 export { idDaLinhaPadrao };
