@@ -580,7 +580,9 @@ export function startControlServer(
           logger.info('🔗 Código de pareamento gerado via API de controle.');
           json(200, { ok: true, code });
         })
-        .catch((err) => json(500, { error: err instanceof Error ? err.message : 'erro' }));
+        .catch((err) =>
+          json(statusDeErro(err, 500), { error: err instanceof Error ? err.message : 'erro' }),
+        );
       return;
     }
 
@@ -1106,7 +1108,9 @@ export function startControlServer(
           logger.info({ jid, msgId }, '🗑️  Mensagem apagada para todos via API de controle.');
           json(200, { ok: true });
         })
-        .catch((err) => json(500, { error: err instanceof Error ? err.message : 'erro' }));
+        .catch((err) =>
+          json(statusDeErro(err, 500), { error: err instanceof Error ? err.message : 'erro' }),
+        );
       return;
     }
 

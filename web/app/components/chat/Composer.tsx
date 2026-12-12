@@ -173,13 +173,14 @@ export function Composer({
   }, [draftKey]);
 
 // A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
+// (Só o slug: o groupJid pode resolver de null para o jid depois que a imagem já foi colada.)
 // biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
   useEffect(() => {
     setPending((prev) => {
       for (const item of prev) if (item.url) URL.revokeObjectURL(item.url);
       return [];
     });
-  }, [slug, groupJid]);
+  }, [slug]);
 
   // Ao abrir/trocar de conversa, o cursor já fica na caixa de texto pra digitar na hora.
   useEffect(() => {
@@ -310,7 +311,10 @@ export function Composer({
   }, [recState]);
 
   function onPaste(e: React.ClipboardEvent) {
-    if (sending) return;
+    if (sending) {
+      setError("o envio anterior ainda está saindo — cole a imagem de novo em instantes.");
+      return;
+    }
     const files = Array.from(e.clipboardData.items)
       .filter((it) => it.kind === "file")
       .map((it) => it.getAsFile())

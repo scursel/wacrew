@@ -99,6 +99,41 @@ describe("idempotência de escrita", () => {
     expect((await b.json()).data.execucoes).toBe(1);
   });
 
+  it("espera estourada responde 409 e não executa em paralelo com o dono", async () => {
+    vi.stubEnv("WAC_IDEMPOTENCIA_ESPERA_MS", "80");
+    let execucoes = 0;
+    let liberar!: () => void;
+    const trava = new Promise<void>((r) => { liberar = r; });
+    const h = api.rota("write", async () => {
+      execucoes += 1;
+      await trava;
+      return api.respostaOk({ execucoes });
+    });
+    const chave = { "idempotency-key": "k-lenta" };
+    const primeira = h(req(TOKEN_ESCRITA, chave));
+    const segunda = await h(req(TOKEN_ESCRITA, chave));
+    expect(segunda.status).toBe(409);
+    expect((await segunda.json()).error.code).toBe("conflict");
+    expect(execucoes).toBe(1);
+    liberar();
+    expect((await primeira).status).toBe(200);
+    vi.unstubAllEnvs();
+  });
+
+  it("a mesma chave em caminho diferente executa de novo (escopo por rota)", async () => {
+    let execucoes = 0;
+    const h = api.rota("write", async () => {
+      execucoes += 1;
+      return api.respostaOk({ execucoes });
+    });
+    const chave = { "idempotency-key": "k-rotas" };
+    await h(req(TOKEN_ESCRITA, chave, "https://x/api/v1/chats/a/messages"));
+    await h(req(TOKEN_ESCRITA, chave, "https://x/api/v1/chats/b/messages"));
+    const replay = await h(req(TOKEN_ESCRITA, chave, "https://x/api/v1/chats/a/messages"));
+    expect(execucoes).toBe(2);
+    expect(replay.headers.get("idempotent-replay")).toBe("true");
+  });
+
   it("chaves diferentes executam de novo", async () => {
     let execucoes = 0;
     const h = api.rota("write", async () => {
