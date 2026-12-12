@@ -850,7 +850,7 @@ export function startControlServer(
               criadoPor?: string;
               payload?: Record<string, unknown>;
             };
-            const tipos: TipoJob[] = ['ausencia', 'followup-orcamento', 'csat'];
+            const tipos: TipoJob[] = ['ausencia', 'followup-orcamento', 'csat', 'posvenda', 'agendamento'];
             if (
               !b.tipo ||
               !(tipos as string[]).includes(b.tipo) ||
@@ -885,9 +885,11 @@ export function startControlServer(
       }
       const idJob = partesJobs[1] ? decodificar(partesJobs[1] as string) : null;
       if (req.method === 'POST' && partesJobs.length === 3 && idJob) {
-        const pendente = (async () => {
+const pendente = (async () => {
           if (partesJobs[2] === 'aprovar') {
-            const job = await jobsDeps.store.aprovar(idJob);
+            const corpo = (await readJson(req).catch(() => ({}))) as { executarEm?: unknown };
+            const executarEm = typeof corpo?.executarEm === 'string' ? corpo.executarEm : undefined;
+            const job = await jobsDeps.store.aprovar(idJob, executarEm);
             if (!job) return json(404, { error: 'job não encontrado ou já decidido' });
             json(200, { ok: true, job });
             return;

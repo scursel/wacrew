@@ -14,7 +14,11 @@ import {
 } from './hoje';
 import { buildInbox } from './inbox';
 import { listarJobs } from './jobs';
+import { proximosAgendamentos } from './agendamento';
+import { lerContatosCrm } from './contatos-crm';
+import { lerExpedienteWeb } from './expediente-web';
 import { lerOrcamentos } from './orcamentos';
+import { textoPosVenda, vencendoEstaSemana, type ItemPosVenda } from './posvenda';
 import { statusEfetivo } from './orcamento-status';
 import { resumoDeHoje } from './painel';
 import { conversasDoAtendimento } from './painel-atual';
@@ -54,6 +58,26 @@ export interface DadosHoje {
   sinais: { total: number; itens: Array<SinalDoDia & ChatHoje> };
   /** Nome e foto por slug, para a fila da IA (que só traz o slug) achar o chat. */
   chats: Record<string, ChatHoje>;
+  /** Pós-venda vencendo esta semana (Feature A), com job pendente quando houver. */
+  posVenda: PosVendaHoje[];
+  /** Agendamentos dos próximos 7 dias (Feature B), do registro local. */
+  agendamentos: AgendamentoHoje[];
+}
+
+export interface AgendamentoHoje {
+  id: string;
+  chave: string;
+  slug: string;
+  nome: string;
+  servico: string;
+  inicio: string;
+  estado: "google" | "local";
+}
+
+export interface PosVendaHoje extends ItemPosVenda {
+  textoSugerido: string;
+  jobPendenteId: string | null;
+  jobPendenteEstado: string | null;
 }
 
 /** O fim de um arquivo grande (sem a primeira linha, que pode vir cortada). */
@@ -116,13 +140,33 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-  const [inbox, status, triagem, conversas, transicoes] = await Promise.all([
+const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor] = await Promise.all([
     buildInbox({ grupos }),
     readStatus(),
     readTriage(),
     conversasDoAtendimento(),
     transicoesRecentes(),
+    lerContatosCrm().catch(() => ({})),
+    lerExpedienteWeb(),
+    listarJobs(),
   ]);
+  const posVenda: PosVendaHoje[] = vencendoEstaSemana(crm, agoraMs, expediente.timezone).map(
+    (item) => {
+      const pendente = jobsColetor.find(
+        (j) =>
+          j.tipo === "posvenda" &&
+          (j.estado === "aguardando_aprovacao" || j.estado === "agendada") &&
+          j.payload?.contatoId === item.contatoId &&
+          j.payload?.veiculoId === item.veiculoId,
+      );
+      return {
+        ...item,
+        textoSugerido: textoPosVenda(item),
+        jobPendenteId: pendente?.id ?? null,
+        jobPendenteEstado: pendente?.estado ?? null,
+      };
+    },
+  );
 
   const chats: Record<string, ChatHoje> = {};
   for (const g of grupos) chats[g.slug] = { nome: g.name, avatarPath: g.avatarPath };
@@ -167,6 +211,16 @@ const sinais = sinaisDoDia(inbox, agoraMs, {
       total: sinais.length,
       itens: sinais.slice(0, LINHAS_POR_CARD).map((s) => ({ ...s, ...chat(s.slug, s.nome), nome: s.nome })),
     },
-    chats,
+chats,
+    posVenda,
+    agendamentos: (await proximosAgendamentos(agoraMs).catch(() => [])).map((a) => ({
+      id: a.id,
+      chave: a.chave,
+      slug: a.slug,
+      nome: chats[a.chave]?.nome ?? chats[a.slug]?.nome ?? a.slug,
+      servico: a.servico,
+      inicio: a.inicio,
+      estado: a.estado,
+    })),
   };
 }

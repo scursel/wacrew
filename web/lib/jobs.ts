@@ -18,7 +18,7 @@ export type EstadoJob =
 
 export interface JobPainel {
   id: string;
-  tipo: "ausencia" | "followup-orcamento" | "csat";
+  tipo: "ausencia" | "followup-orcamento" | "csat" | "posvenda" | "agendamento";
   chave: string;
   slug: string;
   jid: string;
@@ -73,10 +73,10 @@ export async function criarJob(novo: {
   return data.job;
 }
 
-export async function aprovarJob(id: string): Promise<JobPainel> {
+export async function aprovarJob(id: string, executarEm?: string): Promise<JobPainel> {
   const data = await chamarJobs<{ job: JobPainel }>(`/jobs/${encodeURIComponent(id)}/aprovar`, {
     method: "POST",
-    body: "{}",
+    body: JSON.stringify(executarEm ? { executarEm } : {}),
   });
   return data.job;
 }

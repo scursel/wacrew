@@ -11,7 +11,7 @@ import { writeJsonAtomicNode } from '../storage/atomic.js';
  * Persistido em `.jobs.json` no DATA_DIR da linha, escrita atômica.
  */
 
-export type TipoJob = 'ausencia' | 'followup-orcamento' | 'csat';
+export type TipoJob = 'ausencia' | 'followup-orcamento' | 'csat' | 'posvenda' | 'agendamento';
 
 export type EstadoJob =
   | 'aguardando_aprovacao'
@@ -116,11 +116,12 @@ export class JobsStore {
     return this.jobs.filter((j) => !estado || j.estado === estado).map((j) => ({ ...j }));
   }
 
-  async aprovar(id: string): Promise<JobEnvio | null> {
+  async aprovar(id: string, executarEm?: string): Promise<JobEnvio | null> {
     const j = this.jobs.find((x) => x.id === id);
     if (!j || j.estado !== 'aguardando_aprovacao') return null;
     j.estado = 'agendada';
-    j.executarEm = new Date(this.agora()).toISOString();
+    // Quem aprova pode adiar para a próxima abertura do expediente (pós-venda).
+    j.executarEm = executarEm?.trim() ? executarEm : new Date(this.agora()).toISOString();
     j.aprovadoEm = new Date(this.agora()).toISOString();
     await this.persistir();
     return { ...j };

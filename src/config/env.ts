@@ -34,6 +34,8 @@ const EnvSchema = z.object({
    * as linhas). Ausentes = os do DATA_DIR. */
   WAC_PUSH_SUBS_FILE: z.string().trim().optional(),
   WAC_VAPID_FILE: z.string().trim().optional(),
+  /** `.contatos-crm.json` do painel (opt-out de pós-venda); default o do DATA_DIR. */
+  WAC_CRM_FILE: z.string().trim().optional(),
   /** Pastas extras aceitas como origem de mídia pela API de controle (separadas por
    * `:` ou `;`), além do DATA_DIR da linha e do tmpdir de sempre. */
   CONTROL_ALLOWED_DIRS: z.string().trim().optional(),
