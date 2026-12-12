@@ -19,7 +19,7 @@ export function GruposAtalhoCard({ aoResumir }: { aoResumir: AoResumir }) {
   }, [aoResumir, grupos, monitorados]);
 
   return (
-    <Card id="grupos" largura="inteiro" className={ANCORA_CARD} titulo="Gestão de grupos" icone={<Icone nome="users" />}>
+    <Card id="grupos" largura="inteiro" className={ANCORA_CARD} titulo="Conversas acompanhadas" icone={<Icone nome="users" />}>
       <div className="flex flex-wrap items-center gap-x-8 gap-y-4">
         <div className="min-w-0 flex-1 basis-[320px]">
           <p className="max-w-[60ch] text-[13.5px] leading-relaxed text-fg-dim">
@@ -31,7 +31,7 @@ export function GruposAtalhoCard({ aoResumir }: { aoResumir: AoResumir }) {
               {grupos && (
                 <>
                   <span className="font-mono tabular-nums">{monitorados}</span> de{" "}
-                  <span className="font-mono tabular-nums">{grupos.length}</span> grupos monitorados
+                  <span className="font-mono tabular-nums">{grupos.length}</span> grupos acompanhados
                 </>
               )}
               {grupos && pessoas && " · "}

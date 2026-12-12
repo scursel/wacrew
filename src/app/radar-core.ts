@@ -1,6 +1,7 @@
 /**
- * Núcleo puro do radar de sem-resposta: decide quem está aguardando e quando
- * vale mandar digest. Sem I/O e sem relógio próprio — o Radar (loop) injeta.
+ * Núcleo puro do radar de sem-resposta: decide quem está aguardando resposta.
+ * Sem I/O e sem relógio próprio — o Radar (loop) injeta. O cálculo alimenta
+ * os selos do painel; nenhum resumo é enviado ao WhatsApp.
  */
 
 export interface RadarConfig {
@@ -9,7 +10,6 @@ export interface RadarConfig {
   dataCorte: string | null;
   prazoMinimoMin: number;
   intervaloMin: number;
-  digestCooldownMin: number;
 }
 
 export const RADAR_DEFAULTS: RadarConfig = {
@@ -17,7 +17,6 @@ export const RADAR_DEFAULTS: RadarConfig = {
   dataCorte: null,
   prazoMinimoMin: 120,
   intervaloMin: 15,
-  digestCooldownMin: 120,
 };
 
 export interface EntradaRadar {
@@ -62,32 +61,6 @@ export function calcularPendencias(
   return out.sort((a, b) => b.horas - a.horas);
 }
 
-/** Identidade do CONJUNTO de pendências (a espera crescer não é novidade). */
-export function hashPendencias(pendencias: Pendencia[]): string {
-  return pendencias
-    .map((p) => p.slug)
-    .sort()
-    .join('|');
-}
-
-/** Digest sai só quando o conjunto muda E o cooldown passou. Vazio nunca dispara. */
-export function deveEnviarDigest(
-  hashAtual: string,
-  ultimoHash: string | null,
-  enviadoEmMs: number | null,
-  agoraMs: number,
-  cooldownMin: number,
-): boolean {
-  if (hashAtual === '') return false;
-  if (hashAtual === ultimoHash) return false;
-  if (enviadoEmMs !== null && agoraMs - enviadoEmMs < cooldownMin * 60_000) return false;
-  return true;
-}
-
-function rotuloEspera(horas: number): string {
-  return horas < 24 ? `${horas}h` : `${Math.floor(horas / 24)}d`;
-}
-
 /** Nome legível = tem letra e não é o placeholder de captura ("desconhecido"). */
 export function ehNomeLegivel(s: string | null | undefined): boolean {
   if (!s || !/\p{L}/u.test(s)) return false;
@@ -99,16 +72,4 @@ export function formatarFone(digits: string): string {
   const m = /^55(\d{2})(\d{4,5})(\d{4})$/.exec(digits);
   if (m) return `+55 ${m[1]} ${m[2]}-${m[3]}`;
   return `+${digits}`;
-}
-
-/** Teto de nomes no digest — o resto vira "… e mais N" (detalhe fica no painel). */
-const DIGEST_MAX_NOMES = 8;
-
-/** Digest com formatação do WhatsApp: título em *negrito*, um item por linha. */
-export function formatarDigest(pendencias: Pendencia[]): string {
-  const mostradas = pendencias.slice(0, DIGEST_MAX_NOMES);
-  const resto = pendencias.length - mostradas.length;
-  const itens = mostradas.map((p) => `• ${p.nome} — _${rotuloEspera(p.horas)}_`).join('\n');
-  const sufixo = resto > 0 ? `\n_… e mais ${resto}_` : '';
-  return `⏰ *${pendencias.length} aguardando resposta*\n\n${itens}${sufixo}`;
 }

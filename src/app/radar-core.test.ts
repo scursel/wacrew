@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   calcularPendencias,
-  deveEnviarDigest,
   type EntradaRadar,
   ehNomeLegivel,
-  formatarDigest,
   formatarFone,
-  hashPendencias,
   RADAR_DEFAULTS,
 } from './radar-core.js';
 
@@ -89,48 +86,6 @@ describe('calcularPendencias', () => {
       CFG,
     );
     expect(p.map((x) => x.slug)).toEqual(['b', 'a']);
-  });
-});
-
-describe('digest', () => {
-  const pend = calcularPendencias([entrada({})], AGORA, CFG);
-
-  it('hash é estável por conjunto de slugs (ordem não importa)', () => {
-    const p2 = [...pend].reverse();
-    expect(hashPendencias(pend)).toBe(hashPendencias(p2));
-  });
-
-  it('envia quando o conjunto muda e o cooldown passou; segura nos demais', () => {
-    expect(deveEnviarDigest('h1', null, null, AGORA, 120)).toBe(true); // primeiro
-    expect(deveEnviarDigest('h1', 'h1', AGORA - 3 * H, AGORA, 120)).toBe(false); // nada mudou
-    expect(deveEnviarDigest('h2', 'h1', AGORA - 1 * H, AGORA, 120)).toBe(false); // mudou mas em cooldown
-    expect(deveEnviarDigest('h2', 'h1', AGORA - 3 * H, AGORA, 120)).toBe(true); // mudou e passou
-  });
-
-  it('lista vazia nunca dispara digest', () => {
-    expect(deveEnviarDigest('', 'h1', AGORA - 9 * H, AGORA, 120)).toBe(false);
-  });
-
-  it('formata com negrito e um item por linha (WhatsApp)', () => {
-    const p = [
-      { slug: 'a', nome: 'Fulano', desdeIso: '', horas: 4 },
-      { slug: 'b', nome: 'Acme', desdeIso: '', horas: 30 },
-    ];
-    expect(formatarDigest(p)).toBe('⏰ *2 aguardando resposta*\n\n• Fulano — _4h_\n• Acme — _1d_');
-  });
-
-  it('lista longa é cortada em 8 nomes + "e mais N"', () => {
-    const p = Array.from({ length: 12 }, (_, i) => ({
-      slug: `s${i}`,
-      nome: `Chat${i}`,
-      desdeIso: '',
-      horas: 5,
-    }));
-    const texto = formatarDigest(p);
-    expect(texto).toContain('*12 aguardando resposta*');
-    expect(texto).toContain('• Chat7 — _5h_');
-    expect(texto).not.toContain('Chat8');
-    expect(texto).toContain('_… e mais 4_');
   });
 });
 

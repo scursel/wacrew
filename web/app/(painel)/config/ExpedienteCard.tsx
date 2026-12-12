@@ -77,7 +77,7 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
       id="expediente"
       largura="inteiro"
       className={ANCORA_CARD}
-      titulo="Horário comercial"
+      titulo="Horário de atendimento"
       icone={<Icone nome="clock" />}
       acoes={
         form && (
@@ -85,14 +85,14 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
             checked={form.ativo}
             onChange={(v: boolean) => void alternarAtivo(v)}
             disabled={salvar.salvando}
-            aria-label="Ativar horário comercial"
+            aria-label="Ativar horário de atendimento"
           />
         )
       }
       rodape={
         form ? (
           <RodapeSalvar
-            info="Controla o represamento das entregas humanizadas da IA fora do expediente."
+            info="Fora do horário, a IA pode esperar a loja abrir para responder (quando a opção de segurar está ligada)."
             estado={salvar.estado}
             erro={salvar.erro}
             alterado={alterado}
@@ -103,7 +103,7 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
       }
     >
       <p className="mb-3 text-[12.5px] text-fg-dim">
-        Define o horário de funcionamento e, se ligado, represa as entregas humanizadas da IA até a próxima abertura.
+        Horário em que a loja atende. Fora dele, as respostas da IA podem esperar a próxima abertura, se você ligar a opção abaixo.
       </p>
       {erro && <FalhaAoCarregar erro={erro} aoTentar={() => void recarregar()} />}
       {!form && !erro && <Carregando />}
@@ -128,9 +128,9 @@ export function ExpedienteCard({ aoResumir }: { aoResumir: AoResumir }) {
                 <Toggle
                   checked={Boolean(form.segurarEnvios)}
                   onChange={(v) => setForm({ ...form, segurarEnvios: v })}
-                  aria-label="Segurar entregas humanizadas da IA até a próxima abertura"
+                  aria-label="Segurar respostas da IA até a loja abrir"
                 />
-                Segurar entregas humanizadas da IA até a próxima abertura
+                Segurar respostas da IA até a loja abrir
               </label>
             </div>
           </div>
