@@ -109,7 +109,8 @@ docker compose up -d
 **Without compose.** The same image runs with plain Docker. The named volume keeps the WhatsApp session and data when the container is recreated:
 
 ```bash
-docker run -d --name wacrew --restart unless-stopped \
+docker run -d --name wacrew --restart unless-stopped --init \
+  --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
   -p 3000:3000 \
   -v wacrew-data:/data \
   -e NODE_ENV=production -e PORT=3000 \

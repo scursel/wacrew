@@ -54,8 +54,13 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
 
   // Multi-linha (fatia 3): `?linha=` validado; `messages/<chave>` resolve da
   // chave; no corpo, um `slug` com chave define a linha e é repassado puro
-  // (o coletor só conhece o slug da pasta dele).
-  const linhaParam = new URL(req.url).searchParams.get("linha");
+  // (o coletor só conhece o slug da pasta dele). O restante da querystring
+  // (ex.: ?jid=) segue para o coletor como antes.
+  const params = new URL(req.url).searchParams;
+  const linhaParam = params.get("linha");
+  const resto = new URLSearchParams(params);
+  resto.delete("linha");
+  const search = resto.toString();
   let linhaId: string;
   let corpo = req.method === "GET" ? undefined : await req.text();
   try {
@@ -79,12 +84,17 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
     return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
   }
 
-  const upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${route}`, {
-    method: req.method,
-    headers: { "content-type": "application/json" },
-    body: corpo,
-    signal: AbortSignal.timeout(15_000),
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${route}${search ? `?${search}` : ""}`, {
+      method: req.method,
+      headers: { "content-type": "application/json" },
+      body: corpo,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return NextResponse.json({ error: "collector unreachable" }, { status: 502 });
+  }
   const body = (await upstream.json().catch(() => ({ error: "resposta inválida" }))) as unknown;
   return NextResponse.json(body, { status: upstream.status });
 }

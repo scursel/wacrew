@@ -4,7 +4,7 @@
 FROM node:24-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl tini \
   && rm -rf /var/lib/apt/lists/*
 
 # Tailscale (acesso privado ao painel — sem exposição pública). Ignora o
@@ -28,6 +28,12 @@ COPY . .
 RUN npm run build && npm --prefix web run build
 
 ENV NODE_ENV=production
+
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS -o /dev/null "http://localhost:${PORT:-3000}/login"
 RUN chmod +x docker-entrypoint.sh
-# entrypoint: sobe o Tailscale (se TS_AUTHKEY) e depois coletor + painel juntos.
+# entrypoint: sobe o Tailscale (se TS_AUTHKEY) e depois o supervisor (coletor(es) + painel).
+# tini como PID 1: recolhe netos zumbis (npm → next) que reparentam para o supervisor.
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["sh", "/app/docker-entrypoint.sh"]

@@ -11,6 +11,7 @@ import {
   type EventoEntrega,
   OK_VALIDO_MS,
 } from './caixa';
+import { lerContatosCrm } from './contatos-crm';
 import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
 import { buildInbox, type InboxItem } from './inbox';
 import { chaveDe, linhasAtivas, normalizarChave, separarChave } from './linhas';
@@ -22,6 +23,7 @@ import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
 import type { Quem } from '@/lib/equipe/autenticar';
 import { lerUsuarios } from '@/lib/equipe/usuarios';
 import { readTriage, type TriageState } from './triage';
+import { veiculosEfetivos } from './veiculos';
 
 /**
  * Dados da Caixa lidos no servidor (layout e rota). A parte pura mora em
@@ -76,6 +78,7 @@ export function paraConversa(
   chave: string = g.slug,
   triage?: TriageState,
   agoraMs: number = Date.now(),
+  placas?: string[],
 ): ConversaFila {
   const chaveCompleta = chaveDoGrupo(g);
   const snoozedRaw = triage?.snoozedUntil[chaveCompleta] ?? null;
@@ -114,6 +117,7 @@ export function paraConversa(
     silenciada: Boolean(g.muted),
     arquivada: Boolean(g.archived),
     etiquetas: g.etiquetas ?? [],
+    ...(placas && placas.length > 0 ? { placas } : {}),
     status,
     snoozedUntil,
     markedUnread,
@@ -196,6 +200,20 @@ function comEsperasSemConversa(
   return apoio.length ? [...conversas, ...apoio] : conversas;
 }
 
+/** Placas normalizadas por id de contato no CRM (chip e busca da lista). */
+async function placasDoCrm(): Promise<Map<string, string[]>> {
+  const mapa = new Map<string, string[]>();
+  const crm = await lerContatosCrm().catch(() => null);
+  if (!crm) return mapa;
+  for (const [id, contato] of Object.entries(crm)) {
+    const placas = veiculosEfetivos(contato)
+      .map((v) => v.placaNormalizada)
+      .filter(Boolean);
+    if (placas.length > 0) mapa.set(id, placas);
+  }
+  return mapa;
+}
+
 /** Fila do dono: quem espera, as conversas e o que a IA está fazendo. */
 /**
  * Quem olha a Caixa da área do dono: o dono (`@dono`) ou a conta com acesso de administrador
@@ -216,22 +234,27 @@ export async function quemOlhaACaixa(): Promise<{ eu: string; donoLogin: string 
 }
 
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
-  const [inbox, grupos, ia, ctx, canonicoDe, triage] = await Promise.all([
+  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId] = await Promise.all([
     buildInbox(),
     conversasDaRequisicao(),
     iaDaCaixa(),
     contextoAtribuicao(),
     canonicoGlobal(),
     readTriage(),
+    placasDoCrm(),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
+  const placasDe = (slug: string, canonico: string) => placasPorId.get(slug) ?? placasPorId.get(canonico);
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // A lista do dono não agrupa DM partida, mas a atribuição mora no slug canônico (onde as rotas gravam):
     // os dois lados mostram o mesmo responsável e departamento.
     conversas: comEsperasSemConversa(
-      grupos.map((g) => paraConversa(g, ctx, canonicoDe(chaveDoGrupo(g)), triage, agora)),
+      grupos.map((g) => {
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasDe(g.slug, canonico));
+      }),
       inbox,
       ctx,
       canonicoDe,
@@ -260,10 +283,11 @@ export async function filaDaEquipe(
   lista: GroupSummary[],
   eu: string,
 ): Promise<DadosFila> {
-  const [inbox, ctx, triage] = await Promise.all([
+  const [inbox, ctx, triage, placasPorId] = await Promise.all([
     buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
     contextoAtribuicao(),
     readTriage(),
+    placasDoCrm(),
   ]);
   const agora = Date.now();
   const slugsEmEspera = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
@@ -271,7 +295,10 @@ export async function filaDaEquipe(
     esperando: inbox.map(paraEspera),
     // Atribuição no slug canônico (o mesmo da espera): DM partida (telefone × LID) é uma conversa só.
     conversas: comEsperasSemConversa(
-      lista.map((g) => paraConversa(g, ctx, canonicoDe(chaveDoGrupo(g)), triage, agora)),
+      lista.map((g) => {
+        const canonico = canonicoDe(chaveDoGrupo(g));
+        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(g.slug) ?? placasPorId.get(canonico));
+      }),
       inbox,
       ctx,
       canonicoDe,

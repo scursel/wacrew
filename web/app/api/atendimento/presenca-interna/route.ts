@@ -2,10 +2,25 @@ import { NextResponse } from "next/server";
 import { slugValido } from "@/lib/api-v1";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { slugsExistentes } from "@/lib/equipe/identidade";
-import { atualizarPresencaInterna, type EstadoPresencaInterna } from "@/lib/equipe/presenca-interna";
+import { atualizarPresencaInterna, lerPresencaInterna, type EstadoPresencaInterna } from "@/lib/equipe/presenca-interna";
 import { quemAtendeDoPedido } from "@/lib/equipe/quem";
 
 export const runtime = "nodejs";
+
+/** Selo anti-colisão do cabeçalho: quem mais está nesta conversa agora (sem registrar presença). */
+export async function GET(req: Request) {
+  try {
+    const quem = await quemAtendeDoPedido();
+    const slug = new URL(req.url).searchParams.get("slug")?.trim() ?? "";
+    if (!slugValido(slug)) throw new ErroHttp(400, "slug inválido");
+    const existentes = await slugsExistentes();
+    if (!existentes.has(slug)) throw new ErroHttp(404, "não encontrado");
+    if (quem.papel === "atendente") exigirChat(await atendenteDoPedido(), slug);
+    return NextResponse.json({ ok: true, outros: lerPresencaInterna(slug, quem.id) });
+  } catch (e) {
+    return respostaDeErro(e);
+  }
+}
 
 export async function POST(req: Request) {
   try {

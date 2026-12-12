@@ -46,6 +46,10 @@ export function CartaoCliente({
         {c.aguardando && <AnelEspera ms={c.waitingMs} />}
       </div>
 
+      {c.veiculo && (
+        <p className="font-mono text-[12px] font-medium text-fg-dim">{c.veiculo}</p>
+      )}
+
       {etiquetas.length > 0 && (
         <div className="flex flex-wrap items-center gap-1">
           {etiquetas.map((e) => (

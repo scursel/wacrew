@@ -53,6 +53,7 @@ const esperaReal = (ms: number) => new Promise((r) => setTimeoutReal(r, ms));
 /**
  * Deixa o I/O real (fs) andar entre os timers falsos. Só `setImmediate` não basta com a suíte
  * inteira rodando em paralelo: a leitura do disco passa das voltas e o teste avança antes dela.
+ * (O flush de 100×setImmediate do upstream flakou aqui sob carga; volta o do fork.)
  */
 async function flush() {
   for (let i = 0; i < 5; i++) {
@@ -117,6 +118,21 @@ describe('FilaEnvio', () => {
     expect(log).not.toContain('entregar');
     expect(f.status({ ticket: ticket.id })?.estado).toBe('interrompido');
     await f.parar();
+  });
+
+  it('equipeFile (multi-linha): lê os ids da equipe do arquivo global do painel', async () => {
+    const { gw } = gatewayFalso();
+    const equipeGlobal = join(dataDir, 'painel-team.json');
+    await writeFile(equipeGlobal, JSON.stringify(['ana', 'bruno']), 'utf8');
+    const f = await FilaEnvio.carregar({
+      dataDir,
+      gateway: gw,
+      conectado: () => true,
+      rng: () => 0.5,
+      equipeFile: equipeGlobal,
+    });
+    const lerEquipe = (f as unknown as { lerEquipe(): Promise<Set<string>> }).lerEquipe;
+    expect([...(await lerEquipe.call(f))].sort()).toEqual(['ana', 'bruno']);
   });
 
   it('enfileira, lê no lerEm, entrega no entregarEm, emite eventos e persiste', async () => {
@@ -472,6 +488,78 @@ describe('FilaEnvio', () => {
     });
     expect(bug.ticket.previsao_s).toBeGreaterThanOrEqual(120);
     expect(bug.ticket.previsao_s).toBeLessThanOrEqual(150);
+    await f.parar();
+  });
+
+  it('grupo: a resposta mira quem foi citado; conversa dos outros não segura nem derruba', async () => {
+    const GRUPO = '120363000000000001@g.us';
+    const A = '5511000000002@s.whatsapp.net';
+    const B = '5511000000003@s.whatsapp.net';
+    await mkdir(join(dataDir, 'suporte'), { recursive: true });
+    const t = Date.now();
+    const m = (id: string, sender: string, atras_s: number, o: Record<string, unknown> = {}) =>
+      JSON.stringify({
+        id,
+        fromMe: false,
+        type: 'text',
+        text: 'como faço o saque?',
+        timestamp: new Date(t - atras_s * 1000).toISOString(),
+        sender,
+        ...o,
+      });
+    // B mandou um vídeo longo depois: em grupo isso não vira tempo de "assistir" para responder A.
+    await writeFile(
+      join(dataDir, 'suporte', 'messages.jsonl'),
+      `${m('A1', A, 30)}\n${m('B1', B, 10, { type: 'video', text: '', duracao_s: 300 })}\n`,
+    );
+    const { gw, log } = gatewayFalso();
+    const f = await fila(gw);
+    const { ticket } = await f.enfileirar({
+      jid: GRUPO,
+      slug: 'suporte',
+      baloes: ['é pelo app'],
+      origem: 'mcp',
+      citar: 'A1',
+    });
+    expect(ticket.alvos).toEqual(['5511000000002']);
+    expect(ticket.previsao_s).toBeLessThanOrEqual(90);
+
+    for (let i = 0; i < 5; i++) {
+      f.aoMensagem({ groupJid: GRUPO, fromMe: false, sender: B });
+      f.aoPresenca({ chatJid: GRUPO, participant: B, state: 'composing' });
+      await avancar(1000);
+    }
+    expect(f.status({ ticket: ticket.id })?.mensagensNovas).toBe(0);
+    await avancar(95_000);
+    expect(log).toContain('entregar');
+    expect(f.status({ ticket: ticket.id })?.estado).toBe('entregue');
+    await f.parar();
+  });
+
+  it('grupo: o próprio alvo escrevendo antes do 1º balão ainda interrompe', async () => {
+    const GRUPO = '120363000000000001@g.us';
+    const A = '5511000000002@s.whatsapp.net';
+    await mkdir(join(dataDir, 'suporte'), { recursive: true });
+    await writeFile(
+      join(dataDir, 'suporte', 'messages.jsonl'),
+      `${JSON.stringify({ id: 'A1', fromMe: false, type: 'text', text: 'oi', timestamp: new Date(Date.now() - 5000).toISOString(), sender: A })}\n`,
+    );
+    const { gw, log } = gatewayFalso();
+    const f = await fila(gw);
+    const { ticket } = await f.enfileirar({
+      jid: GRUPO,
+      slug: 'suporte',
+      baloes: ['opa'],
+      origem: 'mcp',
+    });
+    expect(ticket.alvos).toEqual(['5511000000002']);
+    f.aoMensagem({ groupJid: GRUPO, fromMe: false, sender: A });
+    await avancar(200_000);
+    expect(log).not.toContain('entregar');
+    expect(f.status({ ticket: ticket.id })).toMatchObject({
+      estado: 'interrompido',
+      motivo: 'mensagem_nova',
+    });
     await f.parar();
   });
 });

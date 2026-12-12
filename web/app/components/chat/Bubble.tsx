@@ -6,6 +6,9 @@ import { corDoMatiz, matizDoNome } from "@/lib/aparencia";
 import { type Autoria, agruparReacoes, horaCurta } from "@/lib/caixa";
 import type { MessageView, PollView } from "@/lib/data";
 import { instanteLongo } from "@/lib/formatar-data";
+import { type ResultadoCopia, copiarTexto, duracaoAvisoMs, textoCopia } from "@/lib/copiar-texto";
+import { descricaoImagem } from "@/lib/midia-imagem";
+import { reduzirMovimento } from "@/lib/movimento";
 import { LiveAudio } from "../LiveAudio";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Avatar, Button, cn, Icone, ScanShimmer } from "../ui";
@@ -52,6 +55,18 @@ function MessageActions({
   onForward?: (m: MessageView) => void;
 }) {
   const rotas = useRotas();
+  const [copia, setCopia] = useState<ResultadoCopia | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  async function copiar() {
+    const r = await copiarTexto(m.text, typeof navigator !== "undefined" ? navigator.clipboard : undefined);
+    setCopia(r);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopia(null), duracaoAvisoMs(r));
+  }
   async function react(emoji: string) {
     try {
       const p = rotas.reagir(slug, m, emoji);
@@ -73,6 +88,8 @@ function MessageActions({
       className={cn(
         "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100",
         mine ? "left-2" : "right-2",
+        // Com feedback de cópia, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
+        copia && "opacity-100",
       )}
     >
       {!m.deleted &&
@@ -102,15 +119,18 @@ function MessageActions({
       {m.text && !m.deleted && (
         <button
           type="button"
-          onClick={() => navigator.clipboard?.writeText(m.text).catch(() => {})}
-          title="Copiar texto"
-          aria-label="Copiar texto"
-          className="grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+onClick={() => void copiar()}
+          title={copia === "copiado" ? "Copiado" : "Copiar texto"}
+          aria-label={copia === "copiado" ? "Copiado" : "Copiar texto"}
+          className={cn(
+            "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+            copia === "copiado" && "text-accent",
+          )}
         >
-          <Icone nome="copy" tamanho={13} />
+          <Icone nome={copia === "copiado" ? "check" : "copy"} tamanho={13} />
         </button>
       )}
-      {onForward && !m.deleted && (m.text || m.mediaPath) && (
+{onForward && !m.deleted && (m.text || m.mediaPath) && (
         <button
           type="button"
           onClick={() => onForward(m)}
@@ -142,6 +162,11 @@ function MessageActions({
         >
           <Icone nome="trash" tamanho={13} />
         </button>
+      )}
+      {copia && (
+        <span role="status" className="px-1 text-[11.5px] whitespace-nowrap text-fg-dim">
+          {textoCopia(copia)}
+        </span>
       )}
     </div>
   );
@@ -741,10 +766,12 @@ function MediaLightbox({
 /** Imagem que não chegou a este painel vira um aviso no lugar do quadro quebrado. */
 function Imagem({
   src,
+  alt,
   className,
   ampliavel = false,
 }: {
   src: string;
+  alt: string;
   className: string;
   ampliavel?: boolean;
 }) {
@@ -757,11 +784,11 @@ function Imagem({
       </div>
     );
   }
-  const img = (
+const img = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
-      alt=""
+      alt={alt}
       loading="lazy"
       ref={(el) => {
         if (el?.complete && el.naturalWidth === 0 && el.currentSrc) setFalhou(true);
@@ -794,6 +821,25 @@ const MIDIA_SEM_ARQUIVO: Record<string, string> = {
   sticker: "figurinha",
   document: "documento",
 };
+
+/**
+ * GIF em loop; com movimento reduzido não toca sozinho e mostra os controles.
+ * Começa "reduzido" (mesmo HTML no servidor e no 1º render) e só libera o autoplay
+ * depois do mount, quando a preferência já foi lida: quem não reduz vê o GIF tocar
+ * logo após carregar; quem reduz nunca vê o GIF tocar.
+ */
+function GifVideo({ src }: { src: string }) {
+  const [reduzir, setReduzir] = useState(true);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => setReduzir(reduzirMovimento()), []);
+  // A prop autoPlay pós-mount não dispara o play (arquivo em cache pode já ter
+  // carregado): quem não reduz chama play() na hora em que a preferência é lida.
+  useEffect(() => {
+    if (!reduzir) void videoRef.current?.play().catch(() => {});
+  }, [reduzir]);
+  // biome-ignore lint/a11y/useMediaCaption: GIF não tem legenda nem áudio
+  return <video ref={videoRef} src={src} controls={reduzir} autoPlay={!reduzir} loop={!reduzir} muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />;
+}
 
 function Media({ slug, m }: { slug: string; m: MessageView }) {
   const rotas = useRotas();
@@ -830,15 +876,12 @@ function Media({ slug, m }: { slug: string; m: MessageView }) {
           <Transcribe slug={slug} mediaPath={m.mediaPath} initial={m.transcript} />
         </div>
       );
-    case "gif":
-      return (
-        // biome-ignore lint/a11y/useMediaCaption: GIF não tem legenda nem áudio
-        <video src={src} autoPlay loop muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />
-      );
+case "gif":
+      return <GifVideo src={src} />;
     case "image":
-      return <Imagem src={src} ampliavel className="mb-2 w-[320px] max-w-full rounded-[8px] border border-line" />;
+return <Imagem src={src} ampliavel alt={descricaoImagem(m.type, m.text, m.senderName)} className="mb-2 w-[320px] max-w-full rounded-[8px] border border-line" />;
     case "sticker":
-      return <Imagem src={src} className="h-28 w-28 object-contain" />;
+      return <Imagem src={src} alt={descricaoImagem(m.type, m.text, m.senderName)} className="h-28 w-28 object-contain" />;
     case "document":
       return (
         <div className="mb-2 space-y-1.5">

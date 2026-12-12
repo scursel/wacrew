@@ -1,7 +1,8 @@
 /**
  * Reage ao que chega no chat enquanto um ticket está vivo: cliente falou
  * (adia; no meio da entrega, interrompe), operador respondeu na mão
- * (interrompe), cliente digitando (segura). Puro sobre o EstadoFila; quem
+ * (interrompe), cliente digitando (segura). Em grupo, "cliente" é só quem a
+ * resposta atende (`Ticket.alvos`). Puro sobre o EstadoFila; quem
  * aborta o AbortController e persiste é o worker.
  */
 import type { InboundMessage, InboundPresence } from '../core/message.js';
@@ -19,6 +20,15 @@ export type MsgVigia = Pick<InboundMessage, 'groupJid' | 'fromMe' | 'sender' | '
 export type PresencaVigia = Pick<InboundPresence, 'chatJid' | 'participant' | 'state'>;
 
 export const userPart = (jid: string): string => (jid.split('@')[0] ?? '').split(':')[0] ?? '';
+
+/**
+ * Em grupo com alvos definidos, quem não é alvo não mexe no ticket: grupo
+ * movimentado sempre tem alguém escrevendo, e cada fala alheia adiava ou
+ * derrubava a resposta antes do primeiro balão.
+ */
+export function foraDoAlvo(t: Pick<Ticket, 'alvos'>, jid: string): boolean {
+  return Array.isArray(t.alvos) && !t.alvos.includes(userPart(jid));
+}
 
 export function aoReceberMensagem(
   e: EstadoFila,
@@ -39,6 +49,7 @@ export function aoReceberMensagem(
     return t ? { ticket: t, acao: 'interrompeu' } : null;
   }
   if (equipe.has(userPart(msg.sender))) return null;
+  if (foraDoAlvo(vivo, msg.sender)) return null;
   const antes = vivo.estado;
   const t = registrarMensagemNova(e, jid, agora, rng);
   if (!t) return null;
@@ -50,7 +61,9 @@ export function aoPresenca(
   p: PresencaVigia,
   agora: number,
 ): 'digitando' | 'parou' | null {
-  if (!ticketVivo(e, p.chatJid)) return null;
+  const vivo = ticketVivo(e, p.chatJid);
+  if (!vivo) return null;
+  if (foraDoAlvo(vivo, p.participant)) return null;
   if (p.state === 'composing' || p.state === 'recording') {
     clienteDigitando(e, p.chatJid, agora);
     return 'digitando';

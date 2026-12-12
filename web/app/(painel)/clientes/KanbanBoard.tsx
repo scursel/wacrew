@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
-import { colunaDoCartao, moverCartao, type KanbanState } from "@/lib/kanban";
+import { colunaDoCartao, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
 import { CartaoCliente } from "./CartaoCliente";
 import { IcFechar, IcMais, IcSetaBaixo } from "./icones";
 import { MenuMoverColuna } from "./MenuMoverColuna";
@@ -39,11 +39,17 @@ export function KanbanBoard({
 }) {
   // Otimista: aplica local na hora e reconcilia com a resposta do servidor.
   const [kanban, setKanban] = useState<KanbanState>(inicial);
-  const [erroKanban, setErroKanban] = useState<string | null>(null);
+const [erroKanban, setErroKanban] = useState<string | null>(null);
   const salvandoRef = useRef(0);
+  // Último estado confirmado pelo servidor: o rollback volta sempre pra ele,
+  // nunca pro otimista de um movimento ainda em voo.
+  const confirmado = useRef<KanbanState>(inicial);
   // Quando a página refaz os dados do servidor (router.refresh), acompanha o que veio se não houver gravação em voo.
   useEffect(() => {
-    if (salvandoRef.current === 0) setKanban(inicial);
+    if (salvandoRef.current === 0) {
+      setKanban(inicial);
+      confirmado.current = inicial;
+    }
   }, [inicial]);
   const [arrastando, setArrastando] = useState<string | null>(null);
   const [sobre, setSobre] = useState<string | null>(null);
@@ -63,19 +69,14 @@ export function KanbanBoard({
   const nomeColuna = new Map(kanban.colunas.map((c) => [c.id, c.nome]));
 
   async function aplicar(otimista: KanbanState, body: Record<string, unknown>) {
-    const anterior = kanban;
-    setErroKanban(null);
+setErroKanban(null);
     setKanban(otimista);
     salvandoRef.current += 1;
     try {
-      const real = await postKanban(body);
-      if (real) {
-        setKanban(real);
-      } else {
-        // Sem resposta do servidor a mudança não foi gravada: volta ao estado de antes e avisa.
-        setKanban(anterior);
-        setErroKanban("Não foi possível salvar a alteração no quadro. Tente de novo.");
-      }
+      const { state, ok } = await salvarComRollback(() => confirmado.current, () => postKanban(body));
+      if (ok) confirmado.current = state;
+      setKanban(state);
+      if (!ok) setErroKanban("Não foi possível salvar a alteração no quadro. Tente de novo.");
     } finally {
       salvandoRef.current -= 1;
     }
@@ -93,7 +94,7 @@ export function KanbanBoard({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-bg">
-      {erroKanban && (
+{erroKanban && (
         <div role="alert" className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger-bg px-8 py-2 text-[12.5px] text-danger max-[860px]:px-4">
           <span>{erroKanban}</span>
           <button type="button" onClick={() => setErroKanban(null)} className="text-[12px] underline underline-offset-2">

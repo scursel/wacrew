@@ -10,7 +10,7 @@ import {
 } from "@/lib/api-v1";
 import { erroAntiFlood } from "@/lib/anti-flood-feedback";
 import { readGroupMessages } from "@/lib/data";
-import { dsSend, dsTriage } from "@/lib/data-source";
+import { dsSend, dsTriage, ErroColetor } from "@/lib/data-source";
 import { normalizarChave } from "@/lib/linhas";
 import { registroDeLinhas, urlDeControleDoPedido } from "@/lib/paths";
 
@@ -102,20 +102,43 @@ export const POST = rota("write", async ({ req }) => {
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       const message = data.error ?? "falha ao enviar mídia";
-      throw erroAntiFlood(res.status, data, message) ?? new ErroApi("internal", message);
+      throw (
+        erroAntiFlood(res.status, data, message) ??
+        (res.status >= 400 && res.status < 500
+          ? new ErroApi("invalid_request", message)
+          : new ErroApi("internal", message))
+      );
     }
     return respostaOk({ slug, jid, mode, sent: "media" });
   }
 
   const text = corpo.text?.trim();
   if (!text) throw new ErroApi("invalid_request", "text ou media é obrigatório");
-  await dsSend(jid, text, {
-    humano: corpo.human !== false,
+  let envio: Awaited<ReturnType<typeof dsSend>>;
+  try {
+    envio = await dsSend(jid, text, {
+      humano: corpo.human !== false,
+      slug,
+      typos: triagem.typos?.[chave] === true,
+      umBalao: corpo.oneBalloon === true,
+    });
+  } catch (e) {
+    if (e instanceof ErroColetor && e.status >= 400 && e.status < 500) {
+      throw new ErroApi("invalid_request", e.message);
+    }
+    throw e;
+  }
+  // Envio humanizado devolve ticket (entrega agendada): o integrador precisa dele
+  // para acompanhar ou cancelar via status_envio/cancelar_envio.
+  return respostaOk({
     slug,
-    typos: triagem.typos?.[chave] === true,
-    umBalao: corpo.oneBalloon === true,
+    jid,
+    mode,
+    sent: "text",
+    ...(envio.ticket !== undefined ? { ticket: envio.ticket } : {}),
+    ...(envio.previsao_s !== undefined ? { startsInSeconds: envio.previsao_s } : {}),
+    ...(envio.duracao_s !== undefined ? { typingSeconds: envio.duracao_s } : {}),
   });
-  return respostaOk({ slug, jid, mode, sent: "text" });
 });
 
 export const OPTIONS = (req: Request): NextResponse => preflight(req);

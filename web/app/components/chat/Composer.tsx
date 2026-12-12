@@ -2,8 +2,10 @@
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { casaBusca } from "@/lib/busca";
+import { atributosDoCampo } from "@/lib/campo-envio";
 import { extensaoDoAudio } from "@/lib/caixa";
 import type { NotaInterna } from "@/lib/notas-internas";
+import { ehPonteiroGrosso } from "@/lib/ponteiro-grosso";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Button, IconButton, Icone } from "../ui";
@@ -78,6 +80,7 @@ export function Composer({
   onTypingChange,
   atendente,
   departamento,
+  variaveisResposta,
   droppedFiles,
   onSendFailed,
   acoesBarra,
@@ -98,6 +101,8 @@ export function Composer({
   onTypingChange?: (typing: boolean) => void;
   atendente?: string | null;
   departamento?: string | null;
+  /** Variáveis {{veiculo}}/{{placa}}/{{medida_pneu}}/{{proxima_revisao}} das respostas prontas. */
+  variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   droppedFiles?: { files: File[]; nonce: number } | null;
   onSendFailed?: (item: { text: string; quotedId?: string; mentions?: string[]; error: string }) => void;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
@@ -166,6 +171,16 @@ export function Composer({
     mentionsRef.current.clear();
     setError(null);
   }, [draftKey]);
+
+// A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
+// (Só o slug: o groupJid pode resolver de null para o jid depois que a imagem já foi colada.)
+// biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
+  useEffect(() => {
+    setPending((prev) => {
+      for (const item of prev) if (item.url) URL.revokeObjectURL(item.url);
+      return [];
+    });
+  }, [slug]);
 
   // Ao abrir/trocar de conversa, o cursor já fica na caixa de texto pra digitar na hora.
   useEffect(() => {
@@ -296,6 +311,10 @@ export function Composer({
   }, [recState]);
 
   function onPaste(e: React.ClipboardEvent) {
+    if (sending) {
+      setError("o envio anterior ainda está saindo — cole a imagem de novo em instantes.");
+      return;
+    }
     const files = Array.from(e.clipboardData.items)
       .filter((it) => it.kind === "file")
       .map((it) => it.getAsFile())
@@ -365,6 +384,10 @@ export function Composer({
       nome,
       atendente: atendente ?? "",
       departamento: departamento ?? "",
+      veiculo: variaveisResposta?.veiculo ?? "",
+      placa: variaveisResposta?.placa ?? "",
+      medida_pneu: variaveisResposta?.medida_pneu ?? "",
+      proxima_revisao: variaveisResposta?.proxima_revisao ?? "",
     });
     const next = text.slice(0, activeTrigger.start) + interpolated + text.slice(activeTrigger.end);
     setText(next);
@@ -556,9 +579,9 @@ export function Composer({
         const cap = item.caption.trim() || (i === 0 ? fallbackCaption : "");
         const ok = await sendSingleFile(item.file, cap, i === 0 ? replyTo?.id : undefined);
         if (!ok) return;
-        removePending(item.id);
+removePending(item.id);
       }
-      setText("");
+      setText((prev) => (prev.trim() === fallbackCaption ? "" : prev));
       onCancelReply?.();
       setTimeout(onSent, 1200);
       return;
@@ -570,7 +593,8 @@ export function Composer({
     const body = text.trim();
     const mentions = body ? activeMentions(body) : undefined;
     const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId: replyTo?.id }) : null;
-    if (!pedido || sending) return;
+if (!pedido || sending) return;
+    const focoNoCampo = document.activeElement === taRef.current;
     setSending(true);
     setError(null);
     try {
@@ -584,7 +608,7 @@ export function Composer({
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
-      setText("");
+      setText((prev) => (prev.trim() === body ? "" : prev));
       mentionsRef.current.clear();
       onCancelReply?.();
       setTimeout(onSent, 1000);
@@ -595,11 +619,12 @@ export function Composer({
         setText("");
         mentionsRef.current.clear();
         onCancelReply?.();
-      } else {
+} else {
         setError(errMsg);
       }
     } finally {
       setSending(false);
+      if (focoNoCampo && !semDestino) requestAnimationFrame(() => taRef.current?.focus());
     }
   }
 
@@ -687,7 +712,12 @@ export function Composer({
                     /{item.atalho}
                   </code>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-fg">{item.titulo}</span>
+                    <span className="block truncate font-medium text-fg">
+                      {item.titulo}
+                      {item.departamentoNome && (
+                        <span className="ml-1.5 font-normal text-fg-faint">· {item.departamentoNome}</span>
+                      )}
+                    </span>
                     <span className="block truncate text-[12px] text-fg-faint">{item.texto}</span>
                   </span>
                 </button>
@@ -842,7 +872,7 @@ export function Composer({
           onSelect={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}
           onPaste={onPaste}
           onKeyDown={(e) => {
-            if (dropdownItemsCount > 0) {
+if (dropdownItemsCount > 0) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setPickerIndex((i) => (i + 1) % dropdownItemsCount);
@@ -865,12 +895,9 @@ export function Composer({
                 return;
               }
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              const celular = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
-              if (!celular) {
-                e.preventDefault();
-                void submit();
-              }
+if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteiroGrosso()) {
+              e.preventDefault();
+              void submit();
             }
           }}
           rows={1}
@@ -881,7 +908,7 @@ export function Composer({
                 ? "Ainda não há mensagem nesta conversa para responder"
                 : "Responder… (digite / para respostas prontas)"
           }
-          disabled={(!modoNota && semDestino) || sending}
+{...atributosDoCampo({ sending, semDestino: !modoNota && semDestino })}
           className="block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-mute disabled:opacity-60 max-[860px]:text-[16px]"
         />
 
