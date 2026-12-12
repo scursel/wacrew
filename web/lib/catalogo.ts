@@ -45,7 +45,7 @@ function serializar<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function gravar(itens: ItemCatalogo[], dataDir: string): Promise<void> {
-  return alterarJsonAtomico<ArquivoCatalogo>(arquivo(dataDir), { itens: [] }, () => ({ itens }));
+  return alterarJsonAtomico<ArquivoCatalogo>(arquivo(dataDir), { itens: [] }, () => ({ itens })).then(() => {});
 }
 
 /** Cria (sem `id`) ou atualiza (com `id` existente). Lança Error legível quando a entrada é inválida. */
