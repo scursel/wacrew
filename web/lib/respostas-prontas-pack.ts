@@ -123,6 +123,13 @@ export const PACK_AUTOCENTER: ItemPack[] = [
     texto:
       'Como ficou o carro depois do serviço? Se aparecer qualquer ruído ou dúvida, me chama por aqui que a gente confere para você.',
   },
+  {
+    atalho: 'csat',
+    titulo: 'Pedir avaliação',
+    departamentoNome: 'Recepção',
+    texto:
+      'Como foi o atendimento? Responde com uma nota de 1 a 5 por aqui. Se quiser, conta o motivo.',
+  },
 ];
 
 function normalizarNome(s: string): string {

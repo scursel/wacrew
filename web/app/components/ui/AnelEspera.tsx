@@ -6,16 +6,31 @@ const COR = { neutro: "text-ok", atencao: "text-warn", urgente: "text-danger" } 
 const CIRCUNFERENCIA = 2 * Math.PI * 6;
 
 /** Espera em verde, âmbar e vermelho: anel que enche até 4 h e tempo em "5h 12m". */
-export function AnelEspera({ ms, className }: { ms: number; className?: string }) {
+export function AnelEspera({
+  ms,
+  className,
+  nivel,
+}: {
+  ms: number;
+  className?: string;
+  /** Nível do SLA do departamento, quando há meta: a cor segue a meta, não o tempo corrido. */
+  nivel?: "ok" | "alerta80" | "estourada" | null;
+}) {
   const fracao = fracaoAnel(ms);
   const partes = formatarEspera(ms);
   const extenso = partes.map((p) => `${p.valor}${p.unidade}`).join(" ");
+  const cor =
+    nivel === "estourada" ? COR.urgente : nivel === "alerta80" ? COR.atencao : nivel === "ok" ? COR.neutro : COR[nivelEspera(ms)];
   return (
     <span
-      title={`esperando há ${extenso}`}
+      title={
+        nivel
+          ? `esperando há ${extenso} (${nivel === "estourada" ? "meta de primeira resposta estourada" : nivel === "alerta80" ? "80% da meta de primeira resposta" : "dentro da meta de primeira resposta"})`
+          : `esperando há ${extenso}`
+      }
       className={cn(
         "inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[12.5px] font-medium tabular-nums leading-none",
-        COR[nivelEspera(ms)],
+        cor,
         className,
       )}
     >

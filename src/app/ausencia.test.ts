@@ -251,6 +251,15 @@ describe('Ausencia (mensagem de ausência/boas-vindas)', () => {
     expect(jobs.listar('enviada')).toHaveLength(1);
   });
 
+  it('registrarInbound guarda o último inbound para a recheque dos follow-ups', async () => {
+    await ausencia.registrarInbound(SLUG);
+    expect(await ausencia.ultimoInboundEm(SLUG)).toBe(new Date(FORA).toISOString());
+    agora += 5 * 60_000;
+    await ausencia.registrarInbound(SLUG);
+    expect(await ausencia.ultimoInboundEm(SLUG)).toBe(new Date(agora).toISOString());
+    expect(await ausencia.ultimoInboundEm('dm-outro')).toBeNull();
+  });
+
   it('estado persiste em .ausencia-estado.json (janela consumida sobrevive ao restart)', async () => {
     await escreverExpediente();
     await escreverTriagem(true);

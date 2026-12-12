@@ -22,6 +22,7 @@ interface RelatorioDados {
     total: number;
     media: number | null;
     distribuicao: Record<1 | 2 | 3 | 4 | 5, number>;
+    porDepartamento?: Record<string, { total: number; soma: number; media: number; nome?: string }>;
   };
 }
 
@@ -60,8 +61,6 @@ export function RelatoriosEquipeCard({ periodo }: { periodo: Periodo }) {
         <p className="text-[13px] text-fg-faint">Carregando métricas da equipe…</p>
       ) : (
         <div className="space-y-4">
-          {/* CSAT fica fora da tela enquanto não houver coleta de avaliação:
-              a API (/api/csat e o relatório) continua existindo. */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead className="border-b border-line text-[11.5px] text-fg-faint">
@@ -71,6 +70,7 @@ export function RelatoriosEquipeCard({ periodo }: { periodo: Periodo }) {
                   <th className="px-3 py-2 text-right font-medium">Assumidas</th>
                   <th className="px-3 py-2 text-right font-medium">Delegadas p/</th>
                   <th className="px-3 py-2 text-right font-medium">Resolvidas</th>
+                  <th className="px-3 py-2 text-right font-medium" title="Média das notas de avaliação dos clientes (total de respostas)">Avaliação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -81,11 +81,39 @@ export function RelatoriosEquipeCard({ periodo }: { periodo: Periodo }) {
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{a.assumidas}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{a.delegacoesRecebidas}</td>
                     <td className="px-3 py-2 text-right font-mono tabular-nums">{a.resolvidas}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums">
+                      {a.csatMedio !== null ? (
+                        <>
+                          {a.csatMedio.toFixed(1).replace(".", ",")}
+                          {a.csatTotal > 0 && <span className="text-fg-faint"> ({a.csatTotal})</span>}
+                        </>
+                      ) : (
+                        <span className="text-fg-faint">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {dados.csat.porDepartamento && Object.keys(dados.csat.porDepartamento).length > 0 && (
+            <div>
+              <p className="text-[11.5px] font-medium text-fg-faint">Avaliação por departamento</p>
+              <ul className="mt-1.5 flex flex-col gap-1 text-[13px]">
+                {Object.entries(dados.csat.porDepartamento)
+                  .sort(([, x], [, y]) => y.media - x.media)
+                  .map(([id, v]) => (
+                    <li key={id} className="flex items-baseline gap-2">
+                      <span className="text-fg">{v.nome ?? id}</span>
+                      <span className="font-mono tabular-nums text-fg-dim">{v.media.toFixed(1).replace(".", ",")}</span>
+                      <span className="text-fg-faint">
+                        {v.total} {v.total === 1 ? "resposta" : "respostas"}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </Card>

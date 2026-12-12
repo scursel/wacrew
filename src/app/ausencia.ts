@@ -255,6 +255,31 @@ export class Ausencia {
     });
   }
 
+  private ultimoPersistidoEm = new Map<string, number>();
+
+  /**
+   * Registra inbound para a recheque dos follow-ups (Feature 4): roda sempre,
+   * mesmo com o aviso desligado. Persiste no máximo 1×/min por conversa.
+   */
+  async registrarInbound(slug: string): Promise<void> {
+    await this.serializar(async () => {
+      const estado = await this.carregar();
+      const entrada = this.entrada(slug, estado);
+      entrada.ultimaInboundEm = this.iso();
+      const ultimo = this.ultimoPersistidoEm.get(slug) ?? 0;
+      if (this.agora() - ultimo >= 60_000) {
+        this.ultimoPersistidoEm.set(slug, this.agora());
+        await this.persistir();
+      }
+    });
+  }
+
+  /** Último inbound conhecido (memória+disco), ou null. */
+  async ultimoInboundEm(slug: string): Promise<string | null> {
+    const estado = await this.carregar();
+    return estado[slug]?.ultimaInboundEm ?? null;
+  }
+
   /** Recheque do Agendador antes de executar: string = cancela com esse motivo. */
   rechecar(job: JobEnvio): Promise<string | null> {
     return this.serializar(async () => {

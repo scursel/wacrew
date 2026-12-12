@@ -23,6 +23,10 @@ export async function POST(req: Request) {
       nota: Number(body.nota),
       ...(typeof body.comentario === 'string' ? { comentario: body.comentario } : {}),
       ...(typeof body.agente === 'string' ? { agente: body.agente } : {}),
+      ...(typeof body.chave === 'string' ? { chave: body.chave } : {}),
+      ...(typeof body.linha === 'string' ? { linha: body.linha } : {}),
+      ...(typeof body.departamentoId === 'string' ? { departamentoId: body.departamentoId } : {}),
+      ...(typeof body.telefoneCanonico === 'string' ? { telefoneCanonico: body.telefoneCanonico } : {}),
     });
     void dispararWebhook('csat.submitted', { ...registro }).catch(() => {});
     return NextResponse.json({ ok: true, registro });

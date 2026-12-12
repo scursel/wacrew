@@ -106,6 +106,23 @@ describe("veículos no contato", () => {
     expect(await lerContatosCrm(dir)).toEqual({});
   });
 
+  it("dedupe por equivalência: antiga e Mercosul da mesma placa viram um veículo só", async () => {
+    const salvo = await salvarVeiculosDoContato(
+      {
+        ids: ["dm-1"],
+        id: "dm-1",
+        veiculos: [
+          { id: "a", placaNormalizada: "ABC1234", modelo: "Civic" },
+          { id: "b", placaNormalizada: "ABC1C34", modelo: "Civic Mercosul", principal: true },
+        ],
+      },
+      dir,
+    );
+    expect(salvo.veiculos).toHaveLength(1);
+    expect(salvo.veiculos?.[0]?.id).toBe("a");
+    expect(salvo.veiculos?.[0]?.principal).toBe(true);
+  });
+
   it("migração preguiçosa: legado vira sintético e o texto sobrevive ao salvar estruturado", async () => {
     await salvarContatoCrm(
       { id: "dm-1", nome: "Carlos", telefone: "5511", camposCustom: { veiculo: "Civic 2021 · ABC-1234" } },

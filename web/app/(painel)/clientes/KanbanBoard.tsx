@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
-import { colunaDoCartao, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
+import { colunaDoCartao, estadoOficina, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
 import { CartaoCliente } from "./CartaoCliente";
 import { IcFechar, IcMais, IcSetaBaixo } from "./icones";
 import { MenuMoverColuna } from "./MenuMoverColuna";
@@ -102,6 +102,38 @@ setErroKanban(null);
           </button>
         </div>
       )}
+<div className="flex items-center gap-1.5 border-b border-line px-8 py-2 max-[860px]:px-4" role="group" aria-label="Modelo do quadro">
+        <span className="mr-1 text-[12px] text-fg-faint">Quadro</span>
+        <button
+          type="button"
+          onClick={() => void aplicar({ ...kanban, modelo: "livre" }, { acao: "modelo-livre" })}
+          aria-pressed={kanban.modelo !== "oficina"}
+          className={cn(
+            "min-h-[32px] rounded-full border px-2.5 text-[12px] font-medium",
+            kanban.modelo !== "oficina"
+              ? "border-accent bg-accent-soft text-accent"
+              : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
+          )}
+        >
+          Livre
+        </button>
+        <button
+          type="button"
+          onClick={() => void aplicar(estadoOficina(kanban), { acao: "modelo-oficina" })}
+          aria-pressed={kanban.modelo === "oficina"}
+          className={cn(
+            "min-h-[32px] rounded-full border px-2.5 text-[12px] font-medium",
+            kanban.modelo === "oficina"
+              ? "border-accent bg-accent-soft text-accent"
+              : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
+          )}
+        >
+          Oficina
+        </button>
+        {kanban.modelo === "oficina" && (
+          <span className="text-[11.5px] text-fg-faint">mover o cartão muda a etapa do serviço</span>
+        )}
+      </div>
       {aguardando.length > 0 && (
         <section aria-label="Esperando resposta" className="border-b border-line px-8 py-4 max-[860px]:px-4">
           <h2 className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-fg">

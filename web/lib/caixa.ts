@@ -3,7 +3,9 @@
  * servem ao servidor, ao cliente e aos testes. Datas sempre no fuso de Brasília,
  * para o HTML do servidor bater com o do navegador.
  */
-import { formatarPlaca, normalizarPlaca } from './placa';
+import type { ExpedienteWebConfig } from './expediente-comum';
+import { formatarPlaca, placaCasa } from './placa';
+import { avaliarSlaPrimeiraResposta, type NivelSla } from './sla';
 import type { Veiculo } from './veiculos';
 
 const FUSO = 'America/Sao_Paulo';
@@ -76,6 +78,10 @@ export interface ConversaFila extends AtribuicaoFila {
   etiquetas: string[];
   /** Placas normalizadas dos veículos do cliente (busca da lista aceita placa). */
   placas?: string[];
+  /** Etapa atual da OS-lite (Feature 5); null = sem OS aberta. */
+  osEtapa?: string | null;
+  osPrevisaoEm?: string | null;
+  osAtrasada?: boolean;
   status?: StatusConversa;
   snoozedUntil?: string | null;
   markedUnread?: boolean;
@@ -115,6 +121,10 @@ export interface DadosFila {
   meusDepartamentos: string[];
   /** Relógio do servidor: a primeira pintura usa ele, sem diferença na hidratação. */
   geradoEm: number;
+  /** Meta de primeira resposta (min de expediente) por departamento id → minutos, para a cor do SLA. */
+  slaMetas?: Record<string, number>;
+  /** Expediente da linha, para a espera comercial do SLA. */
+  expediente?: ExpedienteWebConfig | null;
 }
 
 export type EstadoIa =
@@ -131,6 +141,16 @@ export interface LinhaFila extends AtribuicaoFila {
   etiqueta: string | null;
   /** Placa formatada do veículo principal, para o chip da linha; null sem veículo com placa. */
   placaPrincipal?: string | null;
+/** Etapa da OS-lite (Feature 5) para o chip da linha; null sem OS aberta. */
+  osEtapa?: string | null;
+  osPrevisaoEm?: string | null;
+  osAtrasada?: boolean;
+  /** Nível do SLA de primeira resposta do departamento da conversa; ausente sem meta. */
+  slaNivel?: NivelSla | null;
+  /** % da meta consumida (espera comercial); null sem meta. */
+  slaPct?: number | null;
+  /** Meta do departamento em minutos de expediente; null sem meta. */
+  slaMetaMin?: number | null;
   mencao: boolean;
   /** ISO do começo da espera; o anel é calculado com o relógio de quem mostra. */
   esperaDesde: string | null;
@@ -267,10 +287,28 @@ export function montarFila(
     etiquetas?: string[];
     /** Ordenação da lista. */
     ordenacao?: OrdenacaoFila;
+    /** Metas de SLA por departamento (min de expediente) e expediente da linha. */
+    slaMetas?: ReadonlyMap<string, number> | Record<string, number>;
+    expediente?: ExpedienteWebConfig | null;
   },
 ): Fila {
   const porSlug = new Map(entrada.conversas.map((c) => [c.slug, c]));
   const eu = opts.eu ?? '';
+
+  // SLA do departamento: só quando a conversa tem departamento COM meta.
+  const slaDaEspera = (slug: string, esperaDesde: string): Pick<LinhaFila, 'slaNivel' | 'slaPct' | 'slaMetaMin'> => {
+    const dept = porSlug.get(slug)?.departamento ?? null;
+    const metas = opts.slaMetas;
+    if (!dept || !metas) return {};
+    const meta = metas instanceof Map ? metas.get(dept) : (metas as Record<string, number>)[dept];
+    if (!meta || meta <= 0) return {};
+    const av = avaliarSlaPrimeiraResposta(esperaDesde, opts.agoraMs ?? Date.now(), opts.expediente ?? null, meta);
+    return {
+      slaNivel: av.nivel,
+      slaPct: av.pct !== null ? Math.round(av.pct) : null,
+      slaMetaMin: meta,
+    };
+  };
 
   const base = (slug: string, nomeReserva?: string): LinhaFila => {
     const c = porSlug.get(slug);
@@ -281,6 +319,9 @@ export function montarFila(
       avatarPath: c?.avatarPath ?? null,
       etiqueta: c?.etiquetas[0] ?? null,
       placaPrincipal: c?.placas?.[0] ? formatarPlaca(c.placas[0]) : null,
+      osEtapa: c?.osEtapa ?? null,
+      osPrevisaoEm: c?.osPrevisaoEm ?? null,
+      osAtrasada: c?.osAtrasada ?? false,
       mencao: false,
       esperaDesde: null,
       ia: null,
@@ -335,6 +376,7 @@ export function montarFila(
   const parada = (e: EsperaFila) => opts.agoraMs !== undefined && opts.agoraMs - Date.parse(e.desde) > ESPERA_PARADA_MS;
   const linhaDaEspera = (e: EsperaFila): LinhaFila => ({
     ...base(e.slug, e.nome),
+    ...slaDaEspera(e.slug, e.desde),
     mencao: e.motivo === 'mentioned',
     esperaDesde: e.desde,
     aguardaOk: okPorSlug.get(e.slug)?.n ?? null,
@@ -353,7 +395,6 @@ export function montarFila(
   const q = normalizar(opts.filtro ?? '');
   const tipoFiltro = opts.tipo ?? 'todos';
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
-  const qPlaca = normalizarPlaca(opts.filtro ?? '');
   const casa = (l: LinhaFila) => {
     if (tipoFiltro !== 'todos' && l.tipo !== tipoFiltro) return false;
     const convTags = porSlug.get(l.slug)?.etiquetas ?? [];
@@ -361,7 +402,8 @@ export function montarFila(
       const set = new Set(convTags.map(normalizar));
       if (!tagsFiltro.every((t) => set.has(t))) return false;
     }
-    if (qPlaca.length >= 3 && (porSlug.get(l.slug)?.placas ?? []).some((p) => p.includes(qPlaca))) return true;
+    // Placa nas duas grafias (antiga/Mercosul) casa do mesmo jeito.
+    if ((porSlug.get(l.slug)?.placas ?? []).some((p) => placaCasa(opts.filtro ?? '', p))) return true;
     return !q || normalizar(l.nome).includes(q) || convTags.some((et) => normalizar(et).includes(q));
   };
 
@@ -401,6 +443,7 @@ export function montarFila(
       const doIa = ia.get(slug);
       return {
         ...linha,
+        ...(e ? slaDaEspera(slug, e.desde) : {}),
         ...(e ? { mencao: e.motivo === 'mentioned', esperaDesde: e.desde, aguardaOk: okPorSlug.get(slug)?.n ?? null } : {}),
         ...(doIa ? { ia: doIa.ia } : {}),
       };

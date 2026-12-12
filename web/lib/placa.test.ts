@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, parecePlaca, placaValida } from './placa';
+import {
+  chavePlaca,
+  formatarPlaca,
+  medidaPneuPareceValida,
+  normalizarPlaca,
+  parecePlaca,
+  placaCasa,
+  placaValida,
+  placasEquivalentes,
+} from './placa';
 
 describe('placa', () => {
   it('normaliza removendo tudo que não é letra/dígito', () => {
@@ -36,6 +45,26 @@ describe('placa', () => {
     expect(parecePlaca('placa: xyz9a87, azul')).toBe('XYZ9A87');
     expect(parecePlaca('Gol branco sem placa')).toBe('');
     expect(parecePlaca('')).toBe('');
+  });
+
+  it('chavePlaca: antiga e Mercosul equivalentes têm a mesma chave', () => {
+    // 5º dígito 2 → letra C: ABC1234 (antiga) = ABC1C34 (Mercosul), mesmo carro.
+    expect(chavePlaca('ABC1234')).toBe(chavePlaca('ABC1C34'));
+    expect(chavePlaca('abc-1234')).toBe(chavePlaca('abc1c34'));
+    expect(placasEquivalentes('ABC1234', 'ABC1C34')).toBe(true);
+    expect(placasEquivalentes('BRA2E19', 'BRA2419')).toBe(true); // E=4
+    expect(placasEquivalentes('ABC1234', 'ABC1D34')).toBe(false); // D=3, placa outra
+    expect(placasEquivalentes('ABC1234', '')).toBe(false);
+    expect(placasEquivalentes('lixo', 'lixo')).toBe(false);
+  });
+
+  it('placaCasa casa parcial nas duas grafias, dos dois lados', () => {
+    expect(placaCasa('ABC1', 'ABC1234')).toBe(true);
+    expect(placaCasa('ABC1C', 'ABC1234')).toBe(true); // parcial Mercosul, placa antiga
+    expect(placaCasa('ABC12', 'ABC1C34')).toBe(true); // parcial antiga, placa Mercosul
+    expect(placaCasa('abc-1234', 'ABC1C34')).toBe(true);
+    expect(placaCasa('XYZ9', 'ABC1234')).toBe(false);
+    expect(placaCasa('AB', 'ABC1234')).toBe(false); // curta demais
   });
 
   it('medida de pneu no formato frouxo', () => {

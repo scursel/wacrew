@@ -7,6 +7,7 @@ import { tipoPeloSlug } from "@/lib/aparencia";
 import type { Dashboard, LinhaDashboard } from "@/lib/dashboard";
 import { instanteLongo } from "@/lib/formatar-data";
 import type { SinalDoDia, TomSinal } from "@/lib/hoje";
+import type { LinhaSlaDepartamento } from "@/lib/painel";
 import { rotasPainel } from "@/lib/rotas-painel";
 import { FOCO } from "../_hoje/pecas";
 
@@ -54,10 +55,12 @@ export function DashboardView({
   dados,
   sinais,
   fotos,
+  sla = [],
 }: {
   dados: Dashboard;
   sinais: SinalDoDia[];
   fotos: Record<string, string | null>;
+  sla?: LinhaSlaDepartamento[];
 }) {
   // null = estado inicial, mantém a ordem que já vem do modelo (montarDashboard):
   // mais mensagens de cliente primeiro, depois slug.
@@ -206,6 +209,60 @@ export function DashboardView({
           ]}
         />
       </Card>
+
+      {sla.length > 0 && (
+        <Card largura="inteiro" icone={<Icone nome="clock" />} titulo="SLA por departamento" meta="primeira resposta, minutos de expediente">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] border-separate border-spacing-0 text-[13px]">
+              <thead>
+                <tr>
+                  {["Departamento", "Meta", "Respostas", "Dentro da meta", "Estouradas"].map((h, i) => (
+                    <th
+                      key={h}
+                      scope="col"
+                      className={cn(
+                        "h-[34px] whitespace-nowrap border-b border-line bg-surface-2 px-3.5 text-[12px] font-medium text-fg-dim",
+                        i === 0 ? "text-left first:pl-5" : "text-right last:pr-5",
+                      )}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {sla.map((l) => (
+                  <tr key={l.id} className="group/linha hover:[&>td]:bg-surface-2">
+                    <td className="h-11 border-b border-line px-3.5 pl-5 font-medium text-fg group-last/linha:border-b-0">{l.nome}</td>
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                      {l.metaMin !== null ? `${l.metaMin} min` : "sem meta definida"}
+                    </td>
+                    <td className="h-11 border-b border-line px-3.5 text-right font-mono tabular-nums text-fg-dim group-last/linha:border-b-0">
+                      {numero.format(l.total)}
+                    </td>
+                    <td
+                      className={cn(
+                        "h-11 border-b border-line px-3.5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        l.pct !== null && l.pct < 80 ? "text-danger" : "text-fg-dim",
+                      )}
+                    >
+                      {l.pct !== null ? `${l.pct}%` : "—"}
+                    </td>
+                    <td
+                      className={cn(
+                        "h-11 border-b border-line px-3.5 pr-5 text-right font-mono tabular-nums group-last/linha:border-b-0",
+                        l.estouradas > 0 ? "text-danger" : "text-fg-dim",
+                      )}
+                    >
+                      {numero.format(l.estouradas)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       <Card
         largura="inteiro"

@@ -115,6 +115,20 @@ describe('sinaisDoDia', () => {
     expect(comPrevia.find((x) => x.slug === 'acme')?.explicacao).toBe('Marina: Consegue revisar o relatório?');
     expect(comPrevia.find((x) => x.slug === 'dm-1')?.explicacao).toBe('Bom dia, tudo certo?');
   });
+  it('nota baixa recente do CSAT vira sinal com link; vencida ou ignorada, não', () => {
+    const res = sinaisDoDia([], AGORA, {
+      csatBaixas: [
+        { slug: 'dm-1', nome: 'Carlos', nota: 2, timestamp: '2026-10-11T18:00:00Z' },
+        { slug: 'dm-2', nome: 'Antiga', nota: 1, timestamp: '2026-09-01T18:00:00Z' },
+        { slug: 'dm-3', nome: 'Ignorada', nota: 1, timestamp: '2026-10-12T10:00:00Z' },
+      ],
+      sinaisIgnorados: { 'dm-3|csat-baixa': '2026-10-12T11:00:00Z' },
+    });
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ slug: 'dm-1', nome: 'Carlos', tom: 'perigo' });
+    expect(res[0]!.texto).toContain('nota baixa');
+    expect(res[0]!.texto).toContain('2/5');
+  });
   it('corta esperas paradas acima de 7 dias (ESPERA_PARADA_MS)', () => {
     const res = sinaisDoDia(
       [

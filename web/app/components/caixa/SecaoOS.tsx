@@ -1,0 +1,239 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button, Select, Textarea, cn } from "@/app/components/ui";
+import { ETAPAS_OFICINA, ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
+
+interface ContextoOS {
+  estado: {
+    etapa?: EtapaOficina;
+    previsaoEm?: string;
+    veiculoId?: string;
+  } | null;
+  atrasada: boolean;
+  destinoJid: string | null;
+  avisoSugerido: string | null;
+}
+
+const ETAPAS_COM_PREVISAO: EtapaOficina[] = ["em-servico", "aguardando-peca"];
+
+/**
+ * Serviço (OS-lite, Feature 5): etapa do carro com aviso ao cliente em
+ * 1 clique. A etapa é ato deliberado de quem clica; o aviso abre em prévia
+ * editável e só sai ao confirmar — pela rota de envio do papel (dono
+ * /api/send, equipe /api/atendimento/enviar), que aplica a revisão de estilo
+ * e os bloqueios do canal. Inserir no composer é o caminho alternativo.
+ */
+export function SecaoOS({
+  slug,
+  dono,
+  onDraft,
+  onSalvo,
+}: {
+  slug: string;
+  dono: boolean;
+  onDraft?: (texto: string) => void;
+  onSalvo?: () => void;
+}) {
+  const rotaOS = dono ? "/api/os" : "/api/atendimento/os";
+  const [ctx, setCtx] = useState<ContextoOS | null>(null);
+  const [etapaSel, setEtapaSel] = useState<EtapaOficina | "">("");
+  const [previsao, setPrevisao] = useState("");
+  const [avisoAberto, setAvisoAberto] = useState(false);
+  const [avisoTexto, setAvisoTexto] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState("");
+
+  async function carregar() {
+    try {
+      const r = await fetch(`${rotaOS}?chave=${encodeURIComponent(slug)}&slug=${encodeURIComponent(slug)}`);
+      if (!r.ok) return;
+      const j = (await r.json()) as ContextoOS;
+      setCtx(j);
+      if (j.estado?.etapa) setEtapaSel(j.estado.etapa);
+      if (j.estado?.previsaoEm) {
+        const d = new Date(Date.parse(j.estado.previsaoEm) - 3 * 60 * 60 * 1000);
+        setPrevisao(Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 16));
+      }
+      if (j.avisoSugerido) setAvisoTexto(j.avisoSugerido);
+    } catch {
+      /* seção some em silêncio: o resto do painel segue */
+    }
+  }
+
+  useEffect(() => {
+    void carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, dono]);
+
+  async function definirEtapa(etapa: EtapaOficina) {
+    setEtapaSel(etapa);
+    setSalvando(true);
+    setErro("");
+    try {
+      const corpo: Record<string, unknown> = { chave: slug, slug, etapa };
+      if (ETAPAS_COM_PREVISAO.includes(etapa) && previsao) {
+        corpo.previsaoEm = new Date(`${previsao}:00-03:00`).toISOString();
+      }
+      const r = await fetch(rotaOS, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(corpo),
+      });
+      const j = (await r.json()) as ContextoOS & { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setCtx(j);
+      if (j.avisoSugerido) setAvisoTexto(j.avisoSugerido);
+      setAvisoAberto(true);
+      onSalvo?.();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "não salvou a etapa");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function enviarAviso() {
+    const texto = avisoTexto.trim();
+    if (!texto) return;
+    setSalvando(true);
+    setErro("");
+    try {
+      const r = dono
+        ? await fetch("/api/send", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              jid: ctx?.destinoJid ?? "",
+              slug,
+              text: texto,
+              humano: true,
+              umBalao: true,
+            }),
+          })
+        : await fetch("/api/atendimento/enviar", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ slug, texto }),
+          });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setAvisoAberto(false);
+      onSalvo?.();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "não enviou o aviso");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const etapaAtual = ctx?.estado?.etapa;
+  const mostraPrevisao = etapaSel === "em-servico" || etapaSel === "aguardando-peca";
+
+  return (
+    <div className="flex flex-col gap-2.5 px-4 py-3">
+      {/* Stepper (desktop) */}
+      <div className="hidden flex-wrap gap-1 sm:flex" role="group" aria-label="Etapa do serviço">
+        {ETAPAS_OFICINA.map((etapa) => (
+          <button
+            key={etapa}
+            type="button"
+            disabled={salvando}
+            onClick={() => void definirEtapa(etapa)}
+            aria-pressed={etapaSel === etapa}
+            className={cn(
+              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+              etapaSel === etapa
+                ? "border-accent bg-accent-soft text-accent"
+                : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
+            )}
+          >
+            {ROTULO_ETAPA_OFICINA[etapa]}
+          </button>
+        ))}
+      </div>
+      {/* Select (mobile) */}
+      <Select
+        className="sm:hidden"
+        value={etapaSel}
+        aria-label="Etapa do serviço"
+        disabled={salvando}
+        onChange={(e) => {
+          const v = e.target.value as EtapaOficina;
+          if (v) void definirEtapa(v);
+        }}
+      >
+        <option value="">Sem serviço aberto</option>
+        {ETAPAS_OFICINA.map((etapa) => (
+          <option key={etapa} value={etapa}>
+            {ROTULO_ETAPA_OFICINA[etapa]}
+          </option>
+        ))}
+      </Select>
+
+      {mostraPrevisao && (
+        <label className="flex items-center gap-2 text-[12.5px] text-fg-dim">
+          Previsão
+          <input
+            type="datetime-local"
+            value={previsao}
+            onChange={(e) => setPrevisao(e.target.value)}
+            className="min-h-[40px] rounded-control border border-line bg-surface px-2 text-[13px] text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent"
+          />
+        </label>
+      )}
+
+      {ctx?.atrasada && (
+        <p className="text-[12.5px] font-medium text-danger">
+          Previsão vencida{ctx.estado?.previsaoEm ? ` (${new Date(ctx.estado.previsaoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })})` : ""} — cliente esperando.
+        </p>
+      )}
+      {!etapaAtual && !ctx?.atrasada && (
+        <p className="text-[12.5px] text-fg-dim">Toque numa etapa para abrir o serviço deste carro.</p>
+      )}
+
+      {etapaAtual && (
+        <div>
+          <Button variant="subtle" size="sm" loading={salvando} onClick={() => setAvisoAberto((v) => !v)}>
+            Avisar cliente
+          </Button>
+        </div>
+      )}
+
+      {avisoAberto && etapaAtual && (
+        <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-2 p-2.5">
+          <label className="text-[12px] text-fg-dim" htmlFor={`aviso-os-${slug}`}>
+            Aviso ao cliente — edite se precisar
+          </label>
+          <Textarea
+            id={`aviso-os-${slug}`}
+            value={avisoTexto}
+            onChange={(e) => setAvisoTexto(e.target.value)}
+            rows={3}
+          />
+          <div className="flex flex-wrap gap-1.5">
+            <Button variant="subtle" size="sm" loading={salvando} onClick={() => void enviarAviso()}>
+              Enviar agora
+            </Button>
+            {onDraft && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  onDraft(avisoTexto.trim());
+                  setAvisoAberto(false);
+                }}
+              >
+                Inserir no composer
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setAvisoAberto(false)}>
+              Fechar
+            </Button>
+          </div>
+        </div>
+      )}
+      {erro && <p className="text-[12px] text-danger">{erro}</p>}
+    </div>
+  );
+}

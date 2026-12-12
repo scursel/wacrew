@@ -20,11 +20,11 @@ export type Comando =
   | { acao: 'senha'; login: string; senha?: string }
   | { acao: 'ativo'; login: string; ativo: boolean }
   | { acao: 'apagar'; login: string }
-  | { acao: 'dep-criar'; nome: string; descricao?: string; roundRobin?: boolean }
-  | { acao: 'dep-editar'; id: string; nome: string; descricao?: string; roundRobin?: boolean }
+  | { acao: 'dep-criar'; nome: string; descricao?: string; roundRobin?: boolean; metaPrimeiraRespostaMin?: number | null }
+  | { acao: 'dep-editar'; id: string; nome: string; descricao?: string; roundRobin?: boolean; metaPrimeiraRespostaMin?: number | null }
   | { acao: 'dep-apagar'; id: string }
   | { acao: 'dep-membros'; id: string; membros: string[] }
-  | { acao: 'nome-dono'; nome: string; assinarMensagens?: boolean };
+  | { acao: 'nome-dono'; nome: string; assinarMensagens?: boolean; csatAtivo?: boolean; csatNotaBaixaMax?: number };
 
 const SENHA_MIN = 8;
 
@@ -38,6 +38,10 @@ function senhaOuGerada(senha: string | undefined): { senha: string; gerada?: str
 }
 
 const ACOES = new Set(['criar', 'editar', 'senha', 'ativo', 'apagar', 'dep-criar', 'dep-editar', 'dep-apagar', 'dep-membros', 'nome-dono']);
+
+function metaOk(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v) && v > 0);
+}
 
 /** O corpo vem da rede: confere o formato antes de tocar em qualquer campo. */
 function validarComando(c: unknown): asserts c is Comando {
@@ -56,11 +60,17 @@ function validarComando(c: unknown): asserts c is Comando {
         return senhaOk;
       case 'ativo':
         return typeof x.ativo === 'boolean';
-      case 'dep-criar': return typeof x.nome === 'string' && (x.descricao === undefined || typeof x.descricao === 'string');
-      case 'dep-editar': return typeof x.id === 'string' && typeof x.nome === 'string' && (x.descricao === undefined || typeof x.descricao === 'string');
+      case 'dep-criar': return typeof x.nome === 'string' && (x.descricao === undefined || typeof x.descricao === 'string') && metaOk(x.metaPrimeiraRespostaMin);
+      case 'dep-editar': return typeof x.id === 'string' && typeof x.nome === 'string' && (x.descricao === undefined || typeof x.descricao === 'string') && metaOk(x.metaPrimeiraRespostaMin);
       case 'dep-apagar': return typeof x.id === 'string';
       case 'dep-membros': return typeof x.id === 'string' && Array.isArray(x.membros) && x.membros.every((s) => typeof s === 'string');
-      case 'nome-dono': return typeof x.nome === 'string' && (x.assinarMensagens === undefined || typeof x.assinarMensagens === 'boolean');
+      case 'nome-dono':
+        return (
+          typeof x.nome === 'string' &&
+          (x.assinarMensagens === undefined || typeof x.assinarMensagens === 'boolean') &&
+          (x.csatAtivo === undefined || typeof x.csatAtivo === 'boolean') &&
+          (x.csatNotaBaixaMax === undefined || typeof x.csatNotaBaixaMax === 'number')
+        );
       default:
         return true;
     }
@@ -118,6 +128,8 @@ export async function executar(
     await gravarConfigDono({
       nomeDono: c.nome,
       ...(typeof c.assinarMensagens === 'boolean' ? { assinarMensagens: c.assinarMensagens } : {}),
+      ...(typeof c.csatAtivo === 'boolean' ? { csatAtivo: c.csatAtivo } : {}),
+      ...(typeof c.csatNotaBaixaMax === 'number' ? { csatNotaBaixaMax: c.csatNotaBaixaMax } : {}),
     });
     return {};
   }
@@ -130,12 +142,16 @@ export async function executar(
         if (!d) throw new Error('departamento inexistente');
         d.nome = nome; d.descricao = (c.descricao ?? '').trim();
         if (typeof c.roundRobin === 'boolean') d.roundRobin = c.roundRobin;
+        if (c.metaPrimeiraRespostaMin !== undefined) {
+          if (c.metaPrimeiraRespostaMin === null) delete d.metaPrimeiraRespostaMin;
+          else d.metaPrimeiraRespostaMin = c.metaPrimeiraRespostaMin;
+        }
       } else {
         const base = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
         if (!base) throw new Error('nome de departamento inválido');
         let id = base; let n = 2;
         while (lista.some((d) => d.id === id)) id = `${base}-${n++}`;
-        lista.push({ id, nome, descricao: (c.descricao ?? '').trim(), membros: [], ...(c.roundRobin ? { roundRobin: true } : {}) });
+        lista.push({ id, nome, descricao: (c.descricao ?? '').trim(), membros: [], ...(c.roundRobin ? { roundRobin: true } : {}), ...(typeof c.metaPrimeiraRespostaMin === 'number' ? { metaPrimeiraRespostaMin: c.metaPrimeiraRespostaMin } : {}) });
       }
     });
     return {};
