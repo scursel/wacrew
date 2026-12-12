@@ -114,6 +114,15 @@ export function Composer({
 }) {
   const rotas = useRotas();
   const [modoNota, setModoNota] = useState(false);
+  // ≤860px o placeholder longo virava duas linhas fixas: versão curta, sem perder o atalho.
+  const [estreito, setEstreito] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 860px)");
+    const ler = () => setEstreito(mq.matches);
+    ler();
+    mq.addEventListener("change", ler);
+    return () => mq.removeEventListener("change", ler);
+  }, []);
   const draftKey = modoNota ? `wac-nota:${slug}` : `wac-draft:${slug}`;
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -683,7 +692,7 @@ if (!pedido || sending) return;
 
   return (
     <div
-      className="shrink-0 bg-bg px-7 pb-5 max-[860px]:px-3 max-[860px]:pb-3"
+      className="shrink-0 bg-bg px-7 pb-5 max-[860px]:px-3 max-[860px]:pb-2 max-[860px]:pt-2"
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) e.preventDefault();
       }}
@@ -707,8 +716,8 @@ if (!pedido || sending) return;
             : "border-line-2 bg-surface focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)]"
         }`}
       >
-        <div className="flex flex-wrap items-center gap-1 border-b border-line/70 px-2.5 py-1.5 text-[12px]">
-          <div role="radiogroup" aria-label="Modo do compositor" className="inline-flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1 border-b border-line/70 px-2.5 py-1.5 text-[12px] max-[860px]:flex-nowrap max-[860px]:px-2 max-[860px]:py-1">
+          <div role="radiogroup" aria-label="Modo do compositor" className="inline-flex min-w-0 items-center gap-1">
             <button
               type="button"
               role="radio"
@@ -717,11 +726,11 @@ if (!pedido || sending) return;
                 setModoNota(false);
                 setError(null);
               }}
-              className={`inline-flex min-h-7 items-center rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-10 ${
+              className={`inline-flex min-h-7 items-center whitespace-nowrap rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-9 max-[860px]:px-2 ${
                 !modoNota ? "bg-surface-2 text-fg" : "text-fg-faint hover:text-fg"
               }`}
             >
-              Responder ao cliente
+              Responder<span className="max-[860px]:hidden">&nbsp;ao cliente</span>
             </button>
             <button
               type="button"
@@ -733,7 +742,7 @@ if (!pedido || sending) return;
                 setEmojiOpen(false);
                 setIaMenuOpen(false);
               }}
-              className={`inline-flex min-h-7 items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-10 ${
+              className={`inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1 font-medium transition-colors max-[860px]:min-h-9 max-[860px]:px-2 ${
                 modoNota ? "bg-warn-bg text-warn ring-1 ring-warn/35" : "text-fg-faint hover:text-fg"
               }`}
             >
@@ -742,11 +751,12 @@ if (!pedido || sending) return;
             </button>
           </div>
           {modoNota && (
-            <span className="truncate text-[11.5px] text-warn max-[640px]:hidden">
+            <span className="truncate text-[11.5px] text-warn max-[860px]:hidden">
               Só a equipe vê · nunca vai pro WhatsApp
             </span>
           )}
-          {acoesBarra && <div className="ml-auto flex shrink-0 items-center gap-1.5">{acoesBarra}</div>}
+          {/* ≤860px Assumir/Resolver moram no painel de gestão (passados pelo GroupWorkspace). */}
+          {acoesBarra && <div className="ml-auto flex shrink-0 items-center gap-1.5 max-[860px]:hidden">{acoesBarra}</div>}
         </div>
         {/* Dropdown de /respostas ou @participantes */}
         {dropdownItemsCount > 0 && (
@@ -992,16 +1002,20 @@ if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteir
           rows={1}
           placeholder={
             modoNota
-              ? "Escrever nota privada para a equipe… (use @ para mencionar um colega)"
+              ? estreito
+                ? "Nota privada… (@ marca colega)"
+                : "Escrever nota privada para a equipe… (use @ para mencionar um colega)"
               : semDestino
                 ? "Ainda não há mensagem nesta conversa para responder"
-                : "Responder… (digite / para respostas, /preco para preços)"
+                : estreito
+                  ? "Responder… (/ respostas, /preco)"
+                  : "Responder… (digite / para respostas, /preco para preços)"
           }
 {...atributosDoCampo({ sending, semDestino: !modoNota && semDestino })}
-          className="block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-mute disabled:opacity-60 max-[860px]:text-[16px]"
+          className="block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-mute disabled:opacity-60 max-[860px]:min-h-[40px] max-[860px]:px-3 max-[860px]:pb-0.5 max-[860px]:pt-2 max-[860px]:text-[16px] max-[860px]:leading-[1.35]"
         />
 
-        <div className="relative flex items-center gap-0.5 px-2 pb-2 pt-1">
+        <div className="relative flex items-center gap-0.5 px-2 pb-2 pt-1 max-[860px]:px-1.5 max-[860px]:pb-1.5 max-[860px]:pt-0.5">
           {!modoNota && (
             <>
               <input

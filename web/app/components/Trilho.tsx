@@ -115,6 +115,11 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
   const naoLidas = groups.filter((g) => !g.archived && !g.muted && g.unread > 0).length;
   const fixados = groups.filter((g) => g.pinned && !g.archived).slice(0, 5);
 
+  // Na conversa aberta (/g/…) a barra inferior simplifica: 9 alvos espremidos viram 7 —
+  // Escritório e Painel continuam a um toque no menu "Mais", com os badges onde estavam.
+  const naConversa = pathname.startsWith("/g/");
+  const ocultoNaConversa = (href: string) => naConversa && (href === "/escritorio" || href === "/dashboard");
+
   return (
     <nav
       aria-label="Seções"
@@ -139,7 +144,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
             href={s.href}
             aria-current={ativa ? "page" : undefined}
             className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 max-[860px]:w-auto max-[860px]:max-w-[76px] max-[860px]:flex-1 ${
-              s.mobileOculto ? "max-[860px]:hidden " : ""
+              s.mobileOculto || ocultoNaConversa(s.href) ? "max-[860px]:hidden " : ""
             }${
               ativa
                 ? "bg-accent-soft text-fg before:scale-y-100 [&_svg]:text-accent"

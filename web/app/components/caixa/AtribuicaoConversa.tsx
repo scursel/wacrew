@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { RotasPainel } from "@/lib/rotas-painel";
@@ -24,6 +24,10 @@ export interface AtribuicaoConversaProps {
   autonomo?: boolean;
   /** Estado otimista local: quem está olhando acabou de clicar em "Assumir atendimento". */
   assumidoLocal?: boolean;
+  /** Assumir/Resolver/Reabrir: no desktop moram no compositor; no celular, dentro do painel de gestão. */
+  acoes?: ReactNode;
+  /** Conversa resolvida: entra no resumo de uma linha do celular. */
+  resolvida?: boolean;
 }
 
 const ROTA = "/api/atendimento/atribuicao";
@@ -78,11 +82,15 @@ export function AtribuicaoConversa({
   ultimoAtendimento,
   autonomo = false,
   assumidoLocal = false,
+  acoes,
+  resolvida = false,
 }: AtribuicaoConversaProps) {
   const router = useRouter();
   const rotas = useRotas();
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  /** Celular: a gestão nasce recolhida numa linha de status; o painel abre por cima do toque. */
+  const [gestaoAberta, setGestaoAberta] = useState(false);
   const [deptoLocal, setDeptoLocal] = useState(inicial.departamento ?? "");
   const [delegando, setDelegando] = useState(false);
   const [paraDelegar, setParaDelegar] = useState("");
@@ -95,6 +103,11 @@ export function AtribuicaoConversa({
   useEffect(() => {
     setDeptoLocal(inicial.departamento ?? "");
   }, [inicial.departamento]);
+
+  useEffect(() => {
+    setGestaoAberta(false);
+    setDelegando(false);
+  }, [slug]);
 
   // Ao abrir a delegação, pré-preenche o resumo da passagem (F8). Sem resposta
   // ou com falha, o campo fica vazio e editável — delegar nunca trava por isso.
@@ -148,86 +161,175 @@ export function AtribuicaoConversa({
   const livre = inicial.responsavel === null && !assumidoLocal;
   const nomeResponsavel = meu ? "você" : (inicial.responsavelNome ?? inicial.responsavel);
 
+  // O <select> já mostra o departamento atual: o chip com o mesmo nome era só ruído.
+  // Fica o selo "sugerido pela IA" quando é o caso — informação que o select não carrega.
+  const seletorDepartamento = (className?: string) =>
+    departamentos.length > 0 ? (
+      <Select
+        tamanho="sm"
+        aria-label="Trocar departamento"
+        className={className}
+        disabled={ocupado}
+        value={deptoLocal}
+        onChange={(e) => {
+          const novo = e.target.value;
+          setDeptoLocal(novo);
+          void executar({ acao: "departamento", departamento: novo || null });
+        }}
+      >
+        <option value="">Sem departamento</option>
+        {departamentos.map((d) => (
+          <option key={d.id} value={d.id}>
+            {d.nome}
+          </option>
+        ))}
+      </Select>
+    ) : null;
+
+  const seloSugerido = inicial.departamentoSugerido && inicial.departamentoNome && (
+    <span className="whitespace-nowrap text-id-ia" title="Departamento sugerido pela IA; confirme ou troque">
+      sugerido pela IA
+    </span>
+  );
+
+  const linhaResponsavel = (
+    <span className="inline-flex items-center gap-1.5">
+      <Icone nome={livre ? "clock" : "user"} tamanho={13} className="shrink-0 text-fg-faint" />
+      {livre ? (
+        <>
+          Sem responsável
+          {ultimoAtendimento?.atendente && <span className="text-fg-faint"> · último atendimento: {ultimoAtendimento.atendente}</span>}
+        </>
+      ) : (
+        <>Com {nomeResponsavel}</>
+      )}
+      {autonomo && <span className="whitespace-nowrap text-id-ia">· IA respondendo</span>}
+    </span>
+  );
+
+  const botaoSoltar = meu ? (
+    <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => void executar({ acao: "soltar" })}>
+      Soltar
+    </Button>
+  ) : null;
+
+  const botaoDelegar = equipe.length > 0 ? (
+    <Button
+      size="sm"
+      variant="ghost"
+      aria-expanded={delegando}
+      title="Delegar para outra pessoa da equipe (também desliga a IA autônoma nesta conversa)"
+      onClick={() => setDelegando((v) => !v)}
+      disabled={ocupado}
+    >
+      Delegar
+    </Button>
+  ) : null;
+
+  /** Resumo de uma linha no celular: responsável · departamento · IA · resolvida. */
+  const resumoGestao = [
+    livre ? "Sem responsável" : `Com ${nomeResponsavel}`,
+    inicial.departamentoNome ?? "sem departamento",
+    autonomo ? "IA respondendo" : null,
+    resolvida ? "resolvida" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <div className="flex flex-col gap-2 border-b border-line bg-surface px-5 py-2 text-[12.5px] text-fg-dim max-[860px]:px-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {inicial.departamentoNome ? (
-          <span
-            title={inicial.departamentoSugerido ? "Departamento sugerido pela IA; confirme ou troque" : "Departamento da conversa"}
-            className="inline-flex items-center gap-1.5 rounded-[5px] border border-line-2 px-1.5 py-[3px] text-fg"
-          >
-            {inicial.departamentoNome}
-            {inicial.departamentoSugerido && <span className="whitespace-nowrap text-id-ia">sugerido pela IA</span>}
-          </span>
-        ) : (
-          <span className="text-fg-faint">sem departamento</span>
-        )}
-        {departamentos.length > 0 && (
-          <Select
-            tamanho="sm"
-            aria-label="Trocar departamento"
-            disabled={ocupado}
-            value={deptoLocal}
-            onChange={(e) => {
-              const novo = e.target.value;
-              setDeptoLocal(novo);
-              void executar({ acao: "departamento", departamento: novo || null });
-            }}
-          >
-            <option value="">Sem departamento</option>
-            {departamentos.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.nome}
-              </option>
-            ))}
-          </Select>
-        )}
-
-        <span className="inline-flex items-center gap-1.5">
-          <Icone nome={livre ? "clock" : "user"} tamanho={13} className="text-fg-faint" />
-          {livre ? (
-            <>
-              Sem responsável
-              {ultimoAtendimento?.atendente && <span className="text-fg-faint"> · último atendimento: {ultimoAtendimento.atendente}</span>}
-            </>
-          ) : (
-            <>Com {nomeResponsavel}</>
-          )}
-          {autonomo && <span className="whitespace-nowrap text-id-ia">· IA respondendo</span>}
-        </span>
-
+    <div className="flex min-h-0 min-w-0 flex-col gap-2 border-b border-line bg-surface px-5 py-2 text-[12.5px] text-fg-dim max-[860px]:max-h-[calc(100dvh-14rem)] max-[860px]:gap-0 max-[860px]:overflow-y-auto max-[860px]:overscroll-y-contain max-[860px]:px-3 max-[860px]:py-0">
+      {/* Desktop: a linha completa de gestão, como sempre foi. Sem seletor (nenhum
+          departamento configurado), o nome atual continua visível em texto.
+          No celular, esta raiz rola por dentro quando a altura encolhe (teclado aberto):
+          max-h em dvh descontando cabeçalho, trilho e compositor. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 max-[860px]:hidden">
+        {seletorDepartamento() ??
+          (inicial.departamentoNome && (
+            <span title="Departamento da conversa" className="max-w-56 truncate">
+              {inicial.departamentoNome}
+            </span>
+          ))}
+        {seloSugerido}
+        {linhaResponsavel}
         <SeloPresencaConversa slug={slug} />
-
         <div className="ml-auto flex items-center gap-1.5">
-          {meu && (
-            <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => void executar({ acao: "soltar" })}>
-              Soltar
-            </Button>
-          )}
-          {equipe.length > 0 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={delegando}
-              title="Delegar para outra pessoa da equipe (também desliga a IA autônoma nesta conversa)"
-              onClick={() => setDelegando((v) => !v)}
-              disabled={ocupado}
-            >
-              Delegar
-            </Button>
-          )}
+          {botaoSoltar}
+          {botaoDelegar}
         </div>
       </div>
+
+      {/* Celular: uma linha de status que expande a gestão (departamento, responsável,
+          assumir/resolver, soltar, delegar) sem roubar a altura do histórico. */}
+      <button
+        type="button"
+        aria-expanded={gestaoAberta}
+        aria-label={
+          gestaoAberta
+            ? "Gestão da conversa. Recolher"
+            : `Gestão da conversa: ${resumoGestao}. Expandir para departamento, responsável e ações`
+        }
+        onClick={() => setGestaoAberta((v) => !v)}
+        className="flex min-h-10 w-full shrink-0 items-center gap-2 text-left min-[861px]:hidden"
+      >
+        <Icone nome={livre ? "clock" : "user"} tamanho={13} className="shrink-0 text-fg-faint" />
+        {/* Fechado: o resumo. Aberto: título simples — o painel abaixo já mostra os mesmos dados. */}
+        <span title={gestaoAberta ? undefined : resumoGestao} className="min-w-0 flex-1 truncate">
+          {gestaoAberta ? "Gestão da conversa" : resumoGestao}
+        </span>
+        <Icone
+          nome="chev-d"
+          tamanho={14}
+          className={cn("shrink-0 text-fg-faint transition-transform motion-reduce:transition-none", gestaoAberta && "rotate-180")}
+        />
+      </button>
+      {gestaoAberta && (
+        <div className="flex shrink-0 flex-col gap-2 pb-2.5 min-[861px]:hidden">
+          <div className="flex items-center gap-2">
+            {seletorDepartamento("min-w-0 flex-1") ?? (
+              <span title={inicial.departamentoNome ?? undefined} className="min-w-0 flex-1 truncate text-fg-faint">
+                {inicial.departamentoNome ?? "sem departamento"}
+              </span>
+            )}
+            {seloSugerido}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {linhaResponsavel}
+            <SeloPresencaConversa slug={slug} />
+          </div>
+          {(acoes || botaoSoltar || botaoDelegar) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {acoes}
+              {botaoSoltar}
+              {botaoDelegar}
+            </div>
+          )}
+        </div>
+      )}
 
       {delegando && (
         <div
           onKeyDown={(e) => {
             if (e.key === "Escape") setDelegando(false);
           }}
-          className={cn("flex flex-col gap-2 rounded-control border border-line-2 bg-surface-2 p-2")}
+          className={cn(
+            // Altura natural (shrink-0): quem rola em altura curta é a raiz da gestão no
+            // celular (max-h em dvh + overflow-y-auto acima) — assim o formulário inteiro
+            // desliza numa área utilizável, sem virar uma faixa fina cortando os campos.
+            "flex shrink-0 flex-col gap-2 rounded-control border border-line-2 bg-surface-2 p-2 max-[860px]:mb-2.5",
+            // No celular o formulário mora dentro do painel de gestão: recolhido, some junto.
+            !gestaoAberta && "max-[860px]:hidden",
+          )}
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <Select tamanho="sm" aria-label="Delegar para" value={paraDelegar} onChange={(e) => setParaDelegar(e.target.value)}>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Select
+              tamanho="sm"
+              aria-label="Delegar para"
+              title={equipe.find((p) => p.id === paraDelegar)?.nome ?? "Escolha a pessoa"}
+              // max-w-full/min-w-0: nem a opção mais longa (pessoa ou departamento) estoura a linha.
+              className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
+              value={paraDelegar}
+              onChange={(e) => setParaDelegar(e.target.value)}
+            >
               <option value="">Escolha a pessoa</option>
               {equipe.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -236,8 +338,17 @@ export function AtribuicaoConversa({
               ))}
             </Select>
             {departamentos.length > 0 && (
-              <Select tamanho="sm" aria-label="Departamento na delegação" value={deptoDelegar} onChange={(e) => setDeptoDelegar(e.target.value)}>
-                <option value="">Manter o departamento</option>
+              <Select
+                tamanho="sm"
+                aria-label="Departamento na delegação"
+                title={departamentos.find((d) => d.id === deptoDelegar)?.nome ?? "Manter departamento atual"}
+                className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
+                value={deptoDelegar}
+                onChange={(e) => setDeptoDelegar(e.target.value)}
+              >
+                {/* Destino, não o atual: o texto curto distingue este seletor do de cima
+                    (que mostra o nome vigente) sem repetir o departamento ativo. */}
+                <option value="">Manter departamento atual</option>
                 {departamentos.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.nome}
@@ -251,6 +362,7 @@ export function AtribuicaoConversa({
               </Button>
             ) : (
               <BotaoConfirmar
+                className="max-w-full"
                 disabled={!paraDelegar || ocupado}
                 perigo={false}
                 pergunta={MSG_DELEGAR_SEM_RESUMO}
@@ -275,7 +387,7 @@ export function AtribuicaoConversa({
                 setResumoDelegar(e.target.value);
               }}
               placeholder="Ex.: Cliente quer pneu 205/55; pendente: passar o preço com a montagem…"
-              className="min-h-[64px] w-full rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+              className="min-h-[64px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
             />
           </div>
           <input
@@ -284,13 +396,13 @@ export function AtribuicaoConversa({
             value={motivoDelegar}
             onChange={(e) => setMotivoDelegar(e.target.value)}
             placeholder="Motivo (opcional) — ex.: precisa de pneu, só Oficina…"
-            className="min-h-[40px] w-full rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none sm:min-h-0"
+            className="min-h-[40px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none sm:min-h-0"
           />
         </div>
       )}
 
       {erro && (
-        <span role="alert" className="text-danger">
+        <span role="alert" className="shrink-0 text-danger max-[860px]:pb-2">
           {erro}
         </span>
       )}

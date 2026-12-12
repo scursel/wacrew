@@ -100,6 +100,9 @@ export function MenuConta({
           <Link href="/agenda" role="menuitem" className={ITEM} onClick={onFechar}>
             Agenda
           </Link>
+          <Link href="/dashboard" role="menuitem" className={ITEM} onClick={onFechar}>
+            Painel
+          </Link>
         </>
       )}
       {LINKS.map((l) => (

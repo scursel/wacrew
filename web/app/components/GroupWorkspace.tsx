@@ -366,7 +366,8 @@ export function GroupWorkspace({
         </span>
       )}
       {dono && (
-        <div ref={snoozeRef} className="relative">
+        // ≤1020px o menu "Mais ações" já traz o adiamento: o relógio duplicado só roubava largura do nome.
+        <div ref={snoozeRef} className="relative max-[1020px]:hidden">
           <IconButton
             size="sm"
             aria-expanded={snoozeAberto}
@@ -580,16 +581,6 @@ export function GroupWorkspace({
             </button>
           </div>
         )}
-        <AtribuicaoConversa
-          slug={slug}
-          eu={atribuicao.eu}
-          inicial={atribuicao.inicial}
-          departamentos={atribuicao.departamentos}
-          equipe={atribuicao.equipe}
-          ultimoAtendimento={ultimoAtendimento}
-          autonomo={autonomo}
-          assumidoLocal={assumidoLocal}
-        />
         <Timeline
           slug={slug}
           jidReserva={jidReserva}
@@ -609,6 +600,22 @@ export function GroupWorkspace({
           acoesComposer={acoesComposer}
           linhaInfo={linhaInfo}
           cabecalho={{ avatarPath: painel.avatarPath, tipo: painel.tipo, pessoas: painel.pessoas.length, acoes }}
+          gestao={
+            <AtribuicaoConversa
+              slug={slug}
+              eu={atribuicao.eu}
+              inicial={atribuicao.inicial}
+              departamentos={atribuicao.departamentos}
+              equipe={atribuicao.equipe}
+              ultimoAtendimento={ultimoAtendimento}
+              autonomo={autonomo}
+              assumidoLocal={assumidoLocal}
+              resolvida={verde}
+              // No celular, Assumir/Resolver/Reabrir moram no painel de gestão expansível
+              // (a cópia do compositor fica só no desktop, para a barra dele não virar 2 linhas).
+              acoes={<div className="flex flex-wrap items-center gap-1.5 min-[861px]:hidden">{acoesComposer}</div>}
+            />
+          }
         />
       </section>
       <PainelCliente

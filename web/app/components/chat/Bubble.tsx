@@ -36,11 +36,18 @@ const ICONE_AUTORIA: Partial<Record<Autoria["id"], "phone" | "monitor" | "spark"
   meta: "spark",
 };
 
-/** Barra de ações no hover do balão: reações, responder, copiar, editar, apagar e encaminhar. */
+/**
+ * Barra de ações no hover do balão: reações, responder, copiar, editar, apagar e encaminhar.
+ * No toque não há hover: o botão "⋯" mora no fluxo, ao lado do balão (renderizado pelo
+ * `Bubble`), e esta barra abre por ele — compartilhando o estado pelos props abaixo.
+ */
 function MessageActions({
   slug,
   m,
   mine,
+  toqueAberto,
+  aoAbrirToque,
+  aoFecharToque,
   onReply,
   onStartEdit,
   onAskDelete,
@@ -49,6 +56,9 @@ function MessageActions({
   slug: string;
   m: MessageView;
   mine: boolean;
+  toqueAberto: boolean;
+  aoAbrirToque: () => void;
+  aoFecharToque: () => void;
   onReply?: (m: MessageView) => void;
   onStartEdit?: () => void;
   onAskDelete?: () => void;
@@ -57,8 +67,6 @@ function MessageActions({
   const rotas = useRotas();
   const [copia, setCopia] = useState<ResultadoCopia | null>(null);
   const [erroReacao, setErroReacao] = useState(false);
-  // No toque não há hover: um botão "⋯" sempre visível em ≤860px abre a barra.
-  const [abertoToque, setAbertoToque] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timerReacao = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -91,7 +99,7 @@ function MessageActions({
     } catch {
       // Falha nunca silenciosa: o aviso fica na barra até o usuário tocar de novo.
       setErroReacao(true);
-      setAbertoToque(true);
+      aoAbrirToque();
       if (timerReacao.current) clearTimeout(timerReacao.current);
       timerReacao.current = setTimeout(() => setErroReacao(false), 4000);
     }
@@ -99,42 +107,26 @@ function MessageActions({
 
   const botaoAcao =
     "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[860px]:ml-0 max-[860px]:h-10 max-[860px]:w-10";
-  const visivel = Boolean(copia || erroReacao || abertoToque);
+  const visivel = Boolean(copia || erroReacao || toqueAberto);
 
   function fecharToque() {
-    setAbertoToque(false);
+    aoFecharToque();
     setErroReacao(false);
   }
 
   return (
     <>
-      {!abertoToque && (
-        <button
-          type="button"
-          onClick={() => setAbertoToque(true)}
-          aria-expanded={false}
-          aria-label="Ações da mensagem"
-          title="Ações da mensagem"
-          className={cn(
-            // No toque o ⋯ mora AO LADO da bolha (40px, fora do texto e do horário);
-            // o espaço dele vem do teto de largura mobile do invólucro em `Bubble`.
-            "absolute top-0 z-10 grid h-10 w-10 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden",
-            mine ? "-left-11" : "-right-11",
-          )}
-        >
-          <span aria-hidden className="text-[15px] leading-none">
-            ⋯
-          </span>
-        </button>
-      )}
       <div
         className={cn(
           "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-[860px]:-top-4",
           mine ? "left-2" : "right-2",
+          // No toque a barra abre dentro da largura do balão (quebra em duas linhas se
+          // precisar): nunca vaza para fora da tela nem cria rolagem horizontal.
+          "max-[860px]:left-0 max-[860px]:right-0 max-[860px]:flex-wrap max-[860px]:justify-center max-[860px]:rounded-[14px]",
           // Com feedback de cópia ou de erro, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
           visivel && "opacity-100",
           // Fechada no toque: sem ponteiro, para não interceptar o toque na bolha.
-          !abertoToque && "max-[860px]:pointer-events-none",
+          !toqueAberto && "max-[860px]:pointer-events-none",
         )}
       >
         {!m.deleted &&
@@ -227,7 +219,7 @@ function MessageActions({
             Não foi possível reagir. Tente de novo.
           </span>
         )}
-        {abertoToque && (
+        {toqueAberto && (
           <button
             type="button"
             onClick={fecharToque}
@@ -537,6 +529,8 @@ export function Bubble({
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [confirmandoDelete, setConfirmandoDelete] = useState(false);
   const [deletando, setDeletando] = useState(false);
+  // Barra de ações aberta pelo toque (o ⋯ mora no fluxo, ao lado do balão — ver `gatilhoAcoes`).
+  const [acoesToque, setAcoesToque] = useState(false);
 
   async function salvarEdicao() {
     const limpo = textoEdit.trim();
@@ -618,6 +612,9 @@ export function Bubble({
         slug={slug}
         m={m}
         mine={mine}
+        toqueAberto={acoesToque}
+        aoAbrirToque={() => setAcoesToque(true)}
+        aoFecharToque={() => setAcoesToque(false)}
         onReply={onReply}
         onForward={onForward}
         onStartEdit={() => {
@@ -720,32 +717,57 @@ export function Bubble({
     </div>
   );
 
-  // No mobile (≤860px) o teto da bolha reserva 48px para o ⋯ de 40px morar fora
-  // dela, ao lado: mensagem curta ou longa, recebida ou enviada, nunca fica sob o
-  // botão nem sob o horário, e as reações embaixo seguem livres.
+  // No toque o ⋯ mora NO FLUXO, ao lado do balão (40px + 4px de respiro): ele nunca fica
+  // sobre texto, mídia ou horário — o espaço dele vem do teto de largura mobile do invólucro
+  // e, por estar no fluxo, nada vaza para fora criando rolagem horizontal. No desktop o
+  // botão some (display:none) e a barra volta a ser a do hover em cima do balão.
+  const gatilhoAcoes = (
+    <button
+      type="button"
+      onClick={() => setAcoesToque(true)}
+      aria-expanded={acoesToque}
+      aria-label="Ações da mensagem"
+      title="Ações da mensagem"
+      className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden"
+    >
+      <span aria-hidden className="text-[15px] leading-none">
+        ⋯
+      </span>
+    </button>
+  );
+
   if (mine) {
     return (
-      <div className={cn("flex max-w-[76%] flex-col items-end self-end max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+      <div className={cn("flex max-w-[76%] flex-col items-end self-end max-[860px]:max-w-[calc(100%-44px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
         {!continua && <QuemEscreveu m={m} mine autoria={autoria} entrega={entrega} contacts={contacts} />}
-        {corpo}
+        <div className="flex min-w-0 max-w-full items-start gap-1">
+          {gatilhoAcoes}
+          {corpo}
+        </div>
         {rodape}
       </div>
     );
   }
   if (direta) {
     return (
-      <div className={cn("flex max-w-[76%] flex-col items-start self-start max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
-        {corpo}
+      <div className={cn("flex max-w-[76%] flex-col items-start self-start max-[860px]:max-w-[calc(100%-44px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+        <div className="flex min-w-0 max-w-full items-start gap-1">
+          {corpo}
+          {gatilhoAcoes}
+        </div>
         {rodape}
       </div>
     );
   }
   return (
-    <div className={cn("flex max-w-[76%] items-start gap-2.5 self-start max-[860px]:max-w-[calc(100%-48px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
+    <div className={cn("flex max-w-[76%] items-start gap-2.5 self-start max-[860px]:max-w-[calc(100%-82px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
       {continua ? <span className="w-7 shrink-0" aria-hidden /> : <Avatar nome={m.senderName} tipo="dm" tamanho="sm" className="mt-px" />}
-      <div className="flex min-w-0 flex-col items-start">
+      <div className="flex min-w-0 flex-1 flex-col items-start">
         {!continua && <QuemEscreveu m={m} mine={false} autoria={null} contacts={contacts} />}
-        {corpo}
+        <div className="flex min-w-0 max-w-full items-start gap-1">
+          {corpo}
+          {gatilhoAcoes}
+        </div>
         {rodape}
       </div>
     </div>

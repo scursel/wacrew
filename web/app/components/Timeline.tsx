@@ -183,6 +183,7 @@ export function Timeline({
   variaveisResposta,
   acoesComposer,
   linhaInfo,
+  gestao,
 }: {
   slug: string;
   groupName: string;
@@ -211,6 +212,8 @@ export function Timeline({
   acoesComposer?: ReactNode;
   /** Linha da conversa quando a instalação tem >1 (selo no cabeçalho + composer travado). */
   linhaInfo?: { id: string; rotulo: string; cor?: string | null; ultimos4?: string } | null;
+  /** Gestão da conversa (responsável/departamento): logo abaixo do cabeçalho, nunca acima da identidade. */
+  gestao?: ReactNode;
 }) {
   const [messages, setMessages] = useState<MessageView[]>(initial);
   const [ultimoAtendimento, setUltimoAtendimento] = useState(ultimoAtendimentoInicial);
@@ -836,7 +839,7 @@ export function Timeline({
 
   return (
     <>
-      <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:gap-2 max-[860px]:px-3">
+      <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:min-h-[52px] max-[860px]:gap-1.5 max-[860px]:px-3 max-[420px]:px-2">
         <IconButton
           title="Voltar para a fila"
           aria-label="Voltar para a fila"
@@ -851,17 +854,23 @@ export function Timeline({
           fotoUrl={cabecalho.avatarPath ? rotas.midia(cabecalho.avatarPath) : null}
           tamanho="md"
           ampliavel
+          className="max-[860px]:h-7 max-[860px]:w-7"
         />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em] text-fg">{groupName}</h2>
+            <h2 title={groupName} className="truncate text-[16px] font-semibold leading-tight tracking-[-0.01em] text-fg">
+              {groupName}
+            </h2>
             {linhaInfo && <SeloLinha rotulo={linhaInfo.rotulo} cor={linhaInfo.cor} className="max-[560px]:hidden" />}
           </div>
           <div className="truncate text-[12.5px] text-fg-faint">
-            {cabecalho.tipo === "dm"
-              ? "conversa direta"
-              : `grupo · ${cabecalho.pessoas} ${cabecalho.pessoas === 1 ? "pessoa" : "pessoas"}`}
-            {" · "}
+            {/* No celular o prefixo some: sobra largura para o nome e para a presença/contagem. */}
+            <span className="max-[860px]:hidden">
+              {cabecalho.tipo === "dm"
+                ? "conversa direta"
+                : `grupo · ${cabecalho.pessoas} ${cabecalho.pessoas === 1 ? "pessoa" : "pessoas"}`}
+              {" · "}
+            </span>
             <PresenceLine
               slug={slug}
               nomeDe={nomeDe}
@@ -898,6 +907,8 @@ export function Timeline({
         )}
         {cabecalho.acoes}
       </header>
+
+      {gestao}
 
       {buscaAberta && (
         <div className="shrink-0 border-b border-line bg-surface px-5 py-2.5 max-[860px]:px-3">
@@ -972,7 +983,7 @@ export function Timeline({
           onTouchMove={marcarGesto}
           onKeyDown={marcarGesto}
           onPointerDown={marcarGesto}
-          className="min-h-0 flex-1 overflow-y-auto bg-bg px-7 pb-7 pt-2 [overflow-anchor:none] max-[860px]:px-4 max-[860px]:pb-5 max-[860px]:pt-1"
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-clip bg-bg px-7 pb-7 pt-2 [overflow-anchor:none] max-[860px]:px-4 max-[860px]:pb-5 max-[860px]:pt-1"
         >
           <div ref={conteudoRef} className="mx-auto flex max-w-[720px] flex-col">
             {hasMore && mediaFilter === "all" && shown.length > 0 && (
