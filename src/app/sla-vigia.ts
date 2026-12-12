@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, open, readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { chaveDaConversa } from '../config/env.js';
-import { lerExpediente, minutosUteisEntre, type ExpedienteConfig } from '../humano/expediente.js';
+import { type ExpedienteConfig, lerExpediente, minutosUteisEntre } from '../humano/expediente.js';
 import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 import { ehNomeLegivel, formatarFone } from './radar-core.js';
@@ -79,7 +79,9 @@ export class SlaVigia {
     return this.deps.departamentosFile ?? join(this.raizPainel, '.equipe', 'departamentos.json');
   }
   private dispFile(): string {
-    return this.deps.disponibilidadeFile ?? join(this.raizPainel, '.equipe', 'disponibilidade.json');
+    return (
+      this.deps.disponibilidadeFile ?? join(this.raizPainel, '.equipe', 'disponibilidade.json')
+    );
   }
   private notifFile(): string {
     return this.deps.notificacoesFile ?? join(this.raizPainel, '.equipe', 'notificacoes.jsonl');
@@ -112,14 +114,13 @@ export class SlaVigia {
 
   async tickNow(motivo: 'auto' | 'manual'): Promise<SlaVigiaResumo> {
     const agora = this.deps.agora?.() ?? Date.now();
-    const expediente: ExpedienteConfig =
-      (await lerExpediente(this.deps.dataDir)) ?? {
-        ativo: false,
-        timezone: 'America/Sao_Paulo',
-        dias: {},
-        recado_dentro: '',
-        recado_fora: '',
-      };
+    const expediente: ExpedienteConfig = (await lerExpediente(this.deps.dataDir)) ?? {
+      ativo: false,
+      timezone: 'America/Sao_Paulo',
+      dias: {},
+      recado_dentro: '',
+      recado_fora: '',
+    };
     const deptos = await this.lerDepartamentos();
     const atribuicoes = await this.lerMapa<AtribuicaoMin>(this.atribFile());
     const triage = await this.lerMapa<Record<string, unknown>>(this.triageFile());
@@ -144,7 +145,9 @@ export class SlaVigia {
       if (!espera) continue;
       if (this.bloqueadoPelaTriagem(triage, chave, slug, espera.waitingSinceMs, agora)) continue;
       const atrib = atribuicoes[chave] ?? atribuicoes[slug];
-      const dept = atrib?.departamento ? deptos.find((d) => d.id === atrib.departamento) : undefined;
+      const dept = atrib?.departamento
+        ? deptos.find((d) => d.id === atrib.departamento)
+        : undefined;
       const meta = dept?.metaPrimeiraRespostaMin;
       if (!dept || meta === undefined || !(meta > 0)) continue;
 
@@ -158,7 +161,15 @@ export class SlaVigia {
       if (pct >= 80 && !atual.a80Em) {
         const para = this.destinatario(atrib, dept, disponibilidade);
         if (para) {
-          await this.notificar(para, slug, espera.nome, minutos, meta, dept.nome, pct >= 100 ? 'estourada' : 'alerta80');
+          await this.notificar(
+            para,
+            slug,
+            espera.nome,
+            minutos,
+            meta,
+            dept.nome,
+            pct >= 100 ? 'estourada' : 'alerta80',
+          );
           atual.a80Em = new Date(agora).toISOString();
           alertas++;
         }
@@ -211,7 +222,10 @@ export class SlaVigia {
     dept: DepartamentoMin,
     disponibilidade: Record<string, string>,
   ): string | null {
-    const dono = this.deps.donoLogin !== undefined ? this.deps.donoLogin : process.env.PANEL_USER?.trim() || null;
+    const dono =
+      this.deps.donoLogin !== undefined
+        ? this.deps.donoLogin
+        : process.env.PANEL_USER?.trim() || null;
     if (atrib?.responsavel && atrib.responsavel !== '@dono') return atrib.responsavel;
     for (const membro of dept.membros) {
       const login = membro === '@dono' ? dono : membro;
@@ -258,9 +272,11 @@ export class SlaVigia {
    * mensagem da própria conta no rabo do jsonl. Sem recebida depois da
    * última nossa (ou sem arquivo), null — já respondido/nada a cobrar.
    */
-  private async esperaDaConversa(slug: string): Promise<{ waitingSinceMs: number; nome: string } | null> {
+  private async esperaDaConversa(
+    slug: string,
+  ): Promise<{ waitingSinceMs: number; nome: string } | null> {
     const path = join(this.deps.dataDir, slug, 'messages.jsonl');
-    let registros: Array<{ fromMe: boolean; ts: number; nome: string }> = [];
+    const registros: Array<{ fromMe: boolean; ts: number; nome: string }> = [];
     try {
       const { size } = await stat(path);
       if (size === 0) return null;
@@ -287,7 +303,11 @@ export class SlaVigia {
           if (m.type === 'call' || !m.timestamp) continue;
           const ts = Date.parse(m.timestamp);
           if (Number.isNaN(ts)) continue;
-          const nome = ehNomeLegivel(m.group) ? (m.group ?? '') : ehNomeLegivel(m.senderName) ? (m.senderName ?? '') : '';
+          const nome = ehNomeLegivel(m.group)
+            ? (m.group ?? '')
+            : ehNomeLegivel(m.senderName)
+              ? (m.senderName ?? '')
+              : '';
           registros.push({ fromMe: Boolean(m.fromMe), ts, nome });
         } catch {
           // linha cortada pelo recorte do tail
@@ -305,7 +325,9 @@ export class SlaVigia {
     if (!primeiraRecebida) return null;
     let nome = registros.find((r) => r.nome)?.nome ?? '';
     if (!nome) {
-      nome = /^dm-\d+$/.test(slug) ? formatarFone(this.deps.phoneOf?.(slug.slice(3)) ?? slug.slice(3)) : slug;
+      nome = /^dm-\d+$/.test(slug)
+        ? formatarFone(this.deps.phoneOf?.(slug.slice(3)) ?? slug.slice(3))
+        : slug;
     }
     return { waitingSinceMs: primeiraRecebida.ts, nome };
   }
@@ -313,7 +335,9 @@ export class SlaVigia {
   private async lerMapa<T>(path: string): Promise<Record<string, T>> {
     try {
       const raw = JSON.parse(await readFile(path, 'utf8')) as unknown;
-      return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, T>) : {};
+      return raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, T>)
+        : {};
     } catch {
       return {};
     }

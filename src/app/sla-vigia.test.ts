@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -54,7 +54,13 @@ beforeEach(async () => {
   await writeFile(
     join(painelDir, '.equipe', 'departamentos.json'),
     JSON.stringify([
-      { id: 'oficina', nome: 'Oficina', descricao: '', membros: ['ana'], metaPrimeiraRespostaMin: 100 },
+      {
+        id: 'oficina',
+        nome: 'Oficina',
+        descricao: '',
+        membros: ['ana'],
+        metaPrimeiraRespostaMin: 100,
+      },
       { id: 'vendas', nome: 'Vendas', descricao: '', membros: ['bia'] },
     ]),
   );
@@ -115,7 +121,9 @@ describe('SlaVigia', () => {
   it('conversa adiada não alerta mesmo estourada', async () => {
     await writeFile(
       join(painelDir, '.triage.json'),
-      JSON.stringify({ snoozedUntil: { oficina: new Date(SEG08_BRT + 300 * 60_000).toISOString() } }),
+      JSON.stringify({
+        snoozedUntil: { oficina: new Date(SEG08_BRT + 300 * 60_000).toISOString() },
+      }),
     );
     agoraMs = SEG08_BRT + 200 * 60_000;
     expect(await vigia().tickNow('manual')).toMatchObject({ alertas: 0 });
