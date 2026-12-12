@@ -2,9 +2,8 @@ import { NextResponse } from 'next/server';
 import { slugValido } from '@/lib/api-v1';
 import { slugsIrmaosDeDm } from '@/lib/dm-irmaos';
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from '@/lib/equipe/acesso';
-import { DONO, lerAtribuicoes, lerHistoricoAtribuicoes, registrar, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
+import { atribuirRoundRobinSeLivre, DONO, lerHistoricoAtribuicoes, registrarComResultado, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
 import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
-import { escolherProximoRoundRobin } from '@/lib/equipe/disponibilidade';
 import { contatosDeIdentidade, slugsExistentes } from '@/lib/equipe/identidade';
 import { notificarAgente } from '@/lib/equipe/notificacoes-internas';
 import { canonicoGlobal, quemAtendeDoPedido } from '@/lib/equipe/quem';
@@ -67,6 +66,9 @@ export async function POST(req: Request) {
       case 'reabrir': {
         const contatos = await contatosDeIdentidade();
         for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, '');
+        // O histórico da conversa mostra quem reabriu — e o `resolvidoEm` sai junto,
+        // para a IA não tratar a reabertura manual como atendimento novo.
+        await registrarComResultado((await canonicoGlobal())(slug), { tipo: 'reabrir', por: quem.id });
         return NextResponse.json({ ok: true });
       }
       case 'assumir':
@@ -96,13 +98,30 @@ export async function POST(req: Request) {
       const contatos = await contatosDeIdentidade();
       const agora = new Date().toISOString();
       for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, agora);
-    } else if (acao === 'assumir' || acao === 'delegar') {
+    }
+    // Primeiro a atribuição (operação serializada): só os efeitos abaixo de um "assumir"
+    // que de fato aplicou. Ocupado por outra pessoa, quem clicou recebe 409 — sem desligar
+    // o autônomo da IA, sem webhook de atribuição para o responsável antigo.
+    const resultado = await registrarComResultado(canonico, evento);
+    let atribuicao = resultado.atribuicao;
+    if (acao === 'assumir' && resultado.conflito) {
+      // O aviso ao cliente usa o nome de exibição do responsável, não o login.
+      const responsavel = atribuicao.responsavel ?? '';
+      const nomeResponsavel =
+        responsavel === DONO
+          ? await lerNomeDono().catch(() => responsavel)
+          : ((await acharUsuario(responsavel).catch(() => null))?.nome ?? responsavel);
+      return NextResponse.json(
+        { ok: false, aplicou: false, error: `Esta conversa já está com ${nomeResponsavel}.`, atribuicao },
+        { status: 409 },
+      );
+    }
+    if (resultado.aplicou && (acao === 'assumir' || acao === 'delegar')) {
       // Quem assume ou delega o atendimento assume no lugar da IA: desliga o modo autônomo no chat (e irmãos de DM).
       const contatos = await contatosDeIdentidade();
       for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setAutonomo(irmao, false);
     }
-    let atribuicao = await registrar(canonico, evento);
-    if (acao === 'delegar' && typeof para === 'string') {
+    if (acao === 'delegar' && resultado.aplicou && typeof para === 'string') {
       if (notaLimpa) {
         await adicionarNotaInterna(slug, { autor: quem.id, autorNome: quem.nome, texto: `[Delegação] ${notaLimpa}` }).catch(() => {});
       }
@@ -118,30 +137,29 @@ export async function POST(req: Request) {
       }
     }
     if (acao === 'departamento' && depObj?.roundRobin && !atribuicao.responsavel) {
-      const atual = (await lerAtribuicoes())[canonico];
-      if (!atual?.responsavel) {
-        const escolhido = await escolherProximoRoundRobin(depObj.id, depObj.membros);
-        if (escolhido) {
-          atribuicao = await registrar(canonico, { tipo: 'delegar', por: quem.id, para: escolhido });
-          await notificarAgente({
-            para: escolhido,
-            tipo: 'delegacao',
-            slug,
-            de: quem.id,
-            deNome: quem.nome,
-            texto: `Conversa atribuída via round-robin (${depObj.nome})`,
-          }).catch(() => {});
-        }
+      // Checagem + delegação na mesma operação serializada (atribuirRoundRobinSeLivre):
+      // quem assumiu entre a troca de departamento e esta chamada não perde a conversa.
+      const rr = await atribuirRoundRobinSeLivre(canonico, quem.id, depObj.id, depObj.membros);
+      if (rr.aplicou && rr.escolhido) {
+        atribuicao = rr.atribuicao;
+        await notificarAgente({
+          para: rr.escolhido,
+          tipo: 'delegacao',
+          slug,
+          de: quem.id,
+          deNome: quem.nome,
+          texto: `Conversa atribuída via round-robin (${depObj.nome})`,
+        }).catch(() => {});
       }
     }
-    if (acao === 'resolver') {
+    if (acao === 'resolver' && resultado.aplicou) {
       void dispararWebhook('conversation.resolved', {
         slug,
         canonico,
         por: quem.id,
         porNome: quem.nome,
       }).catch(() => {});
-    } else if (acao === 'assumir' || acao === 'delegar') {
+    } else if (resultado.aplicou && (acao === 'assumir' || acao === 'delegar')) {
       void dispararWebhook('conversation.assigned', {
         slug,
         canonico,
@@ -152,7 +170,7 @@ export async function POST(req: Request) {
         departamento: atribuicao.departamento,
       }).catch(() => {});
     }
-    return NextResponse.json({ ok: true, atribuicao });
+    return NextResponse.json({ ok: true, aplicou: resultado.aplicou, atribuicao });
   } catch (e) {
     return respostaDeErro(e);
   }

@@ -134,6 +134,7 @@ export function PainelCliente({
   const [abertas, setAbertas] = useState(ABERTAS_PADRAO);
   const [copilotoAtivo, setCopilotoAtivo] = useState(Boolean(dono?.copiloto));
   const [salvandoCopiloto, setSalvandoCopiloto] = useState(false);
+  const [erroCopiloto, setErroCopiloto] = useState<string | null>(null);
   useEffect(() => {
     setCopilotoAtivo(Boolean(dono?.copiloto));
   }, [dados.slug, dono?.copiloto]);
@@ -142,16 +143,19 @@ export function PainelCliente({
     const anterior = copilotoAtivo;
     setCopilotoAtivo(proximo);
     setSalvandoCopiloto(true);
+    setErroCopiloto(null);
     try {
       const res = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "copilot", slug: dados.slug, value: proximo }),
       });
-      if (!res.ok) throw new Error("falha");
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(d.error ?? "Não foi possível atualizar o copiloto. Tente de novo.");
       onSalvo?.();
-    } catch {
+    } catch (e) {
       setCopilotoAtivo(anterior);
+      setErroCopiloto(e instanceof Error && e.message ? e.message : "Não foi possível atualizar o copiloto. Tente de novo.");
     } finally {
       setSalvandoCopiloto(false);
     }
@@ -327,6 +331,11 @@ export function PainelCliente({
                 aria-label="Ativar Copiloto IA nesta conversa"
               />
             </div>
+            {erroCopiloto && (
+              <p role="alert" className="mt-1.5 text-[12px] text-danger">
+                {erroCopiloto}
+              </p>
+            )}
           </>
         )}
       </Secao>
@@ -485,20 +494,29 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const [veiculo, setVeiculo] = useState("");
   const [notas, setNotas] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     fetch(`/api/contatos-crm?id=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { contato?: ContatoCrm | null } | null) => {
-        if (!alive || !d?.contato) return;
+      .then(async (r) => {
+        if (!r.ok) throw new Error("ficha indisponível");
+        return (await r.json()) as { contato?: ContatoCrm | null };
+      })
+      .then((d) => {
+        if (!alive) return;
+        setErro(null);
+        if (!d?.contato) return;
         setContato(d.contato);
         setEmail(d.contato.email ?? "");
         setEmpresa(d.contato.empresa ?? "");
         setVeiculo(d.contato.camposCustom?.veiculo ?? "");
         setNotas(d.contato.notas ?? "");
       })
-      .catch(() => {});
+      .catch(() => {
+        // Sem o aviso, o formulário abriria vazio e "Salvar" apagaria a ficha existente.
+        if (alive) setErro("Não foi possível carregar a ficha deste cliente.");
+      });
     return () => {
       alive = false;
     };
@@ -508,6 +526,7 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
     e.preventDefault();
     if (salvando) return;
     setSalvando(true);
+    setErro(null);
     try {
       const res = await fetch("/api/contatos-crm", {
         method: "POST",
@@ -522,11 +541,15 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
           camposCustom: veiculo.trim() ? { veiculo: veiculo.trim() } : {},
         }),
       });
-      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; contato?: ContatoCrm };
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; contato?: ContatoCrm };
       if (res.ok && d.contato) {
         setContato(d.contato);
         setEditando(false);
+      } else {
+        setErro(d.error ?? "Não foi possível salvar a ficha. Tente de novo.");
       }
+    } catch {
+      setErro("Não foi possível salvar a ficha. Confira a conexão e tente de novo.");
     } finally {
       setSalvando(false);
     }
@@ -547,6 +570,11 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
         <Field label="Notas do cliente" htmlFor="crm-notas">
           <Textarea id="crm-notas" rows={2} value={notas} onChange={(e) => setNotas(e.target.value)} />
         </Field>
+        {erro && (
+          <p role="alert" className="text-[12.5px] text-danger">
+            {erro}
+          </p>
+        )}
         <div className="flex justify-end gap-1.5">
           <Button type="button" size="sm" variant="ghost" onClick={() => setEditando(false)}>
             Cancelar
@@ -562,6 +590,11 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const temDados = Boolean(contato?.email || contato?.empresa || contato?.camposCustom?.veiculo || contato?.notas);
   return (
     <div>
+      {erro && (
+        <p role="alert" className="mb-2 text-[12.5px] text-danger">
+          {erro}
+        </p>
+      )}
       {temDados ? (
         <Pares
           itens={[

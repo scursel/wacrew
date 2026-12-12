@@ -8,17 +8,23 @@ vi.mock('./acesso', async () => {
 vi.mock('./identidade', () => ({ slugsExistentes: vi.fn(), contatosDeIdentidade: vi.fn() }));
 vi.mock('./usuarios', () => ({ acharUsuario: vi.fn() }));
 vi.mock('./departamentos', () => ({ lerDepartamentos: vi.fn() }));
-vi.mock('./atribuicoes', () => ({ DONO: '@dono', registrar: vi.fn() }));
+vi.mock('./atribuicoes', () => ({ DONO: '@dono', registrarComResultado: vi.fn(), atribuirRoundRobinSeLivre: vi.fn() }));
 vi.mock('../triage', () => ({ setAutonomo: vi.fn(), setResolved: vi.fn() }));
+vi.mock('../webhooks', () => ({ dispararWebhook: vi.fn(async () => {}) }));
+vi.mock('./notificacoes-internas', () => ({ notificarAgente: vi.fn(async () => {}) }));
 
 import { POST } from '../../app/api/atendimento/atribuicao/route';
 import { atendenteDoPedido } from './acesso';
-import { registrar } from './atribuicoes';
+import { atribuirRoundRobinSeLivre, registrarComResultado } from './atribuicoes';
 import { lerDepartamentos } from './departamentos';
 import { contatosDeIdentidade, slugsExistentes } from './identidade';
+import { notificarAgente } from './notificacoes-internas';
 import { canonicoGlobal, quemAtendeDoPedido } from './quem';
 import { acharUsuario } from './usuarios';
 import { setAutonomo, setResolved } from '../triage';
+import { dispararWebhook } from '../webhooks';
+
+const ATRIB_LIVRE = { departamento: null, origemDepartamento: null, responsavel: null, desde: null } as const;
 
 const telefone = 'dm-5511999999999';
 const lid = 'dm-123456789012345';
@@ -36,7 +42,7 @@ describe('rota de atribuição', () => {
     vi.mocked(contatosDeIdentidade).mockResolvedValue({ names: new Map(), ownIds: new Set(), teamIds: new Set(), phones: new Map([['123456789012345', '5511999999999']]), lids: new Set(['123456789012345']), hasSidecar: true });
     vi.mocked(canonicoGlobal).mockResolvedValue(() => telefone);
     vi.mocked(lerDepartamentos).mockResolvedValue([{ id: 'suporte', nome: 'Suporte', descricao: '', membros: [] }]);
-    vi.mocked(registrar).mockResolvedValue({ departamento: null, origemDepartamento: null, responsavel: null, desde: null });
+    vi.mocked(registrarComResultado).mockResolvedValue({ atribuicao: { ...ATRIB_LIVRE }, aplicou: true, conflito: false });
   });
 
   it('resolve os dois irmãos e solta a atribuição canônica', async () => {
@@ -45,7 +51,7 @@ describe('rota de atribuição', () => {
     expect(setResolved).toHaveBeenCalledTimes(2);
     expect(setResolved).toHaveBeenCalledWith(telefone, expect.any(String));
     expect(setResolved).toHaveBeenCalledWith(lid, expect.any(String));
-    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'resolver', por: 'ana' });
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'resolver', por: 'ana' });
   });
 
   it('assumir atribui no slug canônico e desliga o modo autônomo da IA nos irmãos', async () => {
@@ -54,16 +60,72 @@ describe('rota de atribuição', () => {
     expect(setAutonomo).toHaveBeenCalledTimes(2);
     expect(setAutonomo).toHaveBeenCalledWith(telefone, false);
     expect(setAutonomo).toHaveBeenCalledWith(lid, false);
-    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'assumir', por: 'ana' });
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'assumir', por: 'ana' });
+    expect(dispararWebhook).toHaveBeenCalledWith('conversation.assigned', expect.objectContaining({ responsavel: null }));
+  });
+
+  it('assumir conversa já atribuída a outra pessoa é 409 sem desligar o autônomo nem disparar webhook (F8)', async () => {
+    vi.mocked(registrarComResultado).mockResolvedValue({
+      atribuicao: { departamento: 'suporte', origemDepartamento: 'manual', responsavel: 'bia', desde: '2026-11-25T10:00:00.000Z' },
+      aplicou: false,
+      conflito: true,
+    });
+    vi.mocked(acharUsuario).mockResolvedValue({
+      login: 'bia', nome: 'Bia Souza', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null,
+    } as never);
+    const res = await POST(pedido({ slug: lid, acao: 'assumir' }));
+    expect(res.status).toBe(409);
+    const corpo = await res.clone().json() as { ok: boolean; aplicou: boolean; error: string };
+    expect(corpo).toMatchObject({ ok: false, aplicou: false });
+    // Nome de exibição, não o login: é o que o aviso ao cliente mostra.
+    expect(corpo.error).toBe('Esta conversa já está com Bia Souza.');
+    expect(setAutonomo).not.toHaveBeenCalled();
+    expect(dispararWebhook).not.toHaveBeenCalled();
+  });
+
+  it('assumir conversa que já é minha responde ok sem efeitos colaterais repetidos (F8)', async () => {
+    vi.mocked(registrarComResultado).mockResolvedValue({
+      atribuicao: { departamento: null, origemDepartamento: null, responsavel: 'ana', desde: '2026-11-25T10:00:00.000Z' },
+      aplicou: false,
+      conflito: false,
+    });
+    const res = await POST(pedido({ slug: lid, acao: 'assumir' }));
+    expect(res.status).toBe(200);
+    expect(setAutonomo).not.toHaveBeenCalled();
+    expect(dispararWebhook).not.toHaveBeenCalled();
+  });
+
+  it('departamento round-robin delega pela operação serializada, sem ler-e-delegar na rota (F8)', async () => {
+    vi.mocked(lerDepartamentos).mockResolvedValue([{ id: 'suporte', nome: 'Suporte', descricao: '', membros: ['ana', 'bia'], roundRobin: true }]);
+    vi.mocked(atribuirRoundRobinSeLivre).mockResolvedValue({
+      atribuicao: { departamento: 'suporte', origemDepartamento: 'manual', responsavel: 'bia', desde: '2026-11-25T10:00:00.000Z' },
+      aplicou: true,
+      escolhido: 'bia',
+    });
+    const res = await POST(pedido({ slug: lid, acao: 'departamento', departamento: 'suporte' }));
+    expect(res.status).toBe(200);
+    expect(atribuirRoundRobinSeLivre).toHaveBeenCalledWith(telefone, 'ana', 'suporte', ['ana', 'bia']);
+    expect(notificarAgente).toHaveBeenCalledWith(expect.objectContaining({ para: 'bia', tipo: 'delegacao' }));
+    // A rota não delega por fora: registrar só grava o departamento, quem delega é a operação serializada.
+    expect(vi.mocked(registrarComResultado).mock.calls.filter((c) => (c[1] as { tipo?: string }).tipo === 'delegar')).toEqual([]);
+  });
+
+  it('reabrir limpa o corte dos irmãos e registra o evento no slug canônico (item 6)', async () => {
+    const res = await POST(pedido({ slug: lid, acao: 'reabrir' }));
+    expect(res.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(2);
+    expect(setResolved).toHaveBeenCalledWith(telefone, '');
+    expect(setResolved).toHaveBeenCalledWith(lid, '');
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'reabrir', por: 'ana' });
   });
 
   it('valida responsável ativo e departamento antes de delegar', async () => {
     vi.mocked(acharUsuario).mockResolvedValue(null);
     expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'ausente' }))).status).toBe(400);
     expect((await POST(pedido({ slug: lid, acao: 'departamento', departamento: 'inexistente' }))).status).toBe(400);
-    expect(registrar).not.toHaveBeenCalled();
+    expect(registrarComResultado).not.toHaveBeenCalled();
     expect((await POST(pedido({ slug: lid, acao: 'delegar', para: '@dono', departamento: 'suporte' }))).status).toBe(200);
-    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: '@dono', departamento: 'suporte' });
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: '@dono', departamento: 'suporte' });
   });
 
   it('recusa atendente sem acesso ao chat e slug inválido ou inexistente', async () => {

@@ -34,6 +34,21 @@ describe('mcpRemote', () => {
   });
 });
 
+describe('configuração de contas inválida (F5)', () => {
+  it('cloudFetch nomeia a variável quando WAC_CLOUD_URL está inválido', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', 'painel.exemplo.com');
+    const { cloudFetch } = await import('./cloud');
+    await expect(cloudFetch('/api/sync/manifest')).rejects.toThrow(/WAC_CLOUD_URL/);
+    await expect(cloudFetch('/api/sync/manifest')).rejects.not.toThrow(/não configurado$/);
+  });
+
+  it('sem configuração nenhuma, a mensagem continua sendo a de não configurado', async () => {
+    vi.stubEnv('WAC_CLOUD_URL', '');
+    const { cloudFetch } = await import('./cloud');
+    await expect(cloudFetch('/api/sync/manifest')).rejects.toThrow(/WAC_CLOUD_URL não configurado/);
+  });
+});
+
 describe('cloudPost', () => {
   it('POST com Basic Auth, JSON body e timeout', async () => {
     vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');

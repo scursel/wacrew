@@ -303,7 +303,7 @@ describe('classificarPendentes', () => {
     expect(fetchMock.mock.calls.length).toBe(primeiraRodada);
   });
 
-  it('grava viuAte no máx(última lida, desde, agora) e não reclassifica a cada poll', async () => {
+  it('grava viuAte como a última mensagem enviada ao modelo e não reclassifica a cada poll (F14)', async () => {
     escolha.destino = destino9r;
     const fetchMock = respostaIA({ departamento: 'suporte' });
     vi.stubGlobal('fetch', fetchMock);
@@ -312,9 +312,25 @@ describe('classificarPendentes', () => {
     await mod.classificarPendentes([{ slug: 'viu-ate', desde: '2026-11-25T10:00:00.000Z' }]);
     const a = (await atrib.lerAtribuicoes())['viu-ate'];
 
-    expect(a?.iaViuAte).toBeTruthy();
-    // viuAte >= desde: a fila seguinte não considera atendimento novo.
+    // Nem a hora da resposta (agora, dias depois): viuAte é o que a IA efetivamente leu.
+    expect(a?.iaViuAte).toBe('2026-11-25T10:00:00.000Z');
+    // viuAte == desde: a fila seguinte não considera atendimento novo.
     expect(mod.precisaClassificar(a, '2026-11-25T10:00:00.000Z')).toBe(false);
+  });
+
+  it('viuAte não passa da última lida nem quando o desde é depois dela (F14)', async () => {
+    escolha.destino = destino9r;
+    const fetchMock = respostaIA({ departamento: 'suporte' });
+    vi.stubGlobal('fetch', fetchMock);
+    mock.msgs = [{ id: '11', timestamp: '2026-11-25T10:00:00.000Z', fromMe: false, sender: '5511999@s.whatsapp.net', senderName: 'Fulano', type: 'text', text: 'oi' }];
+
+    await mod.classificarPendentes([{ slug: 'viu-ate-2', desde: '2026-11-25T11:00:00.000Z' }]);
+    const a = (await atrib.lerAtribuicoes())['viu-ate-2'];
+
+    expect(a?.iaViuAte).toBe('2026-11-25T10:00:00.000Z');
+    // Resolver depois do que a IA leu (10:30) e o cliente voltar (11:00) abre atendimento novo:
+    // com viuAte carimbado na hora da resposta, esse resolver ficaria encoberto.
+    expect(mod.precisaClassificar({ ...a!, resolvidoEm: '2026-11-25T10:30:00.000Z' }, '2026-11-25T11:00:00.000Z')).toBe(true);
   });
 
   it('duas montagens da fila ao mesmo tempo não classificam a mesma conversa duas vezes (nem além do 1º lote)', async () => {

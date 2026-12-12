@@ -7,6 +7,7 @@ import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { registrar } from "@/lib/equipe/atribuicoes";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
 import { contatosDeIdentidade, slugsExistentes } from "@/lib/equipe/identidade";
+import { canonicoGlobal } from "@/lib/equipe/quem";
 import { CONTROL_URL } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -60,7 +61,9 @@ export async function POST(req: Request) {
     if (!sendRes.ok || !sendData.ok) {
       return NextResponse.json({ error: sendData.error ?? "falha no envio" }, { status: sendRes.status || 502 });
     }
-    await registrar(slug, { tipo: "assumir", por: a.usuario.login }).catch(() => {});
+    // A atribuição mora no slug canônico (como nas outras rotas da equipe): o slug cru
+    // derivado do jid pode ser o lado LID de uma DM partida já conhecida pelo telefone.
+    await registrar((await canonicoGlobal())(slug), { tipo: "assumir", por: a.usuario.login }).catch(() => {});
     return NextResponse.json({ ok: true, slug });
   } catch (e) {
     return respostaDeErro(e);

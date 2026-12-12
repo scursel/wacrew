@@ -6,6 +6,7 @@ import { podeAssumirConversa, type PainelCliente as DadosPainel } from "@/lib/ca
 import type { MessageView } from "@/lib/data";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
+import { mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { AtribuicaoConversa, enviarAtribuicao } from "./caixa/AtribuicaoConversa";
 import { PainelCliente } from "./caixa/PainelCliente";
 import { useRotas } from "./RotasPainel";
@@ -198,8 +199,11 @@ export function GroupWorkspace({
   }, [triagem, router, rotas.caixa]);
 
   // Assumir atribui a conversa para quem clicou e desliga o modo autônomo da IA na rota.
+  // Ocupada por outra pessoa, a rota responde 409 com o nome dela: o aviso aparece no
+  // banner de ações e o refresh atualiza o responsável exibido — nunca um "Tente de novo" seco.
   const assumir = useCallback(async () => {
     if (assumindo === "salvando" || resolucao === "salvando") return;
+    setErroAcao(null);
     setAssumindo("salvando");
     try {
       await enviarAtribuicao(slug, { acao: "assumir" }, rotas);
@@ -207,8 +211,10 @@ export function GroupWorkspace({
       setAutonomo(false);
       setAssumindo("parada");
       router.refresh();
-    } catch {
+    } catch (e) {
       setAssumindo("erro");
+      setErroAcao(mensagemDeErro(e, "Não foi possível assumir esta conversa. Tente de novo."));
+      router.refresh();
     }
   }, [assumindo, resolucao, slug, rotas, router]);
 
@@ -222,6 +228,7 @@ export function GroupWorkspace({
   // Vale para o dono e para a equipe.
   const resolver = useCallback(async () => {
     if (resolucao === "salvando") return;
+    setErroAcao(null);
     setResolucao("salvando");
     setReaberta(false);
     try {
@@ -229,21 +236,26 @@ export function GroupWorkspace({
       setAssumidoLocal(false);
       setResolucao("feita");
       router.refresh();
-    } catch {
+    } catch (e) {
       setResolucao("erro");
+      setErroAcao(mensagemDeErro(e, "Não foi possível resolver a conversa. Tente de novo."));
+      router.refresh();
     }
   }, [resolucao, slug, router, rotas]);
 
   const reabrir = useCallback(async () => {
     if (resolucao === "salvando") return;
+    setErroAcao(null);
     setResolucao("salvando");
     try {
       await enviarAtribuicao(slug, { acao: "reabrir" }, rotas);
       setReaberta(true);
       setResolucao("parada");
       router.refresh();
-    } catch {
+    } catch (e) {
       setResolucao("erro");
+      setErroAcao(mensagemDeErro(e, "Não foi possível reabrir a conversa. Tente de novo."));
+      router.refresh();
     }
   }, [resolucao, slug, router, rotas]);
 
