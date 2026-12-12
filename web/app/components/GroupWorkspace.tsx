@@ -366,7 +366,7 @@ export function GroupWorkspace({
         </span>
       )}
       {dono && (
-        <div ref={snoozeRef} className="relative max-[860px]:hidden">
+        <div ref={snoozeRef} className="relative">
           <IconButton
             size="sm"
             aria-expanded={snoozeAberto}
@@ -383,7 +383,7 @@ export function GroupWorkspace({
               <button
                 type="button"
                 onClick={() => void aplicarSnooze(new Date(Date.now() + 3_600_000).toISOString())}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Em 1 hora
               </button>
@@ -395,7 +395,7 @@ export function GroupWorkspace({
                   d.setHours(9, 0, 0, 0);
                   void aplicarSnooze(d.toISOString());
                 }}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Amanhã às 9h
               </button>
@@ -408,7 +408,7 @@ export function GroupWorkspace({
                   d.setHours(9, 0, 0, 0);
                   void aplicarSnooze(d.toISOString());
                 }}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Próxima segunda às 9h
               </button>
@@ -435,7 +435,7 @@ export function GroupWorkspace({
                 <button
                   type="button"
                   onClick={() => void aplicarSnooze(null)}
-                  className="mt-1 block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg"
+                  className="mt-1 flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg max-[860px]:min-h-10"
                 >
                   Remover adiamento
                 </button>
@@ -491,7 +491,7 @@ export function GroupWorkspace({
                 type="button"
                 role="menuitem"
                 onClick={() => void marcarNaoLida()}
-                className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Marcar como não lida
               </button>
@@ -499,7 +499,7 @@ export function GroupWorkspace({
                 type="button"
                 role="menuitem"
                 onClick={() => void silenciar()}
-                className="block w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 {silenciado ? "Deixar de silenciar" : "Silenciar conversa"}
               </button>
@@ -509,7 +509,7 @@ export function GroupWorkspace({
                 type="button"
                 role="menuitem"
                 onClick={() => void aplicarSnooze(new Date(Date.now() + 3_600_000).toISOString())}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Em 1 hora
               </button>
@@ -522,7 +522,7 @@ export function GroupWorkspace({
                   d.setHours(9, 0, 0, 0);
                   void aplicarSnooze(d.toISOString());
                 }}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Amanhã às 9h
               </button>
@@ -536,7 +536,7 @@ export function GroupWorkspace({
                   d.setHours(9, 0, 0, 0);
                   void aplicarSnooze(d.toISOString());
                 }}
-                className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2"
+                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
               >
                 Próxima segunda às 9h
               </button>
@@ -545,7 +545,7 @@ export function GroupWorkspace({
                   type="button"
                   role="menuitem"
                   onClick={() => void aplicarSnooze(null)}
-                  className="mt-1 block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg"
+                  className="mt-1 flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg max-[860px]:min-h-10"
                 >
                   Remover adiamento
                 </button>
