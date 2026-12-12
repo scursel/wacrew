@@ -373,9 +373,9 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   return (
     <section aria-label="Caixa de entrada" className={cn("flex min-h-0 flex-col border-r border-line bg-surface max-[860px]:border-r-0", className)}>
       <header className="flex flex-col gap-3.5 border-b border-line px-5 pb-3.5 pt-5 max-[860px]:px-4 max-[860px]:pt-4">
-        <div className="flex items-baseline gap-2.5">
+        <div className="flex flex-wrap items-baseline gap-2.5">
           <h1 className="whitespace-nowrap font-title text-[24px] font-medium leading-[1.1] tracking-[-0.01em] text-fg">Caixa de entrada</h1>
-          <span className="whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-faint">
+          <span className="whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-faint max-[560px]:hidden">
             {abertas === 0 ? "tudo em dia" : `${abertas} ${abertas === 1 ? "aberta" : "abertas"}`}
           </span>
           {dono && (
