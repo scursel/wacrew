@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { readTeam } from "./config";
-import { CONTACTS_FILE, DATA_DIR, safeDataPath, TEAM_FILE } from "./paths";
+import { linhasAtivas, type Linha } from "./linhas";
+import { CONTACTS_FILE, TEAM_FILE, contactsFileDaLinha, dirDaLinha, registroDeLinhas, safeDataPathLinha } from "./paths";
 import { remetenteDaLinha } from "./remetente";
 
 export type Role = "me" | "team" | "client";
@@ -38,7 +39,7 @@ interface ContactSidecar {
  * Lê o sidecar `.contacts.json` (mapa LID↔telefone↔nome). Retorna mapas vazios
  * se o arquivo não existir/estiver corrompido — o painel segue funcionando.
  */
-export async function readContactSidecar(): Promise<{
+export async function readContactSidecar(linha?: string): Promise<{
   phones: Map<string, string>;
   names: Map<string, string>;
   lids: Set<string>;
@@ -48,7 +49,10 @@ export async function readContactSidecar(): Promise<{
   const names = new Map<string, string>();
   const lids = new Set<string>();
   try {
-    const raw = await readFile(CONTACTS_FILE, "utf8");
+    // Sem linha = arquivo legado da padrão (comportamento atual); com linha,
+    // o `.contacts.json` do DATA_DIR dela (mapa LID↔telefone é por conta).
+    const arquivo = linha ? contactsFileDaLinha(linha) : CONTACTS_FILE;
+    const raw = await readFile(arquivo, "utf8");
     const data = JSON.parse(raw) as ContactSidecar;
     for (const [key, entry] of Object.entries(data.contacts ?? {})) {
       if (entry.phone) phones.set(key, entry.phone);
@@ -232,24 +236,43 @@ async function statAssinatura(caminho: string): Promise<string> {
  * Retrato dos arquivos de mensagens + sidecar (mtime e tamanho). Igual ao da
  * última montagem = nada mudou nos chats, sem reler messages.jsonl.
  */
-async function assinaturaBaseDosArquivos(slugs: string[]): Promise<string> {
-  const caminhos = [...slugs.map((s) => safeDataPath(s, "messages.jsonl")), CONTACTS_FILE];
+interface ChatEnumerado {
+  linha: Linha;
+  slug: string;
+}
+
+/** Varre o DATA_DIR de cada linha ativa (a pasta `linhas/` da padrão não é conversa). */
+async function enumerarChats(registro = registroDeLinhas()): Promise<{ registro: ReturnType<typeof registroDeLinhas>; chats: ChatEnumerado[] }> {
+  const chats: ChatEnumerado[] = [];
+  for (const linha of linhasAtivas(registro)) {
+    try {
+      const entries = await readdir(dirDaLinha(linha.id, registro), { withFileTypes: true });
+      for (const d of entries) {
+        if (!d.isDirectory() || d.name.startsWith('.')) continue;
+        if (linha.padrao && d.name === 'linhas') continue;
+        chats.push({ linha, slug: d.name });
+      }
+    } catch {
+      /* linha sem pasta ainda */
+    }
+  }
+  return { registro, chats };
+}
+
+async function assinaturaBaseDosArquivos(chats: ChatEnumerado[], registro: ReturnType<typeof registroDeLinhas>): Promise<string> {
+  const caminhos = [
+    ...chats.map((c) => safeDataPathLinha(c.linha.id, c.slug, "messages.jsonl")),
+    ...linhasAtivas(registro).map((l) => contactsFileDaLinha(l.id)),
+  ];
   const partes = await Promise.all(caminhos.map(statAssinatura));
   return partes.join("|");
 }
 
 export async function buildContacts(): Promise<Contacts> {
-  let slugs: string[] = [];
-  try {
-    slugs = (await readdir(DATA_DIR, { withFileTypes: true }))
-      .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
-      .map((d) => d.name);
-  } catch {
-    /* sem dados ainda */
-  }
+  const { registro, chats } = await enumerarChats();
 
   const [assinaturaBase, assinaturaTeam] = await Promise.all([
-    assinaturaBaseDosArquivos(slugs),
+    assinaturaBaseDosArquivos(chats, registro),
     statAssinatura(TEAM_FILE),
   ]);
 
@@ -262,10 +285,10 @@ export async function buildContacts(): Promise<Contacts> {
     const names = new Map<string, string>();
     const ownIds = new Set<string>();
 
-    for (const slug of slugs) {
+    for (const { linha, slug } of chats) {
       let raw = "";
       try {
-        raw = await readFile(safeDataPath(slug, "messages.jsonl"), "utf8");
+        raw = await readFile(safeDataPathLinha(linha.id, slug, "messages.jsonl"), "utf8");
       } catch {
         continue;
       }
@@ -294,8 +317,24 @@ export async function buildContacts(): Promise<Contacts> {
       }
     }
 
-    // Enriquece com o sidecar do coletor (telefone real + nome melhor).
-    const sidecar = await readContactSidecar();
+    // Enriquece com o sidecar do coletor de cada linha (telefone real + nome
+    // melhor). O mapa LID↔telefone é por conta: funde os de todas as linhas
+    // ativas; em conflito de id, a padrão vence (fundida por último).
+    const fundido = {
+      phones: new Map<string, string>(),
+      names: new Map<string, string>(),
+      lids: new Set<string>(),
+      hasSidecar: false,
+    };
+    const ordemFusao = [...linhasAtivas(registro).filter((l) => !l.padrao), ...linhasAtivas(registro).filter((l) => l.padrao)];
+    for (const linha of ordemFusao) {
+      const sc = await readContactSidecar(linha.id);
+      for (const [id, phone] of sc.phones) fundido.phones.set(id, phone);
+      for (const [id, name] of sc.names) fundido.names.set(id, name);
+      for (const id of sc.lids) fundido.lids.add(id);
+      fundido.hasSidecar = fundido.hasSidecar || sc.hasSidecar;
+    }
+    const sidecar = fundido;
     // Nomes do sidecar têm prioridade (vêm de name/notify/verifiedName do WhatsApp).
     for (const [id, name] of sidecar.names) {
       if (name && name !== "Você") names.set(id, name);

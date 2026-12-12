@@ -75,12 +75,16 @@ export function excluirColuna(state: KanbanState, id: string): KanbanState {
 
 /**
  * Salva um estado otimista. Se o salvamento falhar (null), devolve o estado
- * anterior para o cartão voltar à coluna de origem.
+ * anterior para o cartão voltar à coluna de origem. `anterior` pode ser um
+ * getter: com saves sobrepostos, quem confirma no meio avança o confirmado —
+ * e o rollback de um save que falha depois deve voltar para esse confirmado
+ * mais novo, não para o snapshot de quando ele começou.
  */
 export async function salvarComRollback(
-  anterior: KanbanState,
+  anterior: KanbanState | (() => KanbanState),
   salvar: () => Promise<KanbanState | null>,
 ): Promise<{ state: KanbanState; ok: boolean }> {
   const real = await salvar();
-  return real ? { state: real, ok: true } : { state: anterior, ok: false };
+  if (real) return { state: real, ok: true };
+  return { state: typeof anterior === 'function' ? anterior() : anterior, ok: false };
 }

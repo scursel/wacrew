@@ -830,9 +830,15 @@ const MIDIA_SEM_ARQUIVO: Record<string, string> = {
  */
 function GifVideo({ src }: { src: string }) {
   const [reduzir, setReduzir] = useState(true);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   useEffect(() => setReduzir(reduzirMovimento()), []);
+  // A prop autoPlay pós-mount não dispara o play (arquivo em cache pode já ter
+  // carregado): quem não reduz chama play() na hora em que a preferência é lida.
+  useEffect(() => {
+    if (!reduzir) void videoRef.current?.play().catch(() => {});
+  }, [reduzir]);
   // biome-ignore lint/a11y/useMediaCaption: GIF não tem legenda nem áudio
-  return <video src={src} controls={reduzir} autoPlay={!reduzir} loop={!reduzir} muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />;
+  return <video ref={videoRef} src={src} controls={reduzir} autoPlay={!reduzir} loop={!reduzir} muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />;
 }
 
 function Media({ slug, m }: { slug: string; m: MessageView }) {

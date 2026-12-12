@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { contextoAtribuicao, conversasDaRequisicao } from './caixa-dados';
 import { buildContacts, numberFromJid, roleOf } from './contacts';
-import { readGroupRecords } from './data';
+import { chaveDoGrupo, readGroupRecords } from './data';
 import { lerDepartamentos } from './equipe/departamentos';
 import { canonicoGlobal } from './equipe/quem';
 import { lerExpedienteWeb } from './expediente-web';
@@ -73,9 +73,9 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
   const daFila = janelasDaFila(transicoes);
   const valor = await Promise.all(
     grupos
-      .filter((g) => conversaDeTrabalho(g, triagem.muted[g.slug] === true, contatos.ownIds))
+      .filter((g) => conversaDeTrabalho(g, triagem.muted[chaveDoGrupo(g)] === true, contatos.ownIds))
       .map(async (g): Promise<ConversaPainel> => {
-        const msgs = (await readGroupRecords(g.slug))
+        const msgs = (await readGroupRecords(chaveDoGrupo(g)))
           .map((r) => {
             const ms = Date.parse(r.timestamp);
             const autor = autorDaMensagem(
@@ -94,7 +94,8 @@ export async function conversasDoAtendimento(): Promise<ConversaPainel[]> {
           .filter((m) => !Number.isNaN(m.ms))
           .sort((a, b) => a.ms - b.ms);
         const departamentoId =
-          ctxAtribuicao?.atribuicoes[canonicoDe(g.slug)]?.departamento ??
+          ctxAtribuicao?.atribuicoes[canonicoDe(chaveDoGrupo(g))]?.departamento ??
+          ctxAtribuicao?.atribuicoes[chaveDoGrupo(g)]?.departamento ??
           ctxAtribuicao?.atribuicoes[g.slug]?.departamento ??
           null;
         return {

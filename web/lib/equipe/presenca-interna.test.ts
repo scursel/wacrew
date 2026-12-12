@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { atualizarPresencaInterna, limparPresencaInterna } from "./presenca-interna";
+import { atualizarPresencaInterna, lerPresencaInterna, limparPresencaInterna, textoPresencaCabecalho } from "./presenca-interna";
 
 describe("presenca-interna", () => {
   afterEach(() => {
@@ -28,5 +28,27 @@ describe("presenca-interna", () => {
     // 20s depois, Bruno também já expirou (> 15s)
     const depois = atualizarPresencaInterna("chat-2", { login: "carla", nome: "Carla" }, "vendo", 25_000);
     expect(depois).toEqual([]);
+  });
+
+  it("lê os outros sem registrar presença e expira vencidos", () => {
+    atualizarPresencaInterna("chat-3", { login: "ana", nome: "Ana" }, "vendo", 1000);
+    atualizarPresencaInterna("chat-3", { login: "bruno", nome: "Bruno" }, "digitando", 2000);
+    expect(lerPresencaInterna("chat-3", "ana", 3000).map((x) => x.login)).toEqual(["bruno"]);
+    // Sem o heartbeat de ninguém, os dois vencem (> 15s) e o selo some sozinho.
+    expect(lerPresencaInterna("chat-3", "carla", 30_000)).toEqual([]);
+    expect(lerPresencaInterna("chat-inexistente", "ana", 3000)).toEqual([]);
+  });
+
+  it("monta a frase do cabeçalho com quem está digitando à frente", () => {
+    expect(textoPresencaCabecalho([])).toBeNull();
+    expect(
+      textoPresencaCabecalho([{ login: "ana", nome: "Ana", estado: "vendo", atualizadoEm: 0 }]),
+    ).toBe("Ana está nesta conversa agora");
+    expect(
+      textoPresencaCabecalho([
+        { login: "ana", nome: "Ana", estado: "vendo", atualizadoEm: 0 },
+        { login: "bia", nome: "Bia", estado: "digitando", atualizadoEm: 0 },
+      ]),
+    ).toBe("Bia está digitando nesta conversa agora");
   });
 });

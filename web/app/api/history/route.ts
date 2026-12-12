@@ -3,7 +3,7 @@ import { slugValido } from "@/lib/api-v1";
 import { readGroupRecords } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
-import { CONTROL_URL } from "@/lib/paths";
+import { slugPuroDoPedido, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,15 +91,16 @@ export async function POST(req: Request) {
   const countRaw = typeof body.count === "number" ? body.count : Number(body.count);
   const count = Number.isFinite(countRaw) && countRaw > 0 ? Math.min(Math.floor(countRaw), 200) : undefined;
   const payload: Record<string, unknown> = {
-    slug: canonico,
+    // O coletor da linha só conhece o slug puro da pasta dele (multi-linha).
+    slug: slugPuroDoPedido(canonico),
     anchor,
   };
-  const jidFinal = jidFallback(canonico, jid || null);
+  const jidFinal = jidFallback(slugPuroDoPedido(canonico), jid || null);
   if (jidFinal) payload.jid = jidFinal;
   if (count !== undefined) payload.count = count;
 
   try {
-    const res = await fetch(`${CONTROL_URL}/history`, {
+    const res = await fetch(`${urlDeControleDoPedido(canonico)}/history`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

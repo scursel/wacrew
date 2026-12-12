@@ -58,27 +58,7 @@ import { selectNew } from "../lib/novidades";
 import { baselineDoChat, carregarBaselinePadrao, contextoDeEscrita, type ContextoEscrita } from "../lib/estilo/contexto";
 import { resumirEstilo } from "../lib/estilo/resumo";
 import { revisar, type Revisao } from "../lib/estilo/revisar";
-// Recorte local do estado de triagem para um chat (cbb1676 do upstream, sem tocar
-// web/lib/triage.ts nesta frente): cada chave Record<slug, T> vira só o valor do slug
-// (ausente = null); sinaisIgnorados ("slug|tipo") vira { tipo: ISO } do chat.
-function triagemDoGrupo(state: Record<string, unknown>, slug: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [chave, valor] of Object.entries(state)) {
-    if (chave === "sinaisIgnorados" && valor && typeof valor === "object") {
-      const sinais: Record<string, string> = {};
-      const prefixo = `${slug}|`;
-      for (const [k, ts] of Object.entries(valor as Record<string, string>)) {
-        if (k.startsWith(prefixo)) sinais[k.slice(prefixo.length)] = ts;
-      }
-      out[chave] = Object.keys(sinais).length > 0 ? sinais : null;
-    } else if (valor && typeof valor === "object") {
-      out[chave] = Object.hasOwn(valor, slug) ? (valor as Record<string, unknown>)[slug] : null;
-    } else {
-      out[chave] = valor ?? null;
-    }
-  }
-  return out;
-}
+import { triagemDoGrupo } from "../lib/triagem-grupo";
 import { INSTRUCAO_PRIMEIRA_PESSOA, travaAutonoma, travaQueBloqueia, type Trava } from "../lib/estilo/identidade";
 import { horaBrt, instrucaoDeSaudacao, saudacaoDoHorario, saudacaoNaEntrega } from "../lib/estilo/saudacao";
 import { escolherCandidato } from "../lib/estilo/escolher";
@@ -366,10 +346,15 @@ const INSTRUCTIONS_BASE = [
   "Passe `tempo_humano_s` (quanto uma pessoa levaria): o código atrasa só uma fração disso.",
 ].join("\n");
 
+const NOMES_CONTAS =
+  CONTAS.length > 3
+    ? `${CONTAS.slice(0, 3).map((c) => c.nome).join(", ")} e mais ${CONTAS.length - 3}`
+    : CONTAS.map((c) => c.nome).join(", ");
+
 const INSTRUCTIONS =
   CONTAS.length > 1
     ? [
-        `CONTAS: ${CONTAS.length} WhatsApps (${CONTAS.map((c) => c.nome).join(", ")}). Toda ferramenta`,
+        `CONTAS: ${CONTAS.length} WhatsApps (${NOMES_CONTAS}). Toda ferramenta`,
         `aceita \`conta\` (padrão "${CONTAS[0].nome}"). Slugs e chats são de cada conta: responda na`,
         "conta em que o chat está.",
         "",
@@ -475,7 +460,7 @@ const TOOLS_LEITURA = new Set([
   "revisar_texto",
   "status_envio",
   "ler_notas",
-  "novidades",
+  // "novidades" fora de propósito: por padrão ela avança o checkpoint (escreve).
   "caixa_de_entrada",
   "estado_triagem",
   "agenda_ver",
@@ -490,11 +475,19 @@ const TOOLS_IDEMPOTENTES = new Set([
   "etiquetar",
   "silenciar_grupo",
   "liberar_anti_flood",
-  "transcrever",
+  // "transcrever" fora de propósito: sem ids, cada chamada avança o próximo lote.
 ]);
 
-/** Apagam ou desfazem algo já feito: o cliente deve pedir confirmação. */
-const TOOLS_DESTRUTIVAS = new Set(["agenda_apagar", "cancelar_envio", "editar_mensagem"]);
+/** Apagam/desfazem algo já feito ou enviam ao cliente: o cliente deve pedir confirmação. */
+const TOOLS_DESTRUTIVAS = new Set([
+  "agenda_apagar",
+  "cancelar_envio",
+  "editar_mensagem",
+  "responder",
+  "responder_midia",
+  "editar_perfil",
+  "agenda_editar",
+]);
 
 // biome-ignore lint/suspicious/noExplicitAny: wrapper único; a inferência fina por tool fica no SDK dentro dele
 function registrarTool(
@@ -515,11 +508,12 @@ return server.registerTool(
         ...config.annotations,
       },
     } as never,
-    // Configuração de contas inválida: a tool falha nomeando a causa (WAC_CLOUD_URL/
-    // WAC_CONTAS) em vez de concluir que a linha não tem conversas. Sem configuração
-    // nenhuma, erroDeContas() é null e nada muda (modo local puro segue funcionando).
+    // Configuração de contas inválida com o modo REMOTO pretendido (WAC_MCP_REMOTE=1):
+    // a tool falha nomeando a causa (WAC_CLOUD_URL/WAC_CONTAS) em vez de concluir que a
+    // linha não tem conversas. Sem a flag, o modo é local de propósito e a env de nuvem
+    // quebrada não trava tool nenhuma — ela nem seria usada.
     (async (args: unknown, extra: unknown) => {
-      const erro = erroDeContas();
+      const erro = process.env.WAC_MCP_REMOTE === '1' ? erroDeContas() : null;
       if (erro) {
         return fail(
           `configuração de contas inválida: ${erro}. Corrija WAC_CLOUD_URL/WAC_CONTAS — ` +
@@ -2170,7 +2164,19 @@ registrarTool(
     try {
       const state = await dsTriage();
       if (!grupo) return text(state);
-      return text(triagemDoGrupo(state as unknown as Record<string, unknown>, (await slugDeChat(grupo)).slug));
+      const { slug } = await slugDeChat(grupo);
+      // DM partida: autonomo/alertar podem estar gravados no slug irmão (telefone × LID).
+      let slugs = [slug];
+      if (/^dm-\d+$/.test(slug)) {
+        try {
+          const existentes = new Set((await dsListGroups()).map((g) => g.slug));
+          slugs = slugsIrmaosDeDm(slug, await contacts(), existentes);
+          if (!slugs.includes(slug)) slugs = [slug, ...slugs];
+        } catch {
+          /* sem a lista de irmãos, vale só o canônico */
+        }
+      }
+      return text(triagemDoGrupo(state as unknown as Record<string, unknown>, slugs));
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao ler triagem");
     }

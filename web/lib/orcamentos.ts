@@ -9,7 +9,29 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeJsonAtomic } from './json-store';
+import { lerLinhasSincrono, normalizarChave } from './linhas';
 import { DATA_DIR } from './paths';
+
+/**
+ * Chave de conversa nos mapas de orçamento (multi-linha, fatia 2): padrão
+ * fica no slug legado; demais em `<linha>--<slug>`. O registro é lido do
+ * `dataDir` dado (default = painel); inválido cai para a heurística de
+ * `normalizarChave` sem registro, que preserva o prefixo com cara de linha.
+ */
+function chaveDeOrcamento(slugOuChave: string, dataDir: string = DATA_DIR): string {
+  let registro;
+  try {
+    registro = lerLinhasSincrono(dataDir);
+  } catch {
+    registro = undefined;
+  }
+  const normalizada = normalizarChave(slugOuChave, registro);
+  // `resumirOrcamentos` não recebe dataDir: se o registro em mãos não conhece
+  // a linha do composto, não o colapse (uma chave já composta é chave, não
+  // nome cru) — a heurística sem registro preserva o prefixo.
+  if (slugOuChave.includes('--') && !normalizada.includes('--')) return normalizarChave(slugOuChave);
+  return normalizada;
+}
 
 export interface MsgOrcamento {
   id: string;
@@ -78,7 +100,7 @@ export function resumirOrcamentos(
   mensagens: ReadonlyArray<MsgOrcamento>,
   store: StoreOrcamentos,
 ): ResumoOrcamentos {
-  const chaves = typeof slug === 'string' ? [slug] : slug;
+  const chaves = (typeof slug === 'string' ? [slug] : slug).map((s) => chaveDeOrcamento(s));
   const corte = maiorDe(store.removidos, chaves) ?? '';
   let total = 0;
   let ultimo: string | null = null;
@@ -127,12 +149,13 @@ export function alterarOrcamentos(
 /** Botão do operador: marcar conta agora; desmarcar zera o que veio antes. */
 export function marcarOrcamento(slug: string, marcado: boolean, agora = new Date(), dataDir = DATA_DIR) {
   const iso = agora.toISOString();
+  const chave = chaveDeOrcamento(slug, dataDir);
   return alterarOrcamentos((s) => {
     if (marcado) {
-      s.manual[slug] = iso;
+      s.manual[chave] = iso;
     } else {
-      delete s.manual[slug];
-      s.removidos[slug] = iso;
+      delete s.manual[chave];
+      s.removidos[chave] = iso;
     }
   }, dataDir);
 }

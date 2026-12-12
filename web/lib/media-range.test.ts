@@ -51,11 +51,17 @@ describe('parseRange', () => {
     { range: 'bytes=1000-', size: 1000 },
     { range: 'bytes=-0', size: 1000 },
     { range: 'bytes=-', size: 1000 },
-    { range: 'lixo', size: 1000 },
     { range: 'bytes=0-', size: 0 },
   ])('recusa $range como insatisfatório', ({ range, size }) => {
     expect(parseRange(range, size), `${MARKER}: ${range}`).toBe('unsatisfiable');
   });
+
+  it.each(['bytes=0-99,200-299', 'items=0-10', 'lixo', 'bytes=abc-def'])(
+    'ignora $range malformado/multi (200 completo)',
+    (range) => {
+      expect(parseRange(range, 1000), `${MARKER}: ${range}`).toBe('ignore');
+    },
+  );
 });
 
 describe('media byte ranges', () => {
@@ -87,12 +93,22 @@ describe('media byte ranges', () => {
     ).toBe(true);
   });
 
-  it.each(['bytes=100-50', 'bytes=1000-', 'bytes=-0', 'lixo'])(
+  it.each(['bytes=100-50', 'bytes=1000-', 'bytes=-0'])(
     'recusa %s como insatisfatório',
     async (range) => {
       const response = await request(range);
       expect(response.status, `${MARKER}: ${range}`).toBe(416);
       expect(response.headers.get('Content-Range'), `${MARKER}: ${range}`).toBe('bytes */1000');
+    },
+  );
+
+  it.each(['bytes=0-99,200-299', 'items=0-10', 'lixo'])(
+    'ignora %s e serve o arquivo completo',
+    async (range) => {
+      const response = await request(range);
+      expect(response.status, `${MARKER}: ${range}`).toBe(200);
+      expect(response.headers.get('Content-Length'), `${MARKER}: ${range}`).toBe('1000');
+      expect(Buffer.from(await response.arrayBuffer()).equals(bytes), MARKER).toBe(true);
     },
   );
 });

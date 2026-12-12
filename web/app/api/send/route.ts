@@ -4,8 +4,9 @@ import { carimboDoPainel, credenciaisDoDono, SESSION_COOKIE } from "@/lib/equipe
 import { assinar, assinarBaloes, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { chaveDeSessao } from "@/lib/equipe/sessao";
 import { DONO } from "@/lib/equipe/atribuicoes";
+import { jidConfereComChave } from "@/lib/equipe/destino";
 import { registrarResposta } from "@/lib/equipe/quem";
-import { CONTROL_URL } from "@/lib/paths";
+import { linhaIdDoPedido, slugPuroDoPedido, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -56,20 +57,32 @@ export async function POST(req: Request) {
           chaveDeSessao(),
         );
 
+  // Multi-linha (fatia 3): a linha sai da CHAVE no servidor (o slug do
+  // composer pode ser `oficina--dm-...`); sem chave, linha padrão como hoje.
+  // Com chave, o jid é conferido contra a conversa AQUELA linha — trocar de
+  // linha numa conversa existente é impossível por construção.
+  const chave = typeof body.slug === "string" && body.slug ? body.slug : undefined;
+  const linhaId = linhaIdDoPedido(chave);
+  if (chave && !(await jidConfereComChave(chave, body.jid).catch(() => true))) {
+    return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
+  }
+  const controle = urlDeControleDoPedido(chave);
+
   try {
     // A assinatura é só de quem manda pelo painel com assinatura ativa e departamento;
     // Basic (MCP/plantão/sync) e `humano: true` não têm `meta` e saem sem assinatura.
     const nome = meta && (await deveAssinar(meta.usuario)) ? await nomeDeQuemEnvia(meta.usuario) : null;
     const baloesEnviados = nome ? assinarBaloes(baloes, nome) : baloes;
     const textoEnviado = nome ? assinar(text, nome) : text;
-    const res = await fetch(`${CONTROL_URL}/send`, {
+    const res = await fetch(`${controle}/send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         jid: body.jid,
         text: textoEnviado,
         humano: body.humano === true,
-        slug: body.slug,
+        // O coletor da linha enxerga só o slug puro dela (o DATA_DIR é dele).
+        slug: chave ? slugPuroDoPedido(chave) : body.slug,
         typos: body.typos === true,
         umBalao: body.umBalao === true,
         ...(baloesEnviados.length ? { baloes: baloesEnviados } : {}),
@@ -98,7 +111,7 @@ export async function POST(req: Request) {
     }
     if (meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
     // 202 = ticket agendado (entrega humanizada assíncrona); 200 = síncrono/aguardar.
-    return NextResponse.json(data, { status: res.status });
+    return NextResponse.json({ ...data, linha: linhaId }, { status: res.status });
   } catch (err) {
     if (req.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
       return NextResponse.json({ ok: false, cancelado: true }, { status: 499 });

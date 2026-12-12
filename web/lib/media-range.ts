@@ -1,9 +1,12 @@
 export function parseRange(
   header: string,
   size: number,
-): { start: number; end: number } | 'unsatisfiable' {
+): { start: number; end: number } | 'unsatisfiable' | 'ignore' {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
-  if (!match || size === 0) return 'unsatisfiable';
+  // Sintaxe que não entendemos (multi-range, outra unidade, lixo): a RFC manda
+  // ignorar o Range e servir o arquivo inteiro (200), não recusar com 416.
+  if (!match) return 'ignore';
+  if (size === 0) return 'unsatisfiable';
 
   const first = match[1] ?? '';
   const last = match[2] ?? '';

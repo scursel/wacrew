@@ -1,5 +1,5 @@
 import { type Contacts, buildContacts, displayNameOf, numberFromJid, roleOf } from "./contacts";
-import { type GroupSummary, type MessageView, listGroups, readGroupRecords } from "./data";
+import { type GroupSummary, type MessageView, chaveDoGrupo, listGroups, readGroupRecords } from "./data";
 import { fundirMensagens } from "./dm-irmaos";
 import { readTriage } from "./triage";
 import { type SlaBand, aguardandoValido, buildSlaInfo } from "./sla";
@@ -226,7 +226,7 @@ export function candidatosDoInbox<T extends { slug: string }>(
   opts: OpcoesInbox = {},
 ): T[] {
   return groups.filter(
-    (g) => (!opts.slugs || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[g.slug]),
+    (g) => (!opts.slugs || opts.slugs.has(g.slug)) && (opts.ignorarSilenciados || !muted[(g as unknown as GroupSummary).chave ?? g.slug]),
   );
 }
 
@@ -242,13 +242,13 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
 
   const items = await Promise.all(
     agruparConversas(candidates, opts.canonicoDe).map(async ({ slug, membros }) => {
-      const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(m.slug))), contacts);
+      const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(chaveDoGrupo(m as GroupSummary)))), contacts);
       if (!verdict) return null;
       const g = membros.find((m) => m.slug === slug) ?? membros[0];
       if (!g) return null;
 
       // Resolvido até aqui? (lastResolved >= timestamp do gatilho) → some.
-      const resolvedAt = membros.map((m) => triage.resolved[m.slug] ?? "").reduce((a, b) => (b > a ? b : a), "");
+      const resolvedAt = membros.map((m) => triage.resolved[chaveDoGrupo(m as GroupSummary)] ?? "").reduce((a, b) => (b > a ? b : a), "");
       if (resolvedAt && resolvedAt >= verdict.timestamp) return null;
 
       const sla = buildSlaInfo(verdict.waitingSince, now);
