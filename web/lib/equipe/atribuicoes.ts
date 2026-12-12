@@ -20,7 +20,7 @@ export type Atribuicoes = Record<string, Atribuicao>;
 export type EventoAtribuicao =
   | { tipo: 'assumir'; por: string }
   | { tipo: 'responder'; por: string }
-  | { tipo: 'delegar'; por: string; para: string | null; departamento?: string | null; nota?: string }
+  | { tipo: 'delegar'; por: string; para: string | null; departamento?: string | null; nota?: string; resumo?: string; motivo?: string }
   | { tipo: 'soltar'; por: string }
   | { tipo: 'departamento'; por: string; departamento: string | null }
   | { tipo: 'sugestao'; departamento: string | null; viuAte?: string }
@@ -35,6 +35,10 @@ export interface RegistroEventoAtribuicao {
   para?: string | null;
   departamento?: string | null;
   nota?: string;
+  /** Resumo da passagem (F8): o que quem recebe precisa saber sem reler a conversa. */
+  resumo?: string;
+  /** Motivo curto da delegação (F8): "precisa de pneu — só Oficina". */
+  motivo?: string;
 }
 
 export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao, agoraIso: string): Atribuicoes {
@@ -137,6 +141,8 @@ export function atribuirRoundRobinSeLivre(
   por: string,
   departamentoId: string,
   membros: string[],
+  /** Resumo da passagem gravado no evento (F8); ausente = comportamento anterior. */
+  resumo?: string,
 ): Promise<ResultadoRoundRobin> {
   return serializar(async () => {
     const estado = await lerStrict();
@@ -146,7 +152,7 @@ export function atribuirRoundRobinSeLivre(
     const base: Atribuicao = atual ?? { departamento: null, origemDepartamento: null, responsavel: null, desde: null };
     if (!escolhido) return { atribuicao: base, aplicou: false, escolhido: null };
     const ts = new Date().toISOString();
-    const ev: EventoAtribuicao = { tipo: 'delegar', por, para: escolhido };
+    const ev: EventoAtribuicao = { tipo: 'delegar', por, para: escolhido, ...(resumo ? { resumo } : {}) };
     const proximo = aplicar(estado, slug, ev, ts);
     await gravarEstado(proximo, slug, ev, ts);
     return { atribuicao: proximo[slug]!, aplicou: true, escolhido };

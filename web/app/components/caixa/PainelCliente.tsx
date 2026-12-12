@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { type MidiaResumo, type PainelCliente as Dados, quandoCurto } from "@/lib/caixa";
 import { instanteLongo } from "@/lib/formatar-data";
 import { ContextoCard } from "../ContextoCard";
+import { CardPassagem } from "./CardPassagem";
 import { BotaoOrcamento } from "../BotaoOrcamento";
 import { ResumoConversa } from "../ResumoConversa";
 import { EstadoNotas, NotesPanel, useNotas } from "../NotesPanel";
@@ -260,6 +261,7 @@ export function PainelCliente({
 
       <ContextoCard dados={dados} onEtiquetas={onSalvo} />
 
+      <CardPassagem slug={dados.slug} />
       <Secao
         id="veiculo"
         titulo="Veículo"

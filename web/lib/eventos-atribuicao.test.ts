@@ -32,6 +32,15 @@ describe('textoEventoAuditoria', () => {
     expect(textoEventoAuditoria(ev({ tipo: 'resolver' }))).toBe('Alguém marcou como resolvida');
   });
 
+  it('delegação mostra motivo e resumo da passagem, com a nota legada como ponte', () => {
+    expect(
+      textoEventoAuditoria(ev({ tipo: 'delegar', por: 'ana', porNome: 'Ana', para: 'bia', paraNome: 'Bia', resumo: 'Só Oficina.', motivo: 'precisa de pneu' })),
+    ).toBe('Ana delegou para Bia (precisa de pneu) — "Só Oficina."');
+    expect(
+      textoEventoAuditoria(ev({ tipo: 'delegar', por: 'ana', porNome: 'Ana', para: 'bia', paraNome: 'Bia', nota: 'legado' })),
+    ).toBe('Ana delegou para Bia — "legado"');
+  });
+
   it('tipo desconhecido continua legível', () => {
     expect(textoEventoAuditoria(ev({ tipo: 'novidade', por: 'ana' }))).toBe('ana · novidade');
   });
