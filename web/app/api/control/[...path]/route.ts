@@ -52,12 +52,18 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
     return NextResponse.json({ error: "rota não permitida" }, { status: 404 });
   }
 
-  const upstream = await fetch(`${CONTROL_URL}/${route}`, {
-    method: req.method,
-    headers: { "content-type": "application/json" },
-    body: req.method === "GET" ? undefined : await req.text(),
-    signal: AbortSignal.timeout(15_000),
-  });
+const search = new URL(req.url).search;
+  let upstream: Response;
+  try {
+    upstream = await fetch(`${CONTROL_URL}/${route}${search}`, {
+      method: req.method,
+      headers: { "content-type": "application/json" },
+      body: req.method === "GET" ? undefined : await req.text(),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    return NextResponse.json({ error: "collector unreachable" }, { status: 502 });
+  }
   const body = (await upstream.json().catch(() => ({ error: "resposta inválida" }))) as unknown;
   return NextResponse.json(body, { status: upstream.status });
 }

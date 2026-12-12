@@ -13,7 +13,7 @@ export type MotivoTicket =
   | 'operador';
 export type Urgencia = 'agora' | 'normal' | 'calma';
 export type Regime = 'agora' | 'ativa' | 'fria';
-export type OrigemTicket = 'mcp' | 'despacho' | 'api';
+export type OrigemTicket = 'mcp' | 'api';
 
 export interface OptsTicket {
   typos: boolean;
@@ -52,6 +52,13 @@ export interface Ticket {
   tentativas: number;
   lido: boolean;
   atualizadoEm: number;
+  /**
+   * Em grupo: user parts de quem esta resposta atende (quem foi citado, ou o
+   * último cliente que falou). Só mensagem/digitação deles adia ou interrompe;
+   * o resto do grupo conversando não segura a entrega. Ausente (DM, ticket
+   * antigo) = qualquer cliente do chat conta, como sempre foi.
+   */
+  alvos?: string[];
 }
 
 /** Pedido recusado antes de virar ticket (nada a enviar, tudo repetido): erro do chamador, não do coletor. */
@@ -141,6 +148,7 @@ export function novoTicket(p: {
   regime: Regime;
   /** Ritmo de digitação do perfil do chat, pra estimativa de duração. */
   cps?: number;
+  alvos?: string[];
 }): Ticket {
   const { cps, ...resto } = p;
   return {

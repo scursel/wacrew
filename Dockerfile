@@ -28,6 +28,10 @@ COPY . .
 RUN npm run build && npm --prefix web run build
 
 ENV NODE_ENV=production
+
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS -o /dev/null "http://localhost:${PORT:-3000}/login"
 RUN chmod +x docker-entrypoint.sh
 # entrypoint: sobe o Tailscale (se TS_AUTHKEY) e depois coletor + painel juntos.
 CMD ["sh", "/app/docker-entrypoint.sh"]

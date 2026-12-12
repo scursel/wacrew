@@ -17,6 +17,7 @@ import {
   rotuloDoMes,
   somarDias,
 } from "@/lib/agenda-semana";
+import { pedirDesconexao } from "@/lib/google/desconexao";
 import type { EstadoAgenda, Evento } from "@/lib/google/evento";
 import { ConectarGoogle } from "./ConectarGoogle";
 import { EventoModal } from "./EventoModal";
@@ -209,8 +210,11 @@ function AgendaConectada({
   }
 
   async function desconectar() {
-    await fetch("/api/google/desconectar", { method: "POST" }).catch(() => undefined);
-    aoDesconectar();
+    if (await pedirDesconexao()) {
+      aoDesconectar();
+      return;
+    }
+    setAviso("Não deu para desconectar o Google. A agenda continua conectada; tente de novo.");
   }
 
   const semana = numeroDaSemana(segunda);

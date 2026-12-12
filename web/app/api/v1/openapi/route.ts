@@ -95,7 +95,34 @@ export const GET = rota("read", async ({ req }) => {
         post: {
           summary: "Envia texto ou mídia por URL",
           parameters: [{ name: "Idempotency-Key", in: "header", schema: { type: "string" } }],
-          responses: { 200: { description: "enviado" }, 400: respostaErroRef },
+          responses: {
+            200: {
+              description:
+                "enviado. Envio humanizado (padrão) traz ticket, startsInSeconds e typingSeconds; sem ticket quando o envio é imediato",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      data: {
+                        type: "object",
+                        properties: {
+                          slug: { type: "string" },
+                          jid: { type: "string" },
+                          mode: { type: "string", enum: ["confirm", "autonomous"] },
+                          sent: { type: "string", enum: ["text", "media"] },
+                          ticket: { type: "string", description: "id da entrega agendada (status_envio / cancelar_envio)" },
+                          startsInSeconds: { type: "number", description: "segundos até começar a digitar" },
+                          typingSeconds: { type: "number", description: "duração estimada da digitação, depois de começar" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            400: respostaErroRef,
+          },
         },
       },
       "/chats/{slug}/events": { get: { summary: "SSE das mensagens novas", responses: { 200: { description: "text/event-stream" } } } },

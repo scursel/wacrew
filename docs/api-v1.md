@@ -97,6 +97,17 @@ A resposta traz o `mode` do chat: `confirm` significa que a convenção interna 
 aprovação humana antes de mandar. A API **não bloqueia** — quem decide é o
 integrador, mas o dado está lá.
 
+Por padrão o envio é humanizado (visto, digitando, pausas) e entra como entrega
+agendada. Nesse caso a resposta também traz:
+
+- `ticket`: id da entrega. Use com `status_envio` ou `cancelar_envio` (MCP) para
+  acompanhar ou cancelar.
+- `startsInSeconds`: segundos até a digitação começar (vem de `previsao_s`).
+- `typingSeconds`: duração estimada da digitação depois que começa (vem de `duracao_s`).
+
+Os três campos só aparecem quando o coletor os devolve, por exemplo não aparecem
+com `"human": false`.
+
 ## Tempo real
 
 ```js
