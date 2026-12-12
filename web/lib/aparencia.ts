@@ -52,7 +52,8 @@ export function iniciais(nome: string): string {
 }
 
 export function tipoPeloSlug(slug: string): 'grupo' | 'dm' {
-  return slug.startsWith('dm-') ? 'dm' : 'grupo';
+  const puro = slug.includes('--') ? slug.slice(slug.indexOf('--') + 2) : slug;
+  return puro.startsWith('dm-') ? 'dm' : 'grupo';
 }
 
 const MIN = 60_000;

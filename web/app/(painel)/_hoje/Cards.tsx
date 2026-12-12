@@ -32,6 +32,20 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
         </>
       }
     >
+      {esperando.porLinha && esperando.porLinha.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 pb-3">
+          {esperando.porLinha.map((l) => (
+            <span
+              key={l.linha}
+              title={`${l.total} esperando há menos de 7 dias · ${l.acimaDe4h} há mais de 4 h`}
+              className="inline-flex h-6 items-center rounded-[5px] border border-line-2 px-1.5 font-mono text-[11.5px] tabular-nums text-fg-dim"
+            >
+              {l.rotulo}: {l.total}
+              {l.acimaDe4h > 0 ? ` · ${l.acimaDe4h} >4h` : ""}
+            </span>
+          ))}
+        </div>
+      )}
       {esperando.linhas.length === 0 ? (
         <Vazio titulo="Ninguém esperando resposta">
           Quando um cliente escrever e ficar sem resposta, ele aparece aqui, o mais antigo primeiro.

@@ -57,6 +57,25 @@ export function fraseDoDia(p: { esperando: number; comIa: number | null; comprom
 export const ESPERA_PARADA_MS = 7 * 24 * H_MS;
 
 /** Esperando (só o que ainda dá para salvar), quantos passaram de 4 h e quantos estão parados. */
+export interface ResumoEsperandoPorLinha {
+  linha: string;
+  rotulo: string;
+  total: number;
+  acimaDe4h: number;
+}
+
+/** O mesmo resumo de espera, separado por linha (multi-linha, fatia 9). Sem linha = padrão. */
+export function resumoEsperandoPorLinha(
+  itens: Array<{ waitingMs: number; linha?: string }>,
+  linhas: Array<{ id: string; rotulo: string }>,
+  padraoId = 'principal',
+): ResumoEsperandoPorLinha[] {
+  return linhas.map((l) => {
+    const r = resumoEsperando(itens.filter((i) => (i.linha ?? padraoId) === l.id));
+    return { linha: l.id, rotulo: l.rotulo, total: r.total, acimaDe4h: r.acimaDe4h };
+  });
+}
+
 export function resumoEsperando(itens: Array<{ waitingMs: number }>): { total: number; acimaDe4h: number; paradas: number } {
   const vivas = itens.filter((i) => i.waitingMs <= ESPERA_PARADA_MS);
   return {

@@ -17,6 +17,8 @@ const ADORMECIDO_MS = 14 * D_MS;
 export interface EntradaMetrica {
   slug: string;
   nome: string;
+  linha?: string;
+  linhaRotulo?: string;
   /** `papel` separa o cliente de quem é do time; sem ele, o que não é meu conta como cliente. */
   mensagens: Array<{ timestamp: string; fromMe: boolean; papel?: Role }>;
 }

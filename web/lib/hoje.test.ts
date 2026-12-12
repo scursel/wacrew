@@ -10,6 +10,7 @@ import {
   ordenarTickets,
   resumoDaFila,
   resumoEsperando,
+  resumoEsperandoPorLinha,
   sinaisDoDia,
   textoDaFila,
 } from './hoje';
@@ -61,6 +62,23 @@ describe('resumoEsperando', () => {
       acimaDe4h: 1,
       paradas: 0,
     });
+  });
+  it('multi-linha: separa esperando e >4h por linha (sem linha = padrão)', () => {
+    const r = resumoEsperandoPorLinha(
+      [
+        { waitingMs: 5 * H },
+        { waitingMs: 10 * MIN, linha: 'oficina' },
+        { waitingMs: 6 * H, linha: 'oficina' },
+      ],
+      [
+        { id: 'principal', rotulo: 'Principal' },
+        { id: 'oficina', rotulo: 'Oficina' },
+      ],
+    );
+    expect(r).toEqual([
+      { linha: 'principal', rotulo: 'Principal', total: 1, acimaDe4h: 1 },
+      { linha: 'oficina', rotulo: 'Oficina', total: 2, acimaDe4h: 1 },
+    ]);
   });
   it('espera de mais de 7 dias fica de fora do total e conta à parte, como na Caixa', () => {
     expect(resumoEsperando([{ waitingMs: 2 * H }, { waitingMs: 7 * 24 * H + 1 }, { waitingMs: 30 * 24 * H }])).toEqual({
