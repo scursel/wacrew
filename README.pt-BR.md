@@ -45,7 +45,7 @@ Chatbot não resolve. Resposta pronta tem cara de robô, o cliente sente e a rel
 - **Se move como gente.** Visto, digitando, pausa entre balões, e para se o cliente escrever de novo ou se você responder pelo celular.
 - **Você continua no comando.** O modo Confirmar é o padrão: nada sai sem o seu OK. Se o cliente perguntar se é IA, ela não mente; para e devolve a conversa para você.
 
-![Conversa de cliente no WACrew: respostas da IA entregues em balões, com contrato, pessoas e notas do cliente ao lado](docs/screenshots/caixa-conversa.webp)
+![Conversa de cliente no WACrew: respostas da IA entregues em balões, com pessoas, notas e orçamentos do cliente ao lado](docs/screenshots/caixa-conversa.webp)
 
 **O motor que faz a IA parecer gente:**
 
@@ -64,8 +64,8 @@ Chatbot não resolve. Resposta pronta tem cara de robô, o cliente sente e a rel
 | | |
 |---|---|
 | **Caixa de entrada.** Leia e responda às mensagens dos clientes, com assistência de IA por conversa. | ![Tela Hoje: quem está esperando, o que a IA está fazendo, sinais e agenda do dia](docs/screenshots/hoje.webp) **Hoje.** Quem espera e há quanto tempo, o que a IA está fazendo, sinais e a agenda do dia. |
-| ![Painel com volume de mensagens, tempo de primeira resposta e quem respondeu](docs/screenshots/dashboard.webp) **Painel.** Volume, tempo de primeira resposta, quem respondeu, clientes mais ativos e entregas por mês. | ![Quadro de clientes com tempo de espera, etiquetas e última mensagem](docs/screenshots/clientes-quadro.webp) **Clientes.** Tabela e quadro, com contrato, entregas e tempo de espera de cada cliente. |
-| **Escritório 2D.** Uma mesa por projeto. Chegou mensagem, a mesa fica vermelha na hora, com som. | ![Semana do Google Agenda dentro do painel](docs/screenshots/agenda.webp) **Agenda.** O seu Google Agenda dentro do painel, editável por você ou pela IA. |
+| ![Painel com volume de mensagens, tempo de primeira resposta e quem respondeu](docs/screenshots/dashboard.webp) **Painel.** Volume, tempo de primeira resposta, quem respondeu e clientes mais ativos. | ![Quadro de clientes com tempo de espera, etiquetas e última mensagem](docs/screenshots/clientes-quadro.webp) **Clientes.** Tabela e quadro, com tempo de espera, etiquetas e última mensagem de cada cliente. |
+| **Escritório 2D.** Uma mesa por cliente. Chegou mensagem, a mesa fica vermelha na hora, com som. | ![Semana do Google Agenda dentro do painel](docs/screenshots/agenda.webp) **Agenda.** O seu Google Agenda dentro do painel, editável por você ou pela IA. |
 
 Mais telas em [`docs/screenshots/`](docs/screenshots): acesso da equipe, notificações, links de projeto, configurações e a paleta de comandos.
 
@@ -166,7 +166,7 @@ claude mcp add wacrew -e WAC_CLOUD_URL=https://trabalho.exemplo.com \
 | Ler | `listar_grupos`, `ler_mensagens`, `buscar`, `listar_contatos`, `caixa_de_entrada`, `novidades`, `resumo_do_dia`, `ler_notas`, `estado_triagem` |
 | Mídia | `transcrever`, `ver_imagem`, `ver_video`, `assistir_video`, `ler_documento` |
 | Responder | `preparar_resposta`, `revisar_texto`, `responder`, `responder_midia`, `editar_mensagem`, `reagir`, `status_envio`, `cancelar_envio`, `gerar_voz` |
-| Triagem e CRM | `marcar_resolvido`, `silenciar_grupo`, `anotar`, `etiquetar`, `alertar_chat`, `definir_modo`, `definir_contrato`, `registrar_feature`, `dashboard`, `editar_perfil` |
+| Triagem e CRM | `marcar_resolvido`, `silenciar_grupo`, `anotar`, `etiquetar`, `alertar_chat`, `definir_modo`, `editar_perfil` |
 | Agenda | `agenda_ver`, `agenda_marcar`, `agenda_editar`, `agenda_apagar` |
 
 Destaques:

@@ -80,10 +80,10 @@ código — então NÃO burle o `confirmar`. Pra saber o modo de um chat sem env
 ## Equipe no painel
 
 O operador cria contas e departamentos em `/equipe`, escolhe os membros e seu nome na assinatura.
-Toda a equipe vê todas as conversas, sem acesso a QR, notas, contrato nem copiloto. A Caixa tem
+Toda a equipe vê todas as conversas, sem acesso a QR, notas nem copiloto. A Caixa tem
 vistas Fila, Esperando, Departamento, Minhas e Todas. Cada conversa pode ter departamento e
 responsável: assumir, delegar ou soltar; responder assume e resolver solta. A IA pré-seleciona
-o departamento quando disponível (`WAC_DEPARTAMENTO_MODEL` troca o modelo); sem IA, fica sem
+o departamento quando disponível (modelo escolhido em **Configurações › Avançado › Modelos de IA**); sem IA, fica sem
 departamento até a escolha manual. Envios pelo painel levam `*Nome:*` na primeira linha; MCP,
 plantão, sync e envios humanos não levam assinatura. O envio passa pelos bloqueios da revisão
 (tu, culpa, balão repetido). Toda mensagem do atendente é gravada com
@@ -187,20 +187,6 @@ parte pode ter saído. `citar: <id>` responde uma mensagem específica (reply). 
 correção sai como balão `*palavra`, nunca edição. Teto por chat: `definir_modo(grupo,
 latencia_maxima_s)`. Config em `data/expediente.json`: `segurarEnvios` (represa até a próxima
 abertura em vez de só atrasar) e `presencaCoerente` (online ao ler/digitar, offline depois).
-
-## Despacho (fila de decisões)
-
-Itens numerados chegam no self-chat do operador depois de cada passada da triagem. Ele responde
-`ok N` / `não N` / `edita N: texto` / `ok todos` ali mesmo; o coletor executa. O agente de triagem
-por chat liga em `/links` ou via `definir_modo({ grupo, agente: "issue" })`. A label `claude` numa
-issue dispara o executor de PR (workflow reutilizável no repositório `AGENTES_REPO`, instalado por
-`scripts/agente-pr-instalar.sh`), que abre um PR draft no repositório do cliente.
-
-## Entregas e contrato
-
-Ao concluir uma funcionalidade pra um cliente, chame `registrar_feature(grupo, nome, ref)` — é o que alimenta
-o contador de entregas do dashboard. Estado comercial do chat: `definir_contrato`. Pra saber quem está ativo
-demais pro contrato ou perto de renovar: tool `dashboard` (ou a tela `/dashboard`).
 
 ## Mídia na nuvem (`midia_pendente`) — NÃO é erro
 
@@ -309,13 +295,10 @@ Contratos de tool que já confundiram agentes (leia o retorno, não chute parâm
 
 O coletor **usa** o Baileys como lib npm (`baileys`, canal `7.0.0-rc*`), com um patch local em
 `patches/` reaplicado pelo `patch-package` no `postinstall`. Não é fork: atualizar é bump de versão.
-Três camadas mantêm o projeto em dia:
+Duas camadas mantêm o projeto em dia:
 - **Dependabot** (`.github/dependabot.yml`): só pro `baileys`, semanal, abre PR quando sai versão.
 - **Bump manual:** `npm install baileys@<versão>`; se o patch não bater, reaplique o hunk de
   `process-message.js` e regenere com `npx patch-package baileys` (apague o `.patch` antigo).
-- **Vigia no radar do coletor:** uma vez por dia checa a `master` do Baileys e o dist-tag do npm e
-  manda resumo no self-chat do operador. Config em `radar.config.json`: `upstreamAtivo`
-  (default true) e `upstreamIntervaloH` (default 24). Estado em `.radar-status.json` → `upstream`.
 
 ## Escritório 2D (`/escritorio`)
 
