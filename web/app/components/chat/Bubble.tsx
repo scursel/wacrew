@@ -7,6 +7,7 @@ import { type Autoria, agruparReacoes, horaCurta } from "@/lib/caixa";
 import type { MessageView, PollView } from "@/lib/data";
 import { instanteLongo } from "@/lib/formatar-data";
 import { descricaoImagem } from "@/lib/midia-imagem";
+import { reduzirMovimento } from "@/lib/movimento";
 import { LiveAudio } from "../LiveAudio";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Avatar, Button, cn, Icone, ScanShimmer } from "../ui";
@@ -798,6 +799,19 @@ const MIDIA_SEM_ARQUIVO: Record<string, string> = {
   document: "documento",
 };
 
+/**
+ * GIF em loop; com movimento reduzido não toca sozinho e mostra os controles.
+ * Começa "reduzido" (mesmo HTML no servidor e no 1º render) e só libera o autoplay
+ * depois do mount, quando a preferência já foi lida: quem não reduz vê o GIF tocar
+ * logo após carregar; quem reduz nunca vê o GIF tocar.
+ */
+function GifVideo({ src }: { src: string }) {
+  const [reduzir, setReduzir] = useState(true);
+  useEffect(() => setReduzir(reduzirMovimento()), []);
+  // biome-ignore lint/a11y/useMediaCaption: GIF não tem legenda nem áudio
+  return <video src={src} controls={reduzir} autoPlay={!reduzir} loop={!reduzir} muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />;
+}
+
 function Media({ slug, m }: { slug: string; m: MessageView }) {
   const rotas = useRotas();
   const [videoAberto, setVideoAberto] = useState(false);
@@ -833,11 +847,8 @@ function Media({ slug, m }: { slug: string; m: MessageView }) {
           <Transcribe slug={slug} mediaPath={m.mediaPath} initial={m.transcript} />
         </div>
       );
-    case "gif":
-      return (
-        // biome-ignore lint/a11y/useMediaCaption: GIF não tem legenda nem áudio
-        <video src={src} autoPlay loop muted playsInline className="mb-2 w-[280px] max-w-full rounded-[8px] border border-line" />
-      );
+case "gif":
+      return <GifVideo src={src} />;
     case "image":
 return <Imagem src={src} ampliavel alt={descricaoImagem(m.type, m.text, m.senderName)} className="mb-2 w-[320px] max-w-full rounded-[8px] border border-line" />;
     case "sticker":
