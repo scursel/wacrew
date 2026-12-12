@@ -10,7 +10,7 @@ import { env } from '../config/env.js';
 import type { MetaEnvio, OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { type FilaEnvio, resumoTicket } from '../humano/fila.js';
-import { RecusaEnvio } from '../humano/fila-core.js';
+import { RecusaEnvio, type Ticket } from '../humano/fila-core.js';
 import { logger } from '../logger.js';
 import { slugify } from '../storage/paths.js';
 import { criarResolvedorDeJid, NumeroInexistente } from '../whatsapp/jid-canonico.js';
@@ -283,6 +283,17 @@ export function startControlServer(
   antiFlood?: AntiFlood,
 ): import('node:http').Server {
   const allowed = allowedDirs.map((d) => resolve(d));
+  // Ticket que fechou sem nada enviado (interrompido por mensagem nova, pelo
+  // operador, por falha ou cancelado) devolve a vaga do anti-flood. Sem isso,
+  // cada tentativa derrubada contava como envio e, num grupo movimentado,
+  // poucas tentativas esgotavam o ritmo do chat: 429 sem nenhum chat bloqueado.
+  if (fila && antiFlood) {
+    fila.on('entrega', (t: Ticket) => {
+      if (t.enviados === 0 && (t.estado === 'interrompido' || t.estado === 'cancelado')) {
+        antiFlood.estornar(t.id);
+      }
+    });
+  }
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
   const atender = (req: IncomingMessage, res: ServerResponse) => {
     const json = (code: number, body: unknown) => {

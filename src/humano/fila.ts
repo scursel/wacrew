@@ -45,7 +45,14 @@ import {
   type Urgencia,
 } from './fila-core.js';
 import { calcularLatencia, estimarConsumo, LATENCIA } from './latencia.js';
-import { lerHistorico, loadPerfilEnvio, pendentesDoCliente, ultimaDoCliente } from './perfil.js';
+import {
+  alvosDaResposta,
+  conversaCom,
+  lerHistorico,
+  loadPerfilEnvio,
+  pendentesDoCliente,
+  ultimaDoCliente,
+} from './perfil.js';
 import { planoDeEntrega } from './plano.js';
 import { Presenca } from './presenca.js';
 import { aoPresenca, aoReceberMensagem, type MsgVigia, type PresencaVigia } from './vigia.js';
@@ -83,6 +90,13 @@ const ARQUIVO_EQUIPE = '.team.json';
 const EQUIPE_TTL_MS = 60_000;
 const FUSO_PADRAO = 'America/Sao_Paulo';
 
+const ehGrupo = (jid: string): boolean => jid.endsWith('@g.us');
+
+function tetoGrupo_s(): number {
+  const n = Number(process.env.WAC_LATENCIA_MAX_GRUPO_S);
+  return Number.isFinite(n) && n > 0 ? n : LATENCIA.latenciaMaximaGrupo_s;
+}
+
 export function resumoTicket(t: Ticket) {
   return {
     ticket: t.id,
@@ -100,6 +114,7 @@ export function resumoTicket(t: Ticket) {
     regime: t.regime,
     mensagensNovas: t.mensagensNovas,
     origem: t.origem,
+    ...(t.alvos ? { alvos: t.alvos } : {}),
   };
 }
 
@@ -199,7 +214,12 @@ export class FilaEnvio extends EventEmitter {
       );
     }
     const equipe = await this.lerEquipe();
-    const ultima = ultimaDoCliente(historico, equipe);
+    // Em grupo, a resposta é para alguém: só a conversa com essa pessoa conta
+    // para a espera (o que ela mandou para ler/assistir) e para interromper.
+    const grupo = ehGrupo(p.jid);
+    const alvos = grupo ? alvosDaResposta(historico, equipe, p.citar) : undefined;
+    const conversa = alvos ? conversaCom(historico, alvos) : historico;
+    const ultima = ultimaDoCliente(conversa, equipe);
     const cfg = await lerExpediente(this.deps.dataDir);
     const agoraDate = new Date(agora);
     const fora = cfg?.ativo === true && foraDaFaixa(agoraDate, cfg);
@@ -217,8 +237,10 @@ export class FilaEnvio extends EventEmitter {
         segurarPor_s: abertura ? (abertura.getTime() - agora) / 1000 : null,
         urgencia: p.urgencia ?? 'normal',
         decorrido_s: p.decorrido_s ?? 0,
-        latenciaMaxima_s: p.latenciaMaxima_s ?? LATENCIA.latenciaMaximaPadrao_s,
-        consumo_s: estimarConsumo(pendentesDoCliente(historico, equipe), this.rng),
+        latenciaMaxima_s:
+          p.latenciaMaxima_s ??
+          (grupo && !abertura ? tetoGrupo_s() : LATENCIA.latenciaMaximaPadrao_s),
+        consumo_s: estimarConsumo(pendentesDoCliente(conversa, equipe), this.rng),
         ...(p.tempoHumano_s !== undefined ? { tempoHumano_s: p.tempoHumano_s } : {}),
       },
       this.rng,
@@ -242,6 +264,7 @@ export class FilaEnvio extends EventEmitter {
       entregarEm: agora + Math.round(lat.esperaAteDigitar_s * 1000),
       regime: lat.regime,
       ...(perfil.charsPorSegundo ? { cps: perfil.charsPorSegundo } : {}),
+      ...(alvos ? { alvos } : {}),
     });
     const r = enfileirarNoEstado(this.estado, ticket, agora);
     if (r.anterior) {

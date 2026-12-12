@@ -361,7 +361,8 @@ const INSTRUCTIONS_BASE = [
   "",
   "ENTREGA: responder devolve um TICKET; a msg sai depois, com latência humana. status_envio",
   "acompanha; cancelar_envio cancela (se o operador disser 'cancela', chame NA HORA).",
-  "'Entrega interrompida' no plantão: releia o chat e responda de novo. `urgencia: 'agora'`",
+  "'Entrega interrompida' no plantão: releia o chat e responda de novo. Em grupo, só quem a",
+  "resposta atende interrompe (o citado em `citar`, ou o último cliente que falou). `urgencia: 'agora'`",
   "só quando o cliente espera um ok. Depois de cancelar ou interromper, ler_mensagens antes.",
   "Passe `tempo_humano_s` (quanto uma pessoa levaria): o código atrasa só uma fração disso.",
 ].join("\n");
@@ -1153,7 +1154,9 @@ server.registerTool(
       "ENTREGA: devolve um TICKET na hora; a mensagem sai depois com latência humana (segundos numa " +
       "conversa ativa, minutos a horas numa fria), visto antes do digitando, digitação na velocidade do " +
       "operador. Novo responder no mesmo chat SUBSTITUI o ticket anterior. Acompanhe com status_envio; " +
-      "cancelar_envio cancela. Se o plantão avisar 'Entrega interrompida', releia o chat e responda de novo.",
+      "cancelar_envio cancela. Se o plantão avisar 'Entrega interrompida', releia o chat e responda de novo. " +
+      "Em grupo, só a pessoa que a resposta atende (a citada em `citar` ou, sem citar, o último cliente que " +
+      "falou) adia ou interrompe; o resto do grupo conversando não segura o envio.",
     inputSchema: {
       grupo: z
         .string()
