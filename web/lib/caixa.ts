@@ -3,7 +3,7 @@
  * servem ao servidor, ao cliente e aos testes. Datas sempre no fuso de Brasília,
  * para o HTML do servidor bater com o do navegador.
  */
-import { formatarPlaca, normalizarPlaca } from './placa';
+import { formatarPlaca, placaCasa } from './placa';
 import type { Veiculo } from './veiculos';
 
 const FUSO = 'America/Sao_Paulo';
@@ -353,7 +353,6 @@ export function montarFila(
   const q = normalizar(opts.filtro ?? '');
   const tipoFiltro = opts.tipo ?? 'todos';
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
-  const qPlaca = normalizarPlaca(opts.filtro ?? '');
   const casa = (l: LinhaFila) => {
     if (tipoFiltro !== 'todos' && l.tipo !== tipoFiltro) return false;
     const convTags = porSlug.get(l.slug)?.etiquetas ?? [];
@@ -361,7 +360,8 @@ export function montarFila(
       const set = new Set(convTags.map(normalizar));
       if (!tagsFiltro.every((t) => set.has(t))) return false;
     }
-    if (qPlaca.length >= 3 && (porSlug.get(l.slug)?.placas ?? []).some((p) => p.includes(qPlaca))) return true;
+    // Placa nas duas grafias (antiga/Mercosul) casa do mesmo jeito.
+    if ((porSlug.get(l.slug)?.placas ?? []).some((p) => placaCasa(opts.filtro ?? '', p))) return true;
     return !q || normalizar(l.nome).includes(q) || convTags.some((et) => normalizar(et).includes(q));
   };
 

@@ -101,6 +101,14 @@ describe('montarFila', () => {
     const todas = f.secoes.flatMap((s) => s.linhas);
     expect(todas.map((l) => l.slug)).toEqual(['carlos']);
     expect(todas[0]?.placaPrincipal).toBe('ABC1D23');
+
+    // Mesma placa nas duas grafias: antiga guardada, consulta Mercosul.
+    const comAntiga = [{ ...conversa('carlos', { nome: 'Carlos' }), placas: ['ABC1234'] }];
+    const f2 = montarFila(
+      { esperando: [], conversas: comAntiga, entregas: [], aguardandoOk: [] },
+      { vista: 'todas', filtro: 'ABC1C34' },
+    );
+    expect(f2.secoes.flatMap((s) => s.linhas).map((l) => l.slug)).toEqual(['carlos']);
   });
 
   it('Com a IA junta entregas vivas e perguntas esperando o OK', () => {
