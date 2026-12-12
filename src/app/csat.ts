@@ -115,8 +115,10 @@ export class CsatColetor {
             if (e.respondidoEm) atual.respondidoEm = e.respondidoEm;
             if (typeof e.nota === 'number') atual.nota = e.nota;
           } else if (
-            typeof e.telefoneCanonico === 'string' && e.telefoneCanonico &&
-            typeof e.enviadoEm === 'string' && e.enviadoEm
+            typeof e.telefoneCanonico === 'string' &&
+            e.telefoneCanonico &&
+            typeof e.enviadoEm === 'string' &&
+            e.enviadoEm
           ) {
             porJob.set(e.jobId, {
               telefoneCanonico: e.telefoneCanonico,
@@ -127,7 +129,9 @@ export class CsatColetor {
               ...(typeof e.respondidoEm === 'string' ? { respondidoEm: e.respondidoEm } : {}),
               ...(typeof e.nota === 'number' ? { nota: e.nota } : {}),
               ...(typeof e.agente === 'string' && e.agente ? { agente: e.agente } : {}),
-              ...(typeof e.departamentoId === 'string' && e.departamentoId ? { departamentoId: e.departamentoId } : {}),
+              ...(typeof e.departamentoId === 'string' && e.departamentoId
+                ? { departamentoId: e.departamentoId }
+                : {}),
               ...(typeof e.linha === 'string' && e.linha ? { linha: e.linha } : {}),
             });
           }
@@ -147,7 +151,8 @@ export class CsatColetor {
       const raw = JSON.parse(
         await readFile(join(this.dirGlobal(), '.equipe', 'config.json'), 'utf8'),
       ) as { csatNotaBaixaMax?: unknown };
-      const n = typeof raw.csatNotaBaixaMax === 'number' ? Math.round(raw.csatNotaBaixaMax) : Number.NaN;
+      const n =
+        typeof raw.csatNotaBaixaMax === 'number' ? Math.round(raw.csatNotaBaixaMax) : Number.NaN;
       return Number.isFinite(n) && n >= 1 && n <= 5 ? n : CORTE_PADRAO;
     } catch {
       return CORTE_PADRAO;
@@ -224,7 +229,11 @@ export class CsatColetor {
         telefoneCanonico: aberto.telefoneCanonico,
         timestamp: em,
       });
-      await this.acrescentar(this.arquivoEnvios(), { jobId: aberto.jobId, respondidoEm: em, nota: resposta.nota });
+      await this.acrescentar(this.arquivoEnvios(), {
+        jobId: aberto.jobId,
+        respondidoEm: em,
+        nota: resposta.nota,
+      });
 
       if (resposta.nota <= (await this.corte())) {
         await this.acrescentar(this.arquivoNotificacoes(), {

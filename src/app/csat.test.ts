@@ -20,7 +20,12 @@ function jobCsat(parcial: Partial<JobEnvio> = {}): JobEnvio {
     criadoEm: new Date(AGORA - 60_000).toISOString(),
     criadoPor: 'ana',
     tentativas: 0,
-    payload: { telefoneCanonico: '5511999999999', agente: 'ana', departamentoId: 'vendas', linha: 'principal' },
+    payload: {
+      telefoneCanonico: '5511999999999',
+      agente: 'ana',
+      departamentoId: 'vendas',
+      linha: 'principal',
+    },
     ...parcial,
   };
 }
@@ -86,18 +91,28 @@ describe('CsatColetor', () => {
 
     const notificacoes = await linhas(join('.equipe', 'notificacoes.jsonl'));
     expect(notificacoes).toHaveLength(1);
-    expect(notificacoes[0]).toMatchObject({ para: '@dono', tipo: 'csat', slug: 'dm-5511999999999' });
+    expect(notificacoes[0]).toMatchObject({
+      para: '@dono',
+      tipo: 'csat',
+      slug: 'dm-5511999999999',
+    });
 
     // Segunda resposta: o envio já está respondido, nada novo.
-    await expect(csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '5' })).resolves.toBe(false);
+    await expect(csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '5' })).resolves.toBe(
+      false,
+    );
     expect(await linhas('.csat.jsonl')).toHaveLength(1);
     expect(await linhas(join('.equipe', 'notificacoes.jsonl'))).toHaveLength(1);
   });
 
   it('nota alta grava sem alertar; texto comum e envio vencido (>7d) são ignorados', async () => {
     await csat.antesDeEnviar(jobCsat());
-    await expect(csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: 'quero saber o preço' })).resolves.toBe(false);
-    await expect(csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '5' })).resolves.toBe(true);
+    await expect(
+      csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: 'quero saber o preço' }),
+    ).resolves.toBe(false);
+    await expect(csat.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '5' })).resolves.toBe(
+      true,
+    );
     expect(await linhas(join('.equipe', 'notificacoes.jsonl'))).toHaveLength(0);
 
     const velho = new CsatColetor({
@@ -106,7 +121,9 @@ describe('CsatColetor', () => {
       agora: () => AGORA + 8 * 24 * 60 * 60_000,
     });
     await csat.antesDeEnviar(jobCsat({ id: 'job-2' }));
-    await expect(velho.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '3' })).resolves.toBe(false);
+    await expect(velho.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '3' })).resolves.toBe(
+      false,
+    );
   });
 
   it('recheque cancela quando outro envio ao telefone já saiu', async () => {
