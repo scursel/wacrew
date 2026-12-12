@@ -8,6 +8,10 @@ export interface ExpedienteWebConfig {
   recado_fora: string;
   segurarEnvios?: boolean;
   presencaCoerente?: boolean;
+  /** Mensagem de ausência fora do horário (Feature 3); default false. */
+  avisoAtivo?: boolean;
+  /** Boas-vindas dentro do horário com `recado_dentro`; default false. */
+  avisoBoasVindas?: boolean;
 }
 
 export const EXPEDIENTE_PADRAO: ExpedienteWebConfig = {
@@ -24,6 +28,8 @@ export const EXPEDIENTE_PADRAO: ExpedienteWebConfig = {
   recado_fora: 'Nosso horário de atendimento é de segunda a sexta, das 08h às 18h. Assim que abrirmos, seguimos por aqui!',
   segurarEnvios: false,
   presencaCoerente: true,
+  avisoAtivo: false,
+  avisoBoasVindas: false,
 };
 
 const DIA_POR_WEEKDAY: Record<string, DiaSemana> = {
