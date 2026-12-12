@@ -79,7 +79,7 @@ function CabecalhoSecao({
     </>
   );
   const cls =
-    "sticky top-0 z-[1] flex h-8 w-full items-center gap-2 border-b border-line bg-surface-2 px-5 text-left text-[12px] font-semibold text-fg-dim max-[860px]:px-4";
+    "sticky top-0 z-[1] flex h-8 w-full items-center gap-2 border-b border-line bg-surface-2 px-5 text-left text-[12px] font-semibold text-fg-dim max-[860px]:h-10 max-[860px]:px-4";
   return onAlternar ? (
     <button type="button" aria-expanded={!secao.recolhida} onClick={onAlternar} className={cn(cls, "hover:text-fg")}>
       {conteudo}
@@ -483,7 +483,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                       setEtiquetasSel((cur) => (ativa ? cur.filter((x) => x !== tag) : [...cur, tag]))
                     }
                     className={cn(
-                      "rounded-tag border px-2 py-0.5 text-[11.5px] transition-colors",
+                      "inline-flex min-h-[22px] items-center rounded-tag border px-2 py-0.5 text-[11.5px] transition-colors max-[860px]:min-h-10 max-[860px]:px-3",
                       ativa
                         ? "border-accent bg-accent-soft text-accent"
                         : "border-line bg-surface-2 text-fg-dim hover:text-fg",
@@ -497,7 +497,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                 <button
                   type="button"
                   onClick={() => setMostrarTodasEtiquetas((v) => !v)}
-                  className="rounded-tag border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg-faint hover:text-fg"
+                  className="inline-flex min-h-[22px] items-center rounded-tag border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg-faint hover:text-fg max-[860px]:min-h-10 max-[860px]:px-3"
                 >
                   {mostrarTodasEtiquetas ? "Menos" : `+${todasEtiquetas.length - 6} mais`}
                 </button>
@@ -540,7 +540,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
               type="button"
               onClick={() => setFiltro("")}
               aria-label="Limpar filtro"
-              className="-mr-1 grid h-6 w-6 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg"
+              className="-mr-1 grid h-6 w-6 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
             >
               <Icone nome="x" tamanho={14} />
             </button>

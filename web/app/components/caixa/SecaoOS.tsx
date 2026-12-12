@@ -189,7 +189,7 @@ async function agendar() {
             onClick={() => void definirEtapa(etapa)}
             aria-pressed={etapaSel === etapa}
             className={cn(
-              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors",
+              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors max-[860px]:min-h-10",
               etapaSel === etapa
                 ? "border-accent bg-accent-soft text-accent"
                 : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
