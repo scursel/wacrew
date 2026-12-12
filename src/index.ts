@@ -215,9 +215,9 @@ async function main(): Promise<void> {
   const agendador = new Agendador({
     jobs,
     fila,
-rechecar: async (job) => {
+    rechecar: async (job) => {
       if (job.tipo === 'ausencia') return ausencia.rechecar(job);
-if (job.tipo === 'posvenda') {
+      if (job.tipo === 'posvenda') {
         // Opt-out registrado depois da criação (SAIR no chat ou botão no Hoje) cancela.
         const arquivo = arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE);
         const payload = job.payload ?? {};
@@ -261,7 +261,7 @@ if (job.tipo === 'posvenda') {
       // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
         const slug = msg.conversationSlug;
-if (!msg.fromMe) {
+        if (!msg.fromMe) {
           ultimoInboundPorSlug.set(slug, msg.timestamp.getTime());
           if (ehOptOut(msg.text ?? '')) {
             void registrarOptOut(
