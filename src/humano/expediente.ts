@@ -20,6 +20,10 @@ export interface ExpedienteConfig {
   segurarEnvios?: boolean;
   /** available/unavailable em volta da entrega (default true). */
   presencaCoerente?: boolean;
+  /** Mensagem de ausência fora do horário (Feature 3); default false = não avisa ninguém. */
+  avisoAtivo?: boolean;
+  /** Boas-vindas dentro do horário com `recado_dentro`; default false. */
+  avisoBoasVindas?: boolean;
 }
 
 const DIAS_ORDEM: DiaSemana[] = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];

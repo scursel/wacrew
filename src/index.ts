@@ -19,11 +19,14 @@ import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Agendador } from './app/agendador.js';
 import { AntiFlood } from './app/anti-flood.js';
+import { Ausencia } from './app/ausencia.js';
 import { BackfillGrupos } from './app/backfill-grupos.js';
 import { gruposLigadosAgora } from './app/backfill-grupos-core.js';
 import { Collector } from './app/collector.js';
 import { CoordenadorHistorico } from './app/coordenador-historico.js';
+import { JobsStore } from './app/jobs.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { obterChavesVapid } from './app/web-push.js';
@@ -182,6 +185,24 @@ async function main(): Promise<void> {
     }
   });
 
+  // Jobs agendáveis/aprováveis (ausência/boas-vindas): store + agendador no
+  // padrão do Radar; a ausência decide na mensagem ao vivo e recheca na execução.
+  const jobs = new JobsStore(env.DATA_DIR);
+  await jobs.carregar();
+  const ausencia = new Ausencia({
+    dataDir: env.DATA_DIR,
+    jobs,
+    linhaId: env.WAC_LINHA_ID,
+    triageFile: env.WAC_TRIAGE_FILE,
+  });
+  const agendador = new Agendador({
+    jobs,
+    fila,
+    rechecar: (job) => (job.tipo === 'ausencia' ? ausencia.rechecar(job) : null),
+    aoFalhar: (job) => ausencia.aoFalhar(job),
+  });
+  agendador.start();
+
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
     if (!msg.fromMe) {
@@ -191,6 +212,21 @@ async function main(): Promise<void> {
       antiFlood.observar(msg);
       void antiFlood.onMensagem(msg);
       fila.aoMensagem(msg);
+      // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
+      if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
+        const slug = msg.conversationSlug;
+        if (!msg.fromMe) {
+          void ausencia
+            .aoMensagemRecebida({ slug, jid: msg.groupJid })
+            .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
+        } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
+          void ausencia
+            .aoMensagemDaEquipe(slug)
+            .catch((err) =>
+              logger.warn({ err }, 'ausência: falha ao registrar resposta da equipe.'),
+            );
+        }
+      }
     }
     void collector.handle(msg);
   });
@@ -242,8 +278,19 @@ async function main(): Promise<void> {
     radar,
     fila,
     antiFlood,
+    { store: jobs, aoDispensar: (job) => ausencia.aoJobDispensar(job) },
   );
-  registerShutdown(gateway, fila, backfillGrupos, reconciler, radar, presence, server, antiFlood);
+  registerShutdown(
+    gateway,
+    fila,
+    backfillGrupos,
+    reconciler,
+    radar,
+    presence,
+    server,
+    antiFlood,
+    agendador,
+  );
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -319,6 +366,7 @@ function registerShutdown(
   presence: PresenceStore,
   server: import('node:http').Server,
   antiFlood: AntiFlood,
+  agendador?: Agendador,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -328,6 +376,7 @@ function registerShutdown(
     backfill.stop();
     reconciler.stop();
     radar.stop();
+    agendador?.stop();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();
     await gateway.stop();
