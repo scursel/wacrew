@@ -36,6 +36,8 @@ import { dataIsoUtc } from "../lib/data-iso";
 import { type MessageView } from "../lib/data";
 import { ensureLocalMedia } from "../lib/cloud-media";
 import { extractDocumentText } from "../lib/documents";
+import { lerCatalogo } from "../lib/catalogo";
+import { itensRelevantesPara, REGRA_PRECOS_IA, textoPrecoItem } from "../lib/catalogo-busca";
 import { cloudEnabled, mcpRemote } from "../lib/cloud";
 import { resolverConversa } from "../lib/equipe/resolver";
 import { notaModoLocal } from "../lib/modo-local";
@@ -334,6 +336,8 @@ const INSTRUCTIONS_BASE = [
   "ANTES DE REDIGIR: preparar_resposta(grupo) mostra o que a conta já usou no chat e o",
   "que o cliente deixou em aberto. O responder revisa o texto e recusa repetição, culpa",
   "ou desculpa repetida, dizendo o que trocar; mande 2-3 `candidatos` e o código escolhe.",
+  "PREÇO/PRAZO/GARANTIA: só do catálogo — preparar_resposta devolve `catalogo` com os itens",
+  "relevantes prontos. Sem item ou com 'consultar', diga que vai confirmar; nunca chute.",
   "",
   "MODO POR CHAT (estado_triagem / definir_modo): em 'confirmar' (default) MOSTRE o texto",
   "e espere o OK do operador antes de enviar. É convenção, não trava: não burle.",
@@ -1142,7 +1146,8 @@ registrarTool(
       "ali (aberturas, verbos, pontuação, tamanhos), o estado da conversa (ativa/fria, o que o cliente deixou em " +
       "aberto, se o operador já respondeu na mão), `trava_autonoma` quando houver e `instrucoes` pra variar. " +
       "No autônomo, o sistema revisa menções ambíguas à IA pelo contexto. Se houver trava de identidade, siga o retorno antes de redigir. Escreva seguindo as " +
-      "instruções; o `responder` revisa e recusa o que estourar. Pra conferir um rascunho já escrito, use 'revisar_texto'.",
+      "instruções; o `responder` revisa e recusa o que estourar. Pra conferir um rascunho já escrito, use 'revisar_texto'. " +
+      "Devolve também `catalogo` (itens de preço/serviço relevantes + regra: preço, prazo e garantia só do catálogo; sem item, diga que vai confirmar).",
     inputSchema: { grupo: z.string().describe("slug, nome exato ou jid do chat") },
   },
   async ({ grupo }) => {
@@ -1167,6 +1172,12 @@ registrarTool(
       if (e.operadorRespondeuNaMao) instrucoes.push("o operador respondeu na mão há pouco: não repita nem responda por cima");
       if (e.rajadaDoClienteEmAndamento) instrucoes.push("o cliente ainda está mandando: espera a rajada terminar antes de responder");
       for (const a of postura.alertas) instrucoes.push(`postura, ${a}`);
+      const catalogoItens = await lerCatalogo().catch(() => []);
+      const catalogoRelevante = itensRelevantesPara(
+        historico.map((h) => h.texto),
+        catalogoItens,
+      );
+      if (catalogoRelevante.length) instrucoes.push(REGRA_PRECOS_IA);
       const pendente = jid ? await dsStatusEntrega({ jid }).catch(() => null) : null;
       const entrega_pendente =
         pendente && (pendente.estado === "agendado" || pendente.estado === "entregando") ? pendente : null;
@@ -1188,6 +1199,15 @@ registrarTool(
         ...(travaIdentidade ? { trava_autonoma: travaIdentidade } : {}),
         ...(postura.aviso ? { aviso_postura: postura.aviso } : {}),
         ...(postura.alertas.length ? { postura: postura.alertas } : {}),
+        catalogo: {
+          regra: REGRA_PRECOS_IA,
+          itens: catalogoRelevante.map((i) => ({
+            servico: i.servico,
+            ...(i.medida ? { medida: i.medida } : {}),
+            ...(i.marca ? { marca: i.marca } : {}),
+            texto: textoPrecoItem(i),
+          })),
+        },
         instrucoes,
       });
     } catch (err) {

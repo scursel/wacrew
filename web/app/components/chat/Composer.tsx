@@ -6,6 +6,7 @@ import { atributosDoCampo } from "@/lib/campo-envio";
 import { extensaoDoAudio } from "@/lib/caixa";
 import type { NotaInterna } from "@/lib/notas-internas";
 import { ehPonteiroGrosso } from "@/lib/ponteiro-grosso";
+import { buscarCatalogo, resumoPrecoItem, textoPrecoItem, type ItemCatalogo } from "@/lib/catalogo-busca";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Button, IconButton, Icone } from "../ui";
@@ -119,6 +120,7 @@ export function Composer({
   const [iaMenuOpen, setIaMenuOpen] = useState(false);
   const iaMenuRef = useRef<HTMLDivElement>(null);
   const [respostas, setRespostas] = useState<RespostaPronta[]>([]);
+  const [catalogoItens, setCatalogoItens] = useState<ItemCatalogo[] | null>(null);
   const [cursorPos, setCursorPos] = useState(0);
   const [pickerIndex, setPickerIndex] = useState(0);
 
@@ -328,6 +330,10 @@ export function Composer({
   const activeTrigger = useMemo(() => {
     const before = text.slice(0, cursorPos);
     if (!modoNota) {
+      const precoSlash = /(?:^|\s)\/(preco(?:\s+[^\n]*)?)$/i.exec(before);
+      if (precoSlash) {
+        return { type: "slash" as const, query: precoSlash[1] ?? "", start: before.length - (precoSlash[1]?.length ?? 0) - 1, end: cursorPos };
+      }
       const slash = /(?:^|\s)\/([^\s/]*)$/.exec(before);
       if (slash) {
         return { type: "slash" as const, query: slash[1] ?? "", start: before.length - (slash[1]?.length ?? 0) - 1, end: cursorPos };
@@ -353,6 +359,35 @@ export function Composer({
     return respostas.filter((r) => casaBusca([r.atalho, r.titulo, r.texto], q)).slice(0, 8);
   }, [activeTrigger, respostas]);
 
+  // /preco <busca>: catálogo de preços sugerindo o texto pronto (F7 do item 11).
+  const precoBusca = useMemo(() => {
+    if (activeTrigger?.type !== "slash") return null;
+    const m = /^preco(?:\s+(.*))?$/i.exec(activeTrigger.query);
+    return m ? (m[1] ?? "") : null;
+  }, [activeTrigger]);
+
+  const precoMatches = useMemo(
+    () => (precoBusca === null || !catalogoItens ? [] : buscarCatalogo(catalogoItens, precoBusca)),
+    [precoBusca, catalogoItens],
+  );
+
+  useEffect(() => {
+    if (precoBusca === null || catalogoItens) return;
+    let alive = true;
+    const url = rotas.modo === "atendimento" ? "/api/atendimento/catalogo" : "/api/catalogo";
+    fetch(url, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { itens?: ItemCatalogo[] } | null) => {
+        if (alive) setCatalogoItens(Array.isArray(d?.itens) ? d.itens : []);
+      })
+      .catch(() => {
+        if (alive) setCatalogoItens([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [precoBusca, catalogoItens, rotas.modo]);
+
   const mentionMatches = useMemo(() => {
     if (activeTrigger?.type !== "mention" || !participantes) return [];
     const q = activeTrigger.query;
@@ -367,7 +402,9 @@ export function Composer({
 
   const dropdownItemsCount =
     activeTrigger?.type === "slash"
-      ? slashMatches.length
+      ? precoBusca !== null
+        ? precoMatches.length
+        : slashMatches.length
       : activeTrigger?.type === "mention"
         ? mentionMatches.length
         : activeTrigger?.type === "team_mention"
@@ -392,6 +429,19 @@ export function Composer({
     const next = text.slice(0, activeTrigger.start) + interpolated + text.slice(activeTrigger.end);
     setText(next);
     const nextPos = activeTrigger.start + interpolated.length;
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      taRef.current?.setSelectionRange(nextPos, nextPos);
+      setCursorPos(nextPos);
+    });
+  }
+
+  function applyPreco(item: ItemCatalogo) {
+    if (!activeTrigger) return;
+    const inserted = textoPrecoItem(item);
+    const next = text.slice(0, activeTrigger.start) + inserted + text.slice(activeTrigger.end);
+    setText(next);
+    const nextPos = activeTrigger.start + inserted.length;
     requestAnimationFrame(() => {
       taRef.current?.focus();
       taRef.current?.setSelectionRange(nextPos, nextPos);
@@ -696,6 +746,34 @@ if (!pedido || sending) return;
             className="absolute bottom-full left-0 right-0 z-30 mb-1.5 max-h-60 overflow-y-auto rounded-[10px] border border-line bg-surface p-1 [box-shadow:var(--float)]"
           >
             {activeTrigger?.type === "slash" &&
+              precoBusca !== null &&
+              precoMatches.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applyPreco(item);
+                  }}
+                  className={`flex w-full items-start gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] ${
+                    idx === pickerIndex ? "bg-accent-soft text-fg" : "hover:bg-surface-2"
+                  }`}
+                >
+                  <code className="shrink-0 rounded-tag bg-elevated px-1.5 py-0.5 font-mono text-[11.5px] text-accent">
+                    /preço
+                  </code>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium text-fg">
+                      {item.servico}
+                      {item.medida && <span className="ml-1.5 font-mono font-normal text-fg-dim">{item.medida}</span>}
+                      {item.marca && <span className="ml-1.5 font-normal text-fg-faint">· {item.marca}</span>}
+                    </span>
+                    <span className="block truncate text-[12px] text-fg-faint">{resumoPrecoItem(item)}</span>
+                  </span>
+                </button>
+              ))}
+            {activeTrigger?.type === "slash" &&
+              precoBusca === null &&
               slashMatches.map((item, idx) => (
                 <button
                   key={item.id}
@@ -885,7 +963,9 @@ if (dropdownItemsCount > 0) {
               }
               if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                if (activeTrigger?.type === "slash" && slashMatches[pickerIndex]) {
+                if (activeTrigger?.type === "slash" && precoBusca !== null && precoMatches[pickerIndex]) {
+                  applyPreco(precoMatches[pickerIndex]!);
+                } else if (activeTrigger?.type === "slash" && slashMatches[pickerIndex]) {
                   applySlash(slashMatches[pickerIndex]!);
                 } else if (activeTrigger?.type === "mention" && mentionMatches[pickerIndex]) {
                   applyMention(mentionMatches[pickerIndex]!);
@@ -906,7 +986,7 @@ if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !ehPonteir
               ? "Escrever nota privada para a equipe… (use @ para mencionar um colega)"
               : semDestino
                 ? "Ainda não há mensagem nesta conversa para responder"
-                : "Responder… (digite / para respostas prontas)"
+                : "Responder… (digite / para respostas, /preco para preços)"
           }
 {...atributosDoCampo({ sending, semDestino: !modoNota && semDestino })}
           className="block max-h-40 min-h-[46px] w-full resize-none bg-transparent px-3.5 pb-1 pt-3 text-[14px] leading-[1.5] text-fg outline-none placeholder:text-fg-mute disabled:opacity-60 max-[860px]:text-[16px]"

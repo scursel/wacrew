@@ -10,6 +10,7 @@ import { GruposAtalhoCard } from "./GruposAtalhoCard";
 import { ModelosCard } from "./ModelosCard";
 import { NavSecoes } from "./NavSecoes";
 import { NotificacoesCard } from "./NotificacoesCard";
+import { CatalogoCard } from "./CatalogoCard";
 import { RespostasProntasCard } from "./RespostasProntasCard";
 import { type IdSecao, MOVIDAS_PARA_GRUPOS, type Resumo, SECOES, SECOES_AVANCADAS } from "./secoes";
 import { TranscricaoCard } from "./TranscricaoCard";
@@ -135,6 +136,7 @@ export function ConfigView() {
             <GruposAtalhoCard aoResumir={resumir} />
             <NotificacoesCard aoResumir={resumir} />
             <RespostasProntasCard aoResumir={resumir} />
+            <CatalogoCard aoResumir={resumir} />
             <ExpedienteCard aoResumir={resumir} />
           </Grade12>
           <div className="mt-4 overflow-hidden rounded-card border border-line bg-surface">

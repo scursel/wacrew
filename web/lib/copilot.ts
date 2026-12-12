@@ -1,3 +1,5 @@
+import { blocoCatalogoParaPrompt, itensRelevantesPara } from "./catalogo-busca";
+import { lerCatalogo } from "./catalogo";
 import { buildContacts } from "./contacts";
 import { type CompactMsg, compact } from "./context";
 import { readGroupMessages } from "./data";
@@ -46,6 +48,8 @@ export interface GroupContext {
   sharedMemory: string;
   /** Últimos resumos gerados para esta conversa (mais recente primeiro), para contexto de retorno. */
   resumos: EntradaResumo[];
+  /** Bloco do catálogo de preços relevante à conversa (F7 item 11: preço só daqui). */
+  catalogo: string;
   messages: CompactMsg[];
 }
 
@@ -69,15 +73,19 @@ export async function buildContext(slug: string): Promise<GroupContext> {
   ).slice(0, RESUMOS_CONTEXT_LIMIT);
 
   // DM partida (telefone × LID): memória vive no slug canônico.
-  const [c, groupMemory] = await Promise.all([
+  const [c, groupMemory, catalogoItens] = await Promise.all([
     buildContacts(),
     readGroupMemory(canonico),
+    lerCatalogo().catch(() => []),
   ]);
+  const compactadas = msgs.map((m) => compact(m, c));
+  const textosConversa = compactadas.flatMap((m) => [m.texto, m.legenda, m.transcricao].filter((t): t is string => Boolean(t)));
   return {
     groupMemory,
     sharedMemory: "",
     resumos,
-    messages: msgs.map((m) => compact(m, c)),
+    catalogo: blocoCatalogoParaPrompt(itensRelevantesPara(textosConversa, catalogoItens)),
+    messages: compactadas,
   };
 }
 
@@ -125,6 +133,8 @@ export interface BuildPromptArgs {
   chat: ChatMessage[];
   /** Timestamp ISO do balão-alvo (ação "sugerir"): marca qual msg do cliente responder. */
   targetTimestamp?: string;
+  /** Bloco do catálogo de preços relevante (montado em buildContext). */
+  catalogo?: string;
 }
 
 /** "27/11/2026 10:52" em horário de Brasília (UTC-3), para datar resumos no prompt. */
@@ -168,6 +178,7 @@ export function buildPrompt({
   action,
   chat,
   targetTimestamp,
+  catalogo = "",
 }: BuildPromptArgs): NeutralPrompt {
   const compartilhada = sharedMemory.trim().slice(0, MAX_CHARS_MEMORIA);
   const curada = groupMemory.trim().slice(0, MAX_CHARS_MEMORIA);
@@ -182,6 +193,7 @@ export function buildPrompt({
     { text: SYSTEM_BASE },
     { text: sharedBlock },
     { text: groupBlock, cache: true },
+    ...(catalogo.trim() ? [{ text: catalogo.trim().slice(0, MAX_CHARS_MEMORIA) } satisfies PromptBlock] : []),
   ];
 
   // Resumos anteriores em ordem cronológica (mais antigo -> mais recente) como referência de longo prazo.
