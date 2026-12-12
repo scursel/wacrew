@@ -2,6 +2,7 @@
 // No-op silencioso sem WAC_CLOUD_URL. Sai 0 mesmo em erro (não bloqueia o `dev`).
 // Incremental: pula arquivos cujo mtime na nuvem não mudou desde a última sync.
 // Baixa em paralelo (o gargalo é latência por request via Tailscale, não banda).
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -68,7 +69,14 @@ async function main(): Promise<void> {
   let files = manifest.files;
   if ((process.env.WAC_SYNC_SCOPE ?? 'local') === 'local') {
     const localGroups = new Set(await readdir(DATA_DIR).catch(() => []));
-    files = files.filter((f) => localGroups.has(f.path.split('/')[0]));
+    // Multi-linha: arquivo de linha mora em linhas/<id>/<slug>/… — a "chave"
+    // de escopo local é a pasta da linha, não o primeiro segmento.
+    const chaveLocal = (p: string) =>
+      p.startsWith('linhas/') ? p.split('/').slice(0, 2).join('/') : p.split('/')[0];
+    files = files.filter((f) => {
+      const chave = chaveLocal(f.path);
+      return chave.includes('/') ? existsSync(join(DATA_DIR, chave)) : localGroups.has(chave);
+    });
   }
   const state = await readState();
   const toFetch = files.filter((f) => state[f.path] === undefined || f.mtime > state[f.path]);
