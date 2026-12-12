@@ -6,7 +6,10 @@ import { lerUsuarios } from './equipe/usuarios';
 import { type GroupVerdict, evaluateGroup } from './inbox';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
 import { fundirMensagens, slugsIrmaosDeDm } from './dm-irmaos';
+import { lerContatosCrm } from './contatos-crm';
 import { lerOrcamentos, precisaVisao, resumirOrcamentos } from './orcamentos';
+import { formatarPlaca } from './placa';
+import { veiculoPrincipal, veiculosEfetivos } from './veiculos';
 import { type SlaBand, type SlaInfo, aguardandoValido, buildSlaInfo, relativeLabel } from './sla';
 import { readTriage } from './triage';
 
@@ -40,6 +43,8 @@ export interface ClienteCard {
   /** Orçamentos que a conta mandou (texto, PDF, foto lida pela IA ou marcação manual). */
   orcamentos: number;
   ultimoOrcamento: string | null;
+  /** Resumo do veículo principal ("ABC1D23 · Civic 2021"); null sem ficha de veículo. */
+  veiculo: string | null;
 }
 
 /** O que a tabela de clientes mostra além da conversa: atividade e equipe. */
@@ -160,12 +165,13 @@ export function atividadeDoChat(
 /** Monta os cards de todos os chats monitorados, já ordenados para a grade. */
 export async function buildClientes(): Promise<ClienteLinha[]> {
   const now = Date.now();
-  const [groups, contacts, triage, equipe, orcStore] = await Promise.all([
+  const [groups, contacts, triage, equipe, orcStore, crm] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
     lerUsuarios(),
     lerOrcamentos(),
+    lerContatosCrm().catch(() => null),
   ]);
   const paraVisao: Array<CandidatoVisao & { ts: string }> = [];
   const existentes = new Set(groups.map((g) => g.slug));
@@ -219,6 +225,16 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         waitingLabel: sla?.label ?? null,
         orcamentos: orc.total,
         ultimoOrcamento: orc.ultimo,
+        veiculo: (() => {
+          const contato = crm
+            ? [g.slug, ...irmaos].map((id) => crm[id]).find(Boolean) ?? null
+            : null;
+          const principal = veiculoPrincipal(veiculosEfetivos(contato));
+          if (!principal) return null;
+          const placa = principal.placaNormalizada ? formatarPlaca(principal.placaNormalizada) : '';
+          const rotulo = [principal.modelo, principal.ano ? String(principal.ano) : ''].filter(Boolean).join(' ');
+          return [placa, rotulo].filter(Boolean).join(' · ') || null;
+        })(),
         ...atividadeDoChat({ slug: g.slug, nome: g.name, mensagens: comPapel }, equipe, now),
       };
     }),

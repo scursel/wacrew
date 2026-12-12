@@ -6,6 +6,7 @@ import type { ChaveOrdem } from './clientes-tabela';
 
 export type ColunaId =
   | 'tipo'
+  | 'veiculo'
   | 'orcamentos'
   | 'etiquetas'
   | 'atividade'
@@ -29,6 +30,7 @@ export interface DefColuna {
 
 export const COLUNAS: DefColuna[] = [
   { id: 'tipo', rotulo: 'Tipo', padrao: 'sempre' },
+  { id: 'veiculo', rotulo: 'Veículo/placa', padrao: 'sempre' },
   { id: 'orcamentos', rotulo: 'Orçamentos enviados', cabecalho: 'Orçamentos', padrao: 'sempre', ordem: 'orcamento' },
   { id: 'etiquetas', rotulo: 'Etiquetas', padrao: 'sempre' },
   { id: 'atividade', rotulo: 'Atividade, 30 dias', padrao: 'sempre', ordem: 'atividade' },
