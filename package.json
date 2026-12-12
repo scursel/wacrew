@@ -13,7 +13,7 @@
     "dev:collector": "tsx watch src/index.ts",
     "dev:panel": "npm --prefix web run dev",
     "start": "node --env-file-if-exists=.env dist/index.js",
-    "start:cloud": "concurrently -k -n collector,panel -c cyan,green \"node dist/index.js\" \"npm --prefix web run start\"",
+    "start:cloud": "node scripts/supervisor.mjs",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "check": "biome check src",
