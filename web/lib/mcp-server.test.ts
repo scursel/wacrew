@@ -109,13 +109,45 @@ describe("servidor MCP (smoke)", () => {
     expect(instructions.length).toBeGreaterThan(0);
     expect(lista.result?.tools).toHaveLength(TOOLS_ESPERADAS);
     expect(Buffer.byteLength(instructions, "utf8")).toBeLessThanOrEqual(LIMITE_INSTRUCTIONS);
+    const tools = lista.result?.tools as Array<{ name: string; annotations?: Record<string, unknown> }>;
+    const anot = (nome: string) => tools.find((t) => t.name === nome)?.annotations ?? {};
+    // novidades avança o checkpoint (escreve) — não pode se dizer readOnly.
+    expect(anot("novidades").readOnlyHint).not.toBe(true);
+    // transcrever sem ids avança o lote a cada chamada — não é idempotente.
+    expect(anot("transcrever").idempotentHint).not.toBe(true);
+    // Envio ao cliente é destrutivo para o cliente MCP saber que deve confirmar.
+    expect(anot("responder").destructiveHint).toBe(true);
+    expect(anot("responder_midia").destructiveHint).toBe(true);
+    expect(anot("agenda_apagar").destructiveHint).toBe(true);
+    expect(anot("ler_mensagens").readOnlyHint).toBe(true);
   }, 60_000);
 
-it("com a config de contas inválida, a tool falha nomeando WAC_CLOUD_URL (não conclui que não há conversas)", async () => {
-    const { chamada } = await subirServidor({ WAC_CLOUD_URL: "painel.exemplo.com" }, "listar_grupos");
+it("com a config de contas inválida e modo remoto pretendido, a tool falha nomeando WAC_CLOUD_URL (não conclui que não há conversas)", async () => {
+    const { chamada } = await subirServidor({ WAC_CLOUD_URL: "painel.exemplo.com", WAC_MCP_REMOTE: "1" }, "listar_grupos");
     const resultado = (chamada?.result ?? {}) as { isError?: boolean; content?: Array<{ text?: string }> };
     expect(resultado.isError).toBe(true);
     expect(resultado.content?.[0]?.text).toContain("WAC_CLOUD_URL");
+  }, 60_000);
+
+  it("config de nuvem inválida sem modo remoto não trava as tools locais", async () => {
+    const { chamada } = await subirServidor({ WAC_CLOUD_URL: "painel.exemplo.com" }, "listar_grupos");
+    const resultado = (chamada?.result ?? {}) as { isError?: boolean; content?: Array<{ text?: string }> };
+    expect(resultado.isError).not.toBe(true);
+  }, 60_000);
+
+  it("instructions com muitas contas lista só as primeiras e mantém o teto de 2 KB", async () => {
+    const extras = ["conta-dois-aaaaaaaaaaaaaaaaaaaaaa", "conta-tres-bbbbbbbbbbbbbbbbbbbbbb", "conta-quatro-cccccccccccccccccccc", "conta-cinco-dddddddddddddddddddd"]
+      .map((n) => `${n}=https://usuario:senha@x.example.com`).join(", ");
+    const { init } = await subirServidor({
+      WAC_CLOUD_URL: "https://painel.example.com",
+      WAC_CLOUD_USER: "usuario",
+      WAC_CLOUD_PASS: "senha",
+      WAC_CONTAS: extras,
+    });
+    const instructions: string = init.result?.instructions ?? "";
+    expect(instructions).toContain("5 WhatsApps");
+    expect(instructions).toContain("e mais 2");
+    expect(Buffer.byteLength(instructions, "utf8")).toBeLessThanOrEqual(LIMITE_INSTRUCTIONS);
   }, 60_000);
 
   it("mantém as instructions até 2 KB com duas contas", async () => {
