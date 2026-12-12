@@ -83,4 +83,28 @@ describe("buildContext", () => {
     expect(ctx.resumos).toHaveLength(5);
     expect(ctx.resumos[0]?.texto).toBe("Resumo 7");
   });
+
+  it("contexto traz o bloco do catálogo relevante com a regra de preço", async () => {
+    await mkdir(join(dir, "dm-554799999999"), { recursive: true });
+    await writeFile(
+      join(dir, "dm-554799999999", "messages.jsonl"),
+      JSON.stringify({ id: "m1", timestamp: "2026-11-27T11:00:00.000Z", group: "Carlos", groupJid: "554799999999@s.whatsapp.net", sender: "554799999999@s.whatsapp.net", senderName: "Carlos", fromMe: false, type: "text", text: "quanto pneu 205/55r16?", quotedText: null, mediaPath: null }) + "\n",
+    );
+    await writeFile(
+      join(dir, ".catalogo.json"),
+      JSON.stringify({
+        itens: [
+          { id: "1", servico: "Pneu", categoria: "pneu", medida: "205/55 R16 91V", marca: "Michelin", tipoPreco: "fechado", precoCentavos: 54900, garantia: "12 meses", ativo: true, atualizadoEm: "2026-11-01T00:00:00.000Z" },
+        ],
+      }),
+    );
+    const { buildContext, buildPrompt } = await import("./copilot");
+    const ctx = await buildContext("dm-554799999999");
+    expect(ctx.catalogo).toContain("CATÁLOGO DE PREÇOS");
+    expect(ctx.catalogo).toContain("549,00");
+    expect(ctx.catalogo).toContain("nunca chute");
+
+    const p = buildPrompt({ groupMemory: "", sharedMemory: "", messages: ctx.messages, action: "rascunhar", chat: [], catalogo: ctx.catalogo });
+    expect(p.system.map((b) => b.text).join("\n")).toContain("CATÁLOGO DE PREÇOS");
+  });
 });

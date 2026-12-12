@@ -9,6 +9,7 @@ export type IdSecao =
   | "modelos"
   | "transcricao"
   | "respostas"
+  | "catalogo"
   | "expediente"
   | "time"
   | "webhooks";
@@ -37,6 +38,7 @@ export const SECOES: Array<{
   { id: "grupos", rotulo: "Conversas acompanhadas", grupo: "WhatsApp", icone: "users", href: "/config/grupos" },
   { id: "notificacoes", rotulo: "Alertas do painel", grupo: "Notificações", icone: "bell" },
   { id: "respostas", rotulo: "Respostas prontas", grupo: "Atendimento", icone: "chat" },
+  { id: "catalogo", rotulo: "Preços e serviços", grupo: "Atendimento", icone: "tag" },
   { id: "expediente", rotulo: "Horário de atendimento", grupo: "Atendimento", icone: "clock" },
   { id: "modelos", rotulo: "Modelos de IA", grupo: "Avançado", icone: "spark", avancado: true },
   { id: "transcricao", rotulo: "Transcrição", grupo: "Avançado", icone: "mic", avancado: true },
