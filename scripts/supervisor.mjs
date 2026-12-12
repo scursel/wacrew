@@ -365,7 +365,11 @@ export function main() {
     // toda linha — e conectar o mesmo número duas vezes derruba a sessão.
     // Só a linha padrão mantém o pareamento headless por env; as demais
     // nascem para QR/pareamento pela UI da linha (fatia 8).
-    if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
+if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
+    // WAC_CONTROL_PORT do ambiente (4310 no compose) tem precedência sobre
+    // CONTROL_PORT na resolução do coletor — sem espelhar, toda linha herdaria
+    // a porta da principal e colidiria (EADDRINUSE em loop no smoke).
+    if (spec.env.CONTROL_PORT) envFilho.WAC_CONTROL_PORT = spec.env.CONTROL_PORT;
     const child = spawn(bin, args, {
       cwd: RAIZ_REPO,
       env: envFilho,
