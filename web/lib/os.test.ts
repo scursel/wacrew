@@ -12,6 +12,7 @@ import {
 import {
   definirEtapaOS,
   lerOS,
+  limparEtapaOS,
   montarAvisoOS,
   osDaConversa,
   previsaoAtrasada,
@@ -46,6 +47,42 @@ describe("OS-lite: etapas livres com histórico", () => {
     const relido = await osDaConversa("dm-5511", dir);
     expect(relido?.etapa).toBe("avaliando");
     expect(Object.keys(await lerOS(dir))).toEqual(["dm-5511"]);
+  });
+
+  it("limparEtapaOS remove etapa e previsão, registra no histórico e não cria lixo quando vazio", async () => {
+    expect(await limparEtapaOS("dm-vazio", { por: "@dono" }, dir)).toBeNull();
+    expect(await lerOS(dir)).toEqual({});
+
+    await definirEtapaOS("dm-5511", "em-servico", {
+      por: "ana",
+      previsaoEm: "2026-12-14T21:00:00.000Z",
+      agora: new Date("2026-12-14T12:00:00Z"),
+    }, dir);
+
+    const limpo = await limparEtapaOS("dm-5511", {
+      por: "@dono",
+      agora: new Date("2026-12-14T14:00:00Z"),
+    }, dir);
+    expect(limpo?.etapa).toBeUndefined();
+    expect(limpo?.previsaoEm).toBeUndefined();
+    expect(previsaoAtrasada(limpo, Date.parse("2026-12-15T00:00:00Z"))).toBe(false);
+    expect(limpo?.historico.map((h) => h.etapa)).toEqual(["em-servico", null]);
+    expect(limpo?.historico[1]?.por).toBe("@dono");
+
+    // Chamar de novo já limpo é idempotente no histórico.
+    const limpo2 = await limparEtapaOS("dm-5511", {
+      por: "@dono",
+      agora: new Date("2026-12-14T14:05:00Z"),
+    }, dir);
+    expect(limpo2?.historico).toHaveLength(2);
+
+    // Pode marcar novamente depois de remover.
+    const reaberto = await definirEtapaOS("dm-5511", "recebido", {
+      por: "ana",
+      agora: new Date("2026-12-14T15:00:00Z"),
+    }, dir);
+    expect(reaberto.etapa).toBe("recebido");
+    expect(reaberto.historico.map((h) => h.etapa)).toEqual(["em-servico", null, "recebido"]);
   });
 
   it("previsão vencida é derivada: nunca com pronto, sempre com etapa aberta vencida", async () => {

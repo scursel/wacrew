@@ -52,7 +52,18 @@ export function EtiquetasDoCliente({
   const [cargaEquipe, setCargaEquipe] = useState<CargaEquipe>("idle");
   const [editando, setEditando] = useState(false);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [erroSalvar, setErroSalvar] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
   const slugCargaRef = useRef(slug);
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const filaSalvarRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    setSalvando(false);
+    setErroSalvar(null);
+    setEditando(false);
+  }, [slug]);
 
   // Dono: props do painel. Equipe: não misturar com o estado carregado.
   useEffect(() => {
@@ -71,6 +82,7 @@ export function EtiquetasDoCliente({
     slugCargaRef.current = slug;
     setCargaEquipe("carregando");
     setErroCarga(null);
+    setErroSalvar(null);
     setEditando(false);
     fetch(`/api/atendimento/etiquetas?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
       .then(async (r) => {
@@ -97,6 +109,48 @@ export function EtiquetasDoCliente({
   const etiquetas = atendimento ? etiquetasEquipe : etiquetasDono;
   const conhecidas = atendimento ? conhecidasEquipe : conhecidasDono;
   const podeEditar = !atendimento || cargaEquipe === "pronta";
+  const etiquetasRef = useRef(etiquetas);
+  etiquetasRef.current = etiquetas;
+
+  function removerEtiqueta(nome: string) {
+    if (!podeEditar || salvando) return;
+    const slugAlvo = slug;
+    const anterior = etiquetasRef.current;
+    const proxima = anterior.filter((x) => x !== nome);
+    if (proxima.length === anterior.length) return;
+    const atualizar = (lista: string[]) => {
+      if (atendimento) setEtiquetasEquipe(lista);
+      else setEtiquetasDono(lista);
+    };
+    setEditando(false);
+    setErroSalvar(null);
+    setSalvando(true);
+    etiquetasRef.current = proxima;
+    atualizar(proxima);
+    const url = atendimento ? "/api/atendimento/etiquetas" : "/api/triage";
+    const body = atendimento ? { slug: slugAlvo, etiquetas: proxima } : { action: "etiquetas", slug: slugAlvo, value: proxima };
+    filaSalvarRef.current = filaSalvarRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error("falha ao remover etiqueta");
+          onEtiquetas?.();
+        } catch {
+          if (slugRef.current === slugAlvo) {
+            etiquetasRef.current = anterior;
+            atualizar(anterior);
+            setErroSalvar("Não foi possível remover a etiqueta. Tente de novo.");
+          }
+        } finally {
+          if (slugRef.current === slugAlvo) setSalvando(false);
+        }
+      });
+  }
 
   return (
     <div className="relative flex flex-wrap items-center gap-1">
@@ -105,17 +159,27 @@ export function EtiquetasDoCliente({
           {erroCarga}
         </p>
       )}
+      {erroSalvar && (
+        <p role="alert" className="w-full text-[12px] text-danger">
+          {erroSalvar}
+        </p>
+      )}
       {atendimento && cargaEquipe === "carregando" && (
         <p className="w-full text-[12px] text-fg-faint">Carregando etiquetas…</p>
       )}
       {etiquetas.map((e) => (
-        <Etiqueta key={e} nome={e} />
+        <Etiqueta
+          key={e}
+          nome={e}
+          onRemover={podeEditar ? () => removerEtiqueta(e) : undefined}
+          removerDesabilitado={salvando}
+        />
       ))}
       <button
         type="button"
-        onClick={() => podeEditar && setEditando((v) => !v)}
+        onClick={() => podeEditar && !salvando && setEditando((v) => !v)}
         aria-expanded={editando}
-        disabled={!podeEditar}
+        disabled={!podeEditar || salvando}
         className="inline-flex h-[22px] items-center gap-1 rounded-full border border-dashed border-line-2 px-2 text-[12px] text-fg-faint transition-colors hover:border-fg-mute hover:text-fg max-[860px]:h-10 max-[860px]:px-3 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Icone nome="plus" tamanho={12} />
@@ -128,6 +192,7 @@ export function EtiquetasDoCliente({
           conhecidas={conhecidas}
           modoAtendimento={atendimento}
           onSalvo={(lista) => {
+            setErroSalvar(null);
             if (atendimento) setEtiquetasEquipe(lista);
             else setEtiquetasDono(lista);
             onEtiquetas?.();

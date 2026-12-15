@@ -105,11 +105,13 @@ export function EditorEtiquetas({
               key={et}
               type="button"
               aria-pressed={ativa}
+              aria-label={ativa ? `Remover etiqueta ${et}` : `Adicionar etiqueta ${et}`}
+              title={ativa ? `Remover etiqueta ${et}` : `Adicionar etiqueta ${et}`}
               disabled={salvando}
               onClick={() => void salvar(ativa ? selecao.filter((x) => x !== et) : [...selecao, et])}
               className={`inline-flex items-center rounded-full transition-opacity max-[860px]:min-h-10 disabled:opacity-50 ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
             >
-              <Etiqueta nome={et} tamanho="sm" />
+              <Etiqueta nome={et} tamanho="sm" comIndicadorRemover={ativa} />
             </button>
           );
         })}
@@ -117,6 +119,18 @@ export function EditorEtiquetas({
           <span className="text-xs text-fg-faint">nenhuma etiqueta ainda — crie abaixo</span>
         )}
       </div>
+      {selecao.length > 0 && (
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={() => void salvar([])}
+            className="text-[11.5px] text-fg-faint transition-colors hover:text-fg disabled:opacity-50"
+          >
+            Remover todas
+          </button>
+        </div>
+      )}
       {erro && (
         <p role="alert" className="mb-2 text-[12px] text-danger">
           {erro}

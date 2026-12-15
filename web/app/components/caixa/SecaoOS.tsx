@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Select, Textarea, cn } from "@/app/components/ui";
+import { Button, Icone, Select, Textarea, cn } from "@/app/components/ui";
 import { ETAPAS_OFICINA, ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 
 interface ContextoOS {
@@ -64,12 +64,14 @@ export function SecaoOS({
       const j = (await r.json()) as ContextoOS;
       setCtx(j);
       setDestinoJid(j.destinoJid ?? null);
-      if (j.estado?.etapa) setEtapaSel(j.estado.etapa);
+      setEtapaSel(j.estado?.etapa ?? "");
       if (j.estado?.previsaoEm) {
         const d = new Date(Date.parse(j.estado.previsaoEm) - 3 * 60 * 60 * 1000);
         setPrevisao(Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 16));
+      } else {
+        setPrevisao("");
       }
-      if (j.avisoSugerido) setAvisoTexto(j.avisoSugerido);
+      setAvisoTexto(j.avisoSugerido ?? "");
     } catch {
       // Falha nunca silenciosa: sem o aviso, a seção parecia vazia e a etapa, inexistente.
       setErroCarga(true);
@@ -84,6 +86,7 @@ export function SecaoOS({
   }, [slug, dono]);
 
   async function definirEtapa(etapa: EtapaOficina) {
+    const anterior = etapaSel;
     setEtapaSel(etapa);
     setAvisoEnviado(false);
     setSalvando(true);
@@ -106,7 +109,40 @@ export function SecaoOS({
       setAvisoAberto(true);
       onSalvo?.();
     } catch (e) {
+      setEtapaSel(anterior);
       setErro(e instanceof Error ? e.message : "não salvou a etapa");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function limparEtapa() {
+    const etapaAnterior = etapaSel;
+    const previsaoAnterior = previsao;
+    setEtapaSel("");
+    setPrevisao("");
+    setAvisoEnviado(false);
+    setAvisoAberto(false);
+    setSalvando(true);
+    setErro("");
+    try {
+      const r = await fetch(rotaOS, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chave: slug, slug, etapa: null }),
+      });
+      const j = (await r.json()) as ContextoOS & { error?: string };
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setCtx(j);
+      setDestinoJid(j.destinoJid);
+      setEtapaSel(j.estado?.etapa ?? "");
+      setPrevisao("");
+      setAvisoTexto(j.avisoSugerido ?? "");
+      onSalvo?.();
+    } catch (e) {
+      setEtapaSel(etapaAnterior);
+      setPrevisao(previsaoAnterior);
+      setErro(e instanceof Error ? e.message : "não removeu a etapa");
     } finally {
       setSalvando(false);
     }
@@ -197,23 +233,28 @@ export function SecaoOS({
       )}
       {/* Stepper (desktop) */}
       <div className="hidden flex-wrap gap-1 sm:flex" role="group" aria-label="Etapa do serviço">
-        {ETAPAS_OFICINA.map((etapa) => (
-          <button
-            key={etapa}
-            type="button"
-            disabled={salvando || carregando}
-            onClick={() => void definirEtapa(etapa)}
-            aria-pressed={etapaSel === etapa}
-            className={cn(
-              "inline-flex min-h-[32px] items-center rounded-full border px-2.5 text-[12px] font-medium transition-colors max-[860px]:min-h-10",
-              etapaSel === etapa
-                ? "border-accent bg-accent-soft text-accent"
-                : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
-            )}
-          >
-            {ROTULO_ETAPA_OFICINA[etapa]}
-          </button>
-        ))}
+        {ETAPAS_OFICINA.map((etapa) => {
+          const marcada = etapaSel === etapa;
+          return (
+            <button
+              key={etapa}
+              type="button"
+              disabled={salvando || carregando}
+              onClick={() => void (marcada ? limparEtapa() : definirEtapa(etapa))}
+              aria-pressed={marcada}
+              title={marcada ? `Remover marcação (${ROTULO_ETAPA_OFICINA[etapa]})` : undefined}
+              className={cn(
+                "inline-flex min-h-[32px] items-center gap-1 rounded-full border px-2.5 text-[12px] font-medium transition-colors max-[860px]:min-h-10",
+                marcada
+                  ? "border-accent bg-accent-soft text-accent"
+                  : "border-line-2 text-fg-dim hover:border-accent hover:text-fg",
+              )}
+            >
+              {ROTULO_ETAPA_OFICINA[etapa]}
+              {marcada && <Icone nome="x" tamanho={11} />}
+            </button>
+          );
+        })}
       </div>
       {/* Select (mobile) */}
       <Select
@@ -222,8 +263,9 @@ export function SecaoOS({
         aria-label="Etapa do serviço"
         disabled={salvando || carregando}
         onChange={(e) => {
-          const v = e.target.value as EtapaOficina;
+          const v = e.target.value as EtapaOficina | "";
           if (v) void definirEtapa(v);
+          else if (etapaSel || etapaAtual) void limparEtapa();
         }}
       >
         <option value="">Sem serviço aberto</option>
@@ -256,12 +298,15 @@ export function SecaoOS({
       )}
 
       {etapaAtual && (
-        <div>
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button variant="subtle" size="sm" loading={salvando} onClick={() => {
             setAvisoEnviado(false);
             setAvisoAberto((v) => !v);
           }}>
             Avisar cliente
+          </Button>
+          <Button variant="ghost" size="sm" loading={salvando} onClick={() => void limparEtapa()}>
+            Remover marcação
           </Button>
         </div>
       )}

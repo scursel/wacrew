@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
-import { ETAPAS_OS, definirEtapaOS, type EtapaOS } from "@/lib/os";
+import { ETAPAS_OS, definirEtapaOS, limparEtapaOS, type EtapaOS } from "@/lib/os";
 import { contextoOS } from "@/lib/os-servico";
 
 export const runtime = "nodejs";
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
   }
 }
 
-/** POST {chave, etapa, previsaoEm?, nota?} — a equipe opera a OS pela conversa. */
+/** POST {chave, etapa, previsaoEm?, nota?} — a equipe opera a OS pela conversa (etapa: null|"" limpa). */
 export async function POST(req: Request) {
   try {
     const a = await atendenteDoPedido();
@@ -35,6 +35,12 @@ export async function POST(req: Request) {
     const chave = chaveDe(req, corpo);
     if (!chave) throw new ErroHttp(400, "chave inválida");
     exigirChat(a, chave);
+    const nota = typeof corpo.nota === "string" ? corpo.nota : undefined;
+    if (corpo.etapa === null || corpo.etapa === "") {
+      await limparEtapaOS(chave, { por: a.usuario.login, nota });
+      const ctx = await contextoOS(chave);
+      return NextResponse.json({ ok: true, chave, ...ctx });
+    }
     const etapa = corpo.etapa as EtapaOS;
     if (!(ETAPAS_OS as string[]).includes(etapa)) {
       throw new ErroHttp(400, "etapa inválida");
@@ -42,8 +48,27 @@ export async function POST(req: Request) {
     await definirEtapaOS(chave, etapa, {
       por: a.usuario.login,
       previsaoEm: typeof corpo.previsaoEm === "string" ? corpo.previsaoEm : null,
-      nota: typeof corpo.nota === "string" ? corpo.nota : undefined,
+      nota,
       veiculoId: typeof corpo.veiculoId === "string" ? corpo.veiculoId : undefined,
+    });
+    const ctx = await contextoOS(chave);
+    return NextResponse.json({ ok: true, chave, ...ctx });
+  } catch (e) {
+    return respostaDeErro(e);
+  }
+}
+
+/** DELETE ?chave= — a equipe remove a marcação da etapa atual da OS. */
+export async function DELETE(req: Request) {
+  try {
+    const a = await atendenteDoPedido();
+    const corpo = ((await req.json().catch(() => null)) ?? null) as Record<string, unknown> | null;
+    const chave = chaveDe(req, corpo);
+    if (!chave) throw new ErroHttp(400, "chave inválida");
+    exigirChat(a, chave);
+    await limparEtapaOS(chave, {
+      por: a.usuario.login,
+      nota: typeof corpo?.nota === "string" ? corpo.nota : undefined,
     });
     const ctx = await contextoOS(chave);
     return NextResponse.json({ ok: true, chave, ...ctx });
