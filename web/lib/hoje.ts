@@ -66,7 +66,7 @@ export interface ResumoEsperandoPorLinha {
 
 /** O mesmo resumo de espera, separado por linha (multi-linha, fatia 9). Sem linha = padrão. */
 export function resumoEsperandoPorLinha(
-  itens: Array<{ waitingMs: number; linha?: string }>,
+  itens: Array<{ waitingMs: number; ultimaMsgMs?: number; linha?: string }>,
   linhas: Array<{ id: string; rotulo: string }>,
   padraoId = 'principal',
 ): ResumoEsperandoPorLinha[] {
@@ -76,8 +76,10 @@ export function resumoEsperandoPorLinha(
   });
 }
 
-export function resumoEsperando(itens: Array<{ waitingMs: number }>): { total: number; acimaDe4h: number; paradas: number } {
-  const vivas = itens.filter((i) => i.waitingMs <= ESPERA_PARADA_MS);
+export function resumoEsperando(
+  itens: Array<{ waitingMs: number; ultimaMsgMs?: number }>,
+): { total: number; acimaDe4h: number; paradas: number } {
+  const vivas = itens.filter((i) => (i.ultimaMsgMs ?? i.waitingMs) <= ESPERA_PARADA_MS);
   return {
     total: vivas.length,
     acimaDe4h: vivas.filter((i) => i.waitingMs > QUATRO_HORAS).length,
@@ -152,7 +154,7 @@ function explicacaoEspera(e: { groupName: string; who?: string; preview?: string
  * num texto curto. O mais grave primeiro.
  */
 export function sinaisDoDia(
-  esperando: Array<{ slug: string; groupName: string; waitingMs: number; who?: string; preview?: string }>,
+  esperando: Array<{ slug: string; groupName: string; waitingMs: number; ultimaMsgMs?: number; who?: string; preview?: string }>,
   agoraMs: number,
   opcoes?: OpcoesSinaisDoDia | Record<string, string>,
 ): SinalDoDia[] {
@@ -171,7 +173,7 @@ export function sinaisDoDia(
     });
   }
   for (const e of esperando) {
-    if (e.waitingMs <= DIA_MS || e.waitingMs > ESPERA_PARADA_MS) continue;
+    if (e.waitingMs <= DIA_MS || (e.ultimaMsgMs ?? e.waitingMs) > ESPERA_PARADA_MS) continue;
     if (muted?.[e.slug] === true) continue;
     const chave = `${e.slug}|espera`;
     if (Boolean(sinaisIgnorados?.[chave])) continue;

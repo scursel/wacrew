@@ -51,6 +51,8 @@ export interface LinhaEsperando {
   previa: string;
   waitingMs: number;
   naoLidas: number;
+  /** Mensagem nova do cliente numa espera antiga (verde no card). */
+  temNova?: boolean;
 }
 
 export interface DadosHoje {
@@ -151,7 +153,7 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
 const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor, csatLista, configDono] = await Promise.all([
-    buildInbox({ grupos }),
+    buildInbox({ grupos, priorizarNovas: true }),
     readStatus(),
     readTriage(),
     conversasDoAtendimento(),
@@ -214,7 +216,7 @@ lerContatosCrm().catch(() => ({})),
             ),
           }
         : {}),
-      linhas: inbox.filter((i) => i.waitingMs <= ESPERA_PARADA_MS).slice(0, LINHAS_POR_CARD).map((i) => {
+      linhas: inbox.filter((i) => (i.ultimaMsgMs ?? i.waitingMs) <= ESPERA_PARADA_MS).slice(0, LINHAS_POR_CARD).map((i) => {
         const g = porSlug.get(i.slug);
         return {
           slug: i.slug,
@@ -226,7 +228,8 @@ lerContatosCrm().catch(() => ({})),
           quem: i.who,
           previa: i.preview,
           waitingMs: i.waitingMs,
-          naoLidas: g?.unread ?? 0,
+          naoLidas: i.temNova ? Math.max(1, g?.unread ?? 0) : (g?.unread ?? 0),
+          temNova: Boolean(i.temNova),
         };
       }),
     },
