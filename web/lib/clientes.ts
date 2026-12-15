@@ -15,7 +15,11 @@ import { veiculoPrincipal, veiculosEfetivos } from './veiculos';
 import { type SlaBand, type SlaInfo, aguardandoValido, buildSlaInfo, relativeLabel } from './sla';
 import { linhaPorId, linhasAtivas } from './linhas';
 import { registroDeLinhas } from './paths';
-import { readTriage } from './triage';
+import { readTriage, temMensagemNova, vistoEfetivo } from './triage';
+import { lerBaseline } from './triage-baseline';
+import { ordenarCards, type Ordenavel } from './clientes-ordem';
+
+export { ordenarCards, type Ordenavel };
 
 /** Card da visão CRM (/clientes): um chat monitorado com seu estado de conversa. */
 export interface ClienteCard {
@@ -47,6 +51,10 @@ export interface ClienteCard {
   /** true se a última palavra é do cliente (sem resposta sua depois). */
   aguardando: boolean;
   waitingMs: number;
+  /** Mensagem nova desde o visto efetivo (irmãos + baseline). */
+  temMsgNova?: boolean;
+  /** Timestamp da mensagem-gatilho quando aguardando (pra ordenar verdes). */
+  ultimaEsperaEm?: string | null;
   band: SlaBand | null;
   /** Rótulo do tempo de espera ("há 26h") quando aguardando. */
   waitingLabel: string | null;
@@ -109,34 +117,11 @@ export function tipoDoSlug(slug: string): 'grupo' | 'dm' {
   return slug.startsWith('dm-') ? 'dm' : 'grupo';
 }
 
-interface Ordenavel {
-  slug: string;
-  aguardando: boolean;
-  waitingMs: number;
-  ultimaTimestamp: string | null;
-  silenciado: boolean;
-}
-
-/**
- * Ordena os cards para a grade:
- *   1. quem aguarda resposta, mais tempo de espera primeiro;
- *   2. em dia, atividade mais recente primeiro;
- *   3. silenciados por último (mesma ordenação interna).
- */
-export function ordenarCards<T extends Ordenavel>(cards: T[]): T[] {
-  const ts = (c: T) => (c.ultimaTimestamp ? new Date(c.ultimaTimestamp).getTime() : 0);
-  return [...cards].sort((a, b) => {
-    if (a.silenciado !== b.silenciado) return a.silenciado ? 1 : -1;
-    if (a.aguardando !== b.aguardando) return a.aguardando ? -1 : 1;
-    if (a.aguardando && b.aguardando) return b.waitingMs - a.waitingMs;
-    return ts(b) - ts(a);
-  });
-}
-
 /**
  * Espera do cliente com a régua da Caixa: o chat pede atenção (cliente esperando ou
  * menção), não foi resolvido na Caixa depois da mensagem-gatilho e a espera não é
- * histórico morto. null = em dia.
+ * histórico morto. null = em dia. A validade usa a última mensagem (timestamp), não
+ * o início da espera — conversa parada > 30d que volta a escrever reativa.
  */
 export function esperaDoChat(
   verdict: Pick<GroupVerdict, 'reason' | 'waitingSince' | 'timestamp'> | null,
@@ -146,7 +131,8 @@ export function esperaDoChat(
   if (!verdict || (verdict.reason !== 'client-waiting' && verdict.reason !== 'mentioned')) return null;
   if (resolvidoEm && resolvidoEm >= verdict.timestamp) return null;
   const sla = buildSlaInfo(verdict.waitingSince, agoraMs);
-  return aguardandoValido(sla.waitingMs) ? sla : null;
+  const ultimaMsgMs = Math.max(0, agoraMs - new Date(verdict.timestamp).getTime());
+  return aguardandoValido(ultimaMsgMs) ? sla : null;
 }
 
 /**
@@ -184,7 +170,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
   const multiLinha = linhasAtivas(registroLinhas).length > 1;
   const linhaRotuloDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.rotulo : undefined);
   const linhaCorDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.cor : undefined);
-  const [groups, contacts, triage, equipe, orcStore, crm, osMap] = await Promise.all([
+  const [groups, contacts, triage, equipe, orcStore, crm, osMap, baseline] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
@@ -192,6 +178,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
     lerOrcamentos(),
     lerContatosCrm().catch(() => null),
     lerOS().catch((): Record<string, EstadoOS> => ({})),
+    lerBaseline(),
   ]);
   const paraVisao: Array<CandidatoVisao & { ts: string }> = [];
   const existentes = new Set(groups.map((g) => chaveDoGrupo(g)));
@@ -200,7 +187,8 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
     groups.map(async (g: GroupSummary): Promise<ClienteLinha> => {
       const chave = chaveDoGrupo(g);
       const messages = await readGroupRecords(chave);
-      const sla = esperaDoChat(evaluateGroup(messages, contacts), triage.resolved[chave], now);
+      const verdict = evaluateGroup(messages, contacts);
+      const sla = esperaDoChat(verdict, triage.resolved[chave], now);
       const aguardando = sla !== null;
       // Papel de quem mandou: a equipe conversando no grupo não é demanda do cliente.
       const comPapel = messages.map((m) => ({
@@ -211,6 +199,12 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
       const ultimaTimestamp = g.lastTimestamp;
       // DM partido (telefone e LID): os orçamentos das duas pontas contam juntos.
       const irmaos = resolverIrmaosDmDe(chave, contacts, existentes).irmaos;
+      const chavesVisto = [...new Set([chave, ...irmaos])];
+      const vistoEm = vistoEfetivo(triage.lastSeen, chavesVisto, baseline);
+      const markedUnread = chavesVisto.some((k) => Boolean(triage.markedUnread[k]));
+      const temMsgNova = Boolean(
+        sla && verdict && temMensagemNova({ ultimaMsgEm: verdict.timestamp, vistoEm, markedUnread }),
+      );
       const msgsOrc = irmaos.length > 1 ? fundirMensagens(await Promise.all(irmaos.map((s) => readGroupRecords(s)))) : messages;
       const orc = resumirOrcamentos(irmaos, msgsOrc, orcStore);
       const etiquetas = triage.etiquetas[chave] ?? [];
@@ -240,7 +234,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         atividadeLabel: rotuloTempo(ultimaTimestamp, now),
         mensagens: g.messageCount,
         nota: primeiraLinha(triage.notes[chave]),
-        naoLidas: g.unread,
+        naoLidas: temMsgNova ? Math.max(1, g.unread) : markedUnread ? Math.max(1, g.unread) : g.unread,
         desatualizado:
           g.lastActivity != null &&
           g.lastActivity * 1000 - (ultimaTimestamp ? new Date(ultimaTimestamp).getTime() : 0) >
@@ -249,6 +243,8 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         silenciado: Boolean(triage.muted[chave]),
         aguardando,
         waitingMs: sla?.waitingMs ?? 0,
+        temMsgNova,
+        ultimaEsperaEm: sla && verdict ? verdict.timestamp : null,
         band: sla?.band ?? null,
         waitingLabel: sla?.label ?? null,
         orcamentos: orc.total,

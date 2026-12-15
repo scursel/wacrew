@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
+import { ordenarCards } from "@/lib/clientes-ordem";
 import { colunaDoCartao, estadoOficina, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
 import { CartaoCliente } from "./CartaoCliente";
 import { IcFechar, IcMais, IcSetaBaixo } from "./icones";
@@ -63,9 +64,7 @@ const [erroKanban, setErroKanban] = useState<string | null>(null);
   }
   // Raia virtual: estado computado ao vivo, nunca gravado — cartão respondido
   // sai sozinho. A coluna manual do cartão permanece (mostrada embaixo dele).
-  const aguardando = cards
-    .filter((c) => c.aguardando && !c.silenciado)
-    .sort((a, b) => b.waitingMs - a.waitingMs);
+  const aguardando = ordenarCards(cards.filter((c) => c.aguardando && !c.silenciado));
   const nomeColuna = new Map(kanban.colunas.map((c) => [c.id, c.nome]));
 
   async function aplicar(otimista: KanbanState, body: Record<string, unknown>) {

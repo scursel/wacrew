@@ -42,6 +42,15 @@ describe('ordenarCards', () => {
     ];
     expect(ordenarCards(cards).map((c) => c.slug)).toEqual(['em-dia', 'mudo-esperando']);
   });
+
+  it('ordenarCards: aguardando com temMsgNova sobe acima dos já vistos, ordenado pela última msg desc', () => {
+    const cards = [
+      card({ slug: 'visto-5d', aguardando: true, waitingMs: 5 * 86_400_000, ultimaTimestamp: '2026-08-20T10:00:00Z' }),
+      card({ slug: 'nova-mais-antiga', aguardando: true, temMsgNova: true, waitingMs: 3 * 86_400_000, ultimaEsperaEm: '2026-08-24T11:00:00Z' }),
+      card({ slug: 'nova-agora', aguardando: true, temMsgNova: true, waitingMs: 2 * 86_400_000, ultimaEsperaEm: '2026-08-24T12:00:00Z' }),
+    ];
+    expect(ordenarCards(cards).map((c) => c.slug)).toEqual(['nova-agora', 'nova-mais-antiga', 'visto-5d']);
+  });
 });
 
 describe('primeiraLinha', () => {
@@ -149,7 +158,26 @@ describe('esperaDoChat', () => {
   });
   it('sem veredito ou espera antiga demais: em dia', () => {
     expect(esperaDoChat(null, undefined, agora)).toBeNull();
-    expect(esperaDoChat({ ...veredito, waitingSince: '2026-08-01T12:00:00Z' }, undefined, agora)).toBeNull();
+    // Histórico morto de verdade: última msg também > 30d (Task 5 valida pela timestamp).
+    expect(
+      esperaDoChat(
+        { ...veredito, waitingSince: '2026-08-01T12:00:00Z', timestamp: '2026-08-01T12:00:00Z' },
+        undefined,
+        agora,
+      ),
+    ).toBeNull();
+  });
+
+  it('esperaDoChat reativa conversa com waitingSince > 30d quando a última mensagem (timestamp) é recente', () => {
+    const agora = Date.parse('2026-10-12T18:00:00Z');
+    const verdict = {
+      reason: 'client-waiting' as const,
+      waitingSince: '2026-08-01T10:00:00Z',
+      timestamp: '2026-10-12T17:50:00Z',
+    };
+    const sla = esperaDoChat(verdict, undefined, agora);
+    expect(sla).not.toBeNull();
+    expect(sla?.waitingSince).toBe('2026-08-01T10:00:00Z');
   });
 });
 
