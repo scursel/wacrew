@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { jobCsatPendente } from "@/lib/caixa-atualizacao";
 import type { JobPainel } from "@/lib/jobs";
 import { useRotas } from "../RotasPainel";
 import { Button } from "../ui";
+import { useCaixaConfirmacao } from "./contexto-caixa";
+import { invalidarLeituras, lerJsonCompartilhado } from "./leitura-compartilhada";
 
 /**
  * Card "Pedir avaliação ao cliente" (CSAT, F7): aparece quando o encerramento
@@ -13,38 +16,51 @@ import { Button } from "../ui";
  */
 export function CardPedirAvaliacao({ slug, aoMudar }: { slug: string; aoMudar?: () => void }) {
   const rotas = useRotas();
+  const caixaCtx = useCaixaConfirmacao();
   const [job, setJob] = useState<JobPainel | null>(null);
   const [decidindo, setDecidindo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const url =
+    rotas.modo === "atendimento"
+      ? `/api/atendimento/jobs?chave=${encodeURIComponent(slug)}`
+      : `/api/jobs?estado=aguardando_aprovacao`;
+
+  const ler = useCallback(
+    (forcar: boolean) =>
+      lerJsonCompartilhado<{ jobs?: JobPainel[] }>(url, { ttlMs: 0, forcar })
+        .then((d) => {
+          if (!d || !Array.isArray(d.jobs)) {
+            setErro("Não foi possível verificar o pedido de avaliação.");
+            return;
+          }
+          setErro(null);
+          setJob(jobCsatPendente(d.jobs, slug));
+        })
+        .catch(() => {
+          setErro("Não foi possível verificar o pedido de avaliação.");
+        }),
+    [url, slug],
+  );
 
   useEffect(() => {
-    let alive = true;
     setJob(null);
     setErro(null);
-    const url =
-      rotas.modo === "atendimento"
-        ? `/api/atendimento/jobs?chave=${encodeURIComponent(slug)}`
-        : `/api/jobs?estado=aguardando_aprovacao`;
-    fetch(url, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { jobs?: JobPainel[] } | null) => {
-        if (!alive) return;
-        if (!d || !Array.isArray(d.jobs)) {
-          setErro("Não foi possível verificar o pedido de avaliação.");
-          return;
-        }
-        const achado =
-          d.jobs.find((j) => j.tipo === "csat" && j.estado === "aguardando_aprovacao" && (j.slug === slug || j.chave === slug)) ??
-          null;
-        if (achado) setJob(achado);
-      })
-      .catch(() => {
-        if (alive) setErro("Não foi possível verificar o pedido de avaliação.");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [slug, rotas.modo]);
+    void ler(false);
+  }, [slug, rotas.modo, ler]);
+
+  // O9: resolver confirmado nesta tela pode ter criado o job de CSAT no servidor —
+  // invalida a leitura e relê na hora (sem recriar job nenhum: aqui nunca se cria).
+  const overlay = caixaCtx?.overlays[slug];
+  const resolvidoMsVisto = useRef(0);
+  const resolvidoEm = overlay?.resolvidoEm;
+  const confirmadoEmMs = overlay?.confirmadoEmMs ?? 0;
+  useEffect(() => {
+    if (!resolvidoEm || confirmadoEmMs <= resolvidoMsVisto.current) return;
+    resolvidoMsVisto.current = confirmadoEmMs;
+    invalidarLeituras("/api/jobs");
+    invalidarLeituras("/api/atendimento/jobs");
+    void ler(true);
+  }, [resolvidoEm, confirmadoEmMs, ler]);
 
   async function decidir(acao: "aprovar" | "dispensar") {
     if (!job || decidindo) return;
@@ -61,6 +77,8 @@ export function CardPedirAvaliacao({ slug, aoMudar }: { slug: string; aoMudar?: 
       });
       if (!res.ok) throw new Error("falha");
       setJob(null);
+      invalidarLeituras("/api/jobs");
+      invalidarLeituras("/api/atendimento/jobs");
       aoMudar?.();
     } catch {
       setErro("Não foi possível salvar a decisão. Tente de novo.");

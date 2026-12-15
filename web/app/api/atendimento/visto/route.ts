@@ -11,9 +11,13 @@ export async function POST(req: Request) {
     const slug = typeof body.slug === "string" ? body.slug : "";
     exigirChat(a, slug);
     // A conversa aberta junta os irmãos de DM liberados: todos ficam vistos.
+    // O visto do dono (área dele) é outro caminho: só a chave aberta — ver /api/triage.
     const agora = new Date().toISOString();
-    for (const s of await irmaosLiberados(a, slug)) await marcarVisto(a.usuario.login, s, agora);
-    return NextResponse.json({ ok: true });
+    const chaves = await irmaosLiberados(a, slug);
+    for (const s of chaves) await marcarVisto(a.usuario.login, s, agora);
+    // Contrato O2: a fila confirma o estado a partir do que foi gravado e deste instante;
+    // `confirmadoEmMs` é a versão pós-escrita (leitura iniciada durante a gravação não aposenta).
+    return NextResponse.json({ ok: true, slug, chaves, vistoEm: agora, confirmadoEmMs: Date.now() });
   } catch (e) {
     return respostaDeErro(e);
   }

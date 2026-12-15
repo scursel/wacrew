@@ -38,6 +38,8 @@ export async function POST(req: Request) {
   // dono entra com o próprio login; o dono (e o dev local sem login) segue como @dono.
   const quem = await quemNoPainel().catch(() => null);
   const por = quem?.papel === "atendente" ? quem.login : DONO;
+  // Campos do contrato O2 devolvidos junto do `ok` (confirmar sem refresh global).
+  let extra: Record<string, unknown> = {};
 
   if (action === "bulk") {
     const bulk = (value && typeof value === "object" && !Array.isArray(value) ? value : null) as BulkValue | null;
@@ -47,11 +49,14 @@ export async function POST(req: Request) {
     }
     const agora = new Date().toISOString();
     const t = await readTriage();
+    const chavesBulk: string[] = [];
     for (const s of slugs) {
       switch (bulk.op) {
-        case "resolver":
-          await resolverConversa(s, agora, por);
+        case "resolver": {
+          const r = await resolverConversa(s, agora, por);
+          chavesBulk.push(...(r?.chaves ?? [s]));
           break;
+        }
         case "silenciar":
           await setMuted(s, bulk.muted ?? true);
           break;
@@ -65,7 +70,8 @@ export async function POST(req: Request) {
         }
       }
     }
-    return NextResponse.json({ ok: true });
+    if (bulk.op === "resolver") extra = { chaves: chavesBulk, resolvidoEm: agora, confirmadoEmMs: Date.now() };
+    return NextResponse.json({ ok: true, ...extra });
   }
 
   if (typeof slug !== "string" || !slug) {
@@ -73,12 +79,14 @@ export async function POST(req: Request) {
   }
 
   switch (action) {
-    case "resolved":
+    case "resolved": {
       if (typeof value !== "string") {
         return NextResponse.json({ error: "value deve ser string" }, { status: 400 });
       }
-      await resolverConversa(slug, value, por);
+      const r = await resolverConversa(slug, value, por);
+      extra = { slug, chaves: r?.chaves ?? [slug], resolvidoEm: r?.resolvidoEm ?? (value || null), confirmadoEmMs: Date.now() };
       break;
+    }
     case "status": {
       if (value !== null && value !== "aberta" && value !== "pendente" && value !== "adiada" && value !== "resolvida") {
         return NextResponse.json({ error: "status inválido" }, { status: 400 });
@@ -97,6 +105,12 @@ export async function POST(req: Request) {
           console.error("[atribuição] não foi possível registrar a reabertura", e);
         }
       }
+      extra = {
+        slug,
+        chaves: [slug],
+        resolvidoEm: value === "resolvida" ? ((await readTriage()).resolved[slug] ?? null) : reabrindo ? null : undefined,
+        confirmadoEmMs: Date.now(),
+      };
       break;
     }
     case "snooze":
@@ -140,6 +154,8 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "value deve ser string" }, { status: 400 });
       }
       await setLastSeen(slug, value);
+      // Contrato O2: o visto do dono altera só a chave aberta (comportamento atual preservado).
+      extra = { slug, chaves: [slug], vistoEm: value, confirmadoEmMs: Date.now() };
       break;
     case "autonomo":
       if (typeof value !== "boolean") {
@@ -182,5 +198,5 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "action inválida" }, { status: 400 });
   }
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, ...extra });
 }

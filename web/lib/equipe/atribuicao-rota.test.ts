@@ -1,5 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Registro com duas linhas ANTES dos imports (DATA_DIR sai do env no import de ./paths):
+// é o que faz `oficina--dm-…` resolver como chave da segunda linha.
+const linhasFixture = await vi.hoisted(async () => {
+  const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = await mkdtemp(join(tmpdir(), 'wa-atribuicao-rota-'));
+  const data = join(tmp, 'data');
+  await mkdir(data, { recursive: true });
+  await writeFile(join(data, '.linhas.json'), JSON.stringify({
+    versao: 1,
+    linhas: [
+      { id: 'principal', rotulo: 'Principal', cor: 'accent', ultimos4: '', controlPort: 4310, dataDir: '.', authDir: '../auth', groupsConfig: '../groups.config.json', padrao: true, ativa: true },
+      { id: 'oficina', rotulo: 'Oficina', cor: 'warn', ultimos4: '', controlPort: 4311, dataDir: 'linhas/oficina', authDir: '../auth/oficina', groupsConfig: '../groups-oficina.config.json', padrao: false, ativa: true },
+    ],
+  }));
+  process.env.WAC_DATA_DIR = data;
+  return data;
+});
+void linhasFixture;
+
 vi.mock('./quem', () => ({ quemAtendeDoPedido: vi.fn(), canonicoGlobal: vi.fn() }));
 vi.mock('./acesso', async () => {
   const actual = await vi.importActual<typeof import('./acesso')>('./acesso');
@@ -180,6 +201,92 @@ describe('rota de atribuição', () => {
     vi.mocked(acharUsuario).mockResolvedValue({ login: 'bia', nome: 'Bia', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null } as never);
     expect((await POST(pedido({ slug: lid, acao: 'delegar', para: 'bia', nota: 'ver legado' }))).status).toBe(200);
     expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'delegar', por: 'ana', para: 'bia', resumo: 'ver legado' });
+  });
+
+  it('segunda linha: irmãos DM saem da chave completa e o corte vale dos dois lados (auditoria item 2)', async () => {
+    const telOf = 'oficina--dm-5511999999999';
+    const lidOf = 'oficina--dm-123456789012345';
+    vi.mocked(quemAtendeDoPedido).mockResolvedValue({ id: '@dono', nome: 'Dono', papel: 'dono' } as never);
+    vi.mocked(slugsExistentes).mockResolvedValue(new Set([telOf, lidOf]));
+    vi.mocked(atendenteDoPedido).mockResolvedValue({
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
+      chats: new Set([telOf, lidOf]),
+    });
+    const res = await POST(pedido({ slug: lidOf, acao: 'resolver' }));
+    expect(res.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(2);
+    expect(setResolved).toHaveBeenCalledWith(telOf, expect.any(String));
+    expect(setResolved).toHaveBeenCalledWith(lidOf, expect.any(String));
+    const corpo = await res.json() as { chaves?: string[]; confirmadoEmMs?: number };
+    expect(corpo.chaves).toEqual(expect.arrayContaining([telOf, lidOf]));
+    expect(typeof corpo.confirmadoEmMs).toBe('number');
+  });
+
+  it('acesso parcial: atendente só com o telefone não grava nem recebe o irmão LID (auditoria item 2)', async () => {
+    vi.mocked(atendenteDoPedido).mockResolvedValue({
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
+      chats: new Set([telefone]),
+    });
+    const res = await POST(pedido({ slug: telefone, acao: 'resolver' }));
+    expect(res.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(1);
+    expect(setResolved).toHaveBeenCalledWith(telefone, expect.any(String));
+    expect(setResolved).not.toHaveBeenCalledWith(lid, expect.any(String));
+    const corpo = await res.json() as { chaves?: string[] };
+    expect(corpo.chaves).toEqual([telefone]);
+  });
+
+  it('acesso parcial inverso: só o LID liberado — resposta não expõe o telefone canônico, mas a gravação interna o usa (auditoria item 2)', async () => {
+    vi.mocked(atendenteDoPedido).mockResolvedValue({
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
+      chats: new Set([lid]),
+    });
+    // canonicoGlobal do fixture devolve o telefone (não autorizado para esta conta).
+    const res = await POST(pedido({ slug: lid, acao: 'resolver' }));
+    expect(res.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(1);
+    expect(setResolved).toHaveBeenCalledWith(lid, expect.any(String));
+    // A atribuição interna continua no slug canônico global...
+    expect(registrarComResultado).toHaveBeenCalledWith(telefone, { tipo: 'resolver', por: 'ana' });
+    // ...mas a resposta ao atendente só expõe chaves permitidas.
+    const corpo = await res.json() as { canonico?: string; chaves?: string[] };
+    expect(corpo.canonico).toBe(lid);
+    expect(corpo.chaves).toEqual([lid]);
+  });
+
+  it('acesso parcial inverso: reabrir e demais ações também só expõem o LID (auditoria item 2)', async () => {
+    vi.mocked(atendenteDoPedido).mockResolvedValue({
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
+      chats: new Set([lid]),
+    });
+    const reabrir = await POST(pedido({ slug: lid, acao: 'reabrir' }));
+    expect(reabrir.status).toBe(200);
+    expect(setResolved).toHaveBeenCalledTimes(1);
+    expect(setResolved).toHaveBeenCalledWith(lid, '');
+    expect(await reabrir.json()).toMatchObject({ canonico: lid, chaves: [lid] });
+
+    vi.mocked(setResolved).mockClear();
+    const depto = await POST(pedido({ slug: lid, acao: 'departamento', departamento: 'suporte' }));
+    expect(depto.status).toBe(200);
+    expect(await depto.json()).toMatchObject({ canonico: lid, chaves: [lid] });
+  });
+
+  it('acesso parcial inverso: conflito 409 do assumir também não vaza o telefone (auditoria item 2)', async () => {
+    vi.mocked(atendenteDoPedido).mockResolvedValue({
+      usuario: { login: 'ana', nome: 'Ana', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null },
+      chats: new Set([lid]),
+    });
+    vi.mocked(registrarComResultado).mockResolvedValueOnce({
+      atribuicao: { departamento: null, origemDepartamento: null, responsavel: 'bia', desde: null },
+      aplicou: false,
+      conflito: true,
+    });
+    vi.mocked(acharUsuario).mockResolvedValue({
+      login: 'bia', nome: 'Bia Souza', senha: 'h', ativo: true, chats: [], versao: 1, criadoEm: '', ultimoAcesso: null,
+    } as never);
+    const res = await POST(pedido({ slug: lid, acao: 'assumir' }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ canonico: lid, chaves: [lid] });
   });
 
   it('recusa atendente sem acesso ao chat e slug inválido ou inexistente', async () => {

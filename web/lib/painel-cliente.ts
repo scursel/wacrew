@@ -1,6 +1,6 @@
 import { cache } from 'react';
 import { desdeQuando, midiaDaConversa, type PainelCliente, pessoasDaConversa } from './caixa';
-import { buildContacts, displayNameOf, pessoaDe, roleOf } from './contacts';
+import { buildContacts, displayNameOf, pessoaDe, roleOf, type Contacts } from './contacts';
 import { lerContatosCrm } from './contatos-crm';
 import type { MessageRecord } from './data';
 import { autonomoDosIrmaos } from './dm-irmaos';
@@ -25,8 +25,13 @@ interface Base {
  * Painel do cliente da conversa. Sem `triage`, é a versão da equipe: quem fala,
  * a mídia e os veículos, nada de etiqueta ou modo da IA.
  */
-export async function dadosDoPainel(b: Base, triage: TriageState | null): Promise<PainelCliente> {
-  const contatos = await contatosDaRequisicao();
+export async function dadosDoPainel(
+  b: Base,
+  triage: TriageState | null,
+  opts: { contatos?: Contacts } = {},
+): Promise<PainelCliente> {
+  // Quem abre a conversa passa os contatos direcionados dela (etapa 2); o resto segue no índice global.
+  const contatos = opts.contatos ?? (await contatosDaRequisicao());
   const crm = await lerContatosCrm().catch(() => null);
   const contatoVeiculos = crm
     ? [b.slug, slugDeChave(b.slug), ...(b.irmaos ?? [])].map((id) => crm[id]).find(Boolean) ?? null

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
-import { atribuicaoDaConversaAberta, conversasDaRequisicao, quemOlhaACaixa } from "@/lib/caixa-dados";
+import { atribuicaoDaConversaAberta, quemOlhaACaixa, resumoDaRequisicao } from "@/lib/caixa-dados";
+import { contatosDaConversa } from "@/lib/contacts";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { autonomoDosIrmaos, fundirMensagens } from "@/lib/dm-irmaos";
-import { resolverIrmaosDm } from "@/lib/dm-conversa";
+import { resolverIrmaosDmDireto } from "@/lib/dm-conversa";
 import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
@@ -18,10 +19,8 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   try {
-    const { canonico } = await resolverIrmaosDm(slug);
-    const groups = await conversasDaRequisicao();
-    const g =
-      groups.find((x) => (x.chave ?? x.slug) === canonico) ?? groups.find((x) => (x.chave ?? x.slug) === slug);
+    const { canonico } = await resolverIrmaosDmDireto(slug);
+    const g = (await resumoDaRequisicao(canonico)) ?? (await resumoDaRequisicao(slug));
     if (g?.name) return { title: g.name };
   } catch {
     /* nome indisponível: fica o título genérico abaixo */
@@ -35,37 +34,49 @@ export default async function GroupPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const { irmaos, canonico } = await resolverIrmaosDm(slug);
-  const groups = await conversasDaRequisicao();
-  const existentes = new Set(groups.map((x) => x.chave ?? x.slug));
-  // LID fundido no telefone (ou slug sumido do disco): manda pro canônico.
-  if (slug !== canonico && (!existentes.has(slug) || existentes.has(canonico))) {
+  // Etapa 2: só esta conversa (e os irmãos DM dela) é lida — nada de listar todos os históricos.
+  const { irmaos, canonico } = await resolverIrmaosDmDireto(slug);
+  const [resSlug, resCanonico] =
+    canonico === slug
+      ? [await resumoDaRequisicao(slug), null]
+      : await Promise.all([resumoDaRequisicao(slug), resumoDaRequisicao(canonico)]);
+  // LID fundido no telefone (ou slug sumido do disco): manda pro canônico. A existência é a mesma
+  // de `existentes` em listGroups: resumo direcionado presente = conversa listável.
+  if (slug !== canonico && (!resSlug || resCanonico)) {
     redirect(`/g/${canonico}`);
   }
-  // Janela como no WhatsApp: só as últimas 150 vão no HTML, o resto pagina sob
-  // demanda. Os registros fundidos (irmãos telefone × LID) alimentam o painel.
-  const [messages, total, listas, triage] = await Promise.all([
-    janelaDaConversa(irmaos, { limit: 150 }),
-    totalDaConversa(irmaos),
+  const g = resSlug ?? resCanonico;
+  // Janela como no WhatsApp: só as últimas 150 vão no HTML, o resto pagina sob demanda. Os registros
+  // fundidos (irmãos telefone × LID) alimentam o painel — e os contatos direcionados dela.
+  const [listas, triage, quem] = await Promise.all([
     Promise.all(irmaos.map((s) => readGroupRecords(s))),
     readTriage(),
+    quemOlhaACaixa(),
   ]);
   const registros = fundirMensagens(listas);
+  const registro = registroDeLinhas();
+  const contatos = await contatosDaConversa(linhaDeChave(canonico, registro), registros);
+  const [messages, total, atribuicao] = await Promise.all([
+    janelaDaConversa(irmaos, { limit: 150, contatos }),
+    totalDaConversa(irmaos),
+    atribuicaoDaConversaAberta(canonico, quem.eu),
+  ]);
   // Conversa direta mostra o nome do contato (das mensagens recebidas), não o número.
   const groupName = conversationName(slug, messages.at(-1)?.group ?? slug, messages);
-  const g = groups.find((x) => (x.chave ?? x.slug) === slug) ?? groups.find((x) => (x.chave ?? x.slug) === canonico);
   const painel = await dadosDoPainel(
     { slug: canonico, nome: g?.name ?? groupName, avatarPath: g?.avatarPath ?? null, registros, irmaos },
     triage,
+    { contatos },
   );
   // A atribuição mora no slug canônico (DM partida em telefone × LID é uma conversa só).
-  const { eu, donoLogin } = await quemOlhaACaixa();
-  const atribuicao = await atribuicaoDaConversaAberta(canonico, eu);
-  const registro = registroDeLinhas();
   const linhaRec = linhaPorId(linhaDeChave(canonico, registro), registro);
   const linhaInfo = linhasAtivas(registro).length > 1 && linhaRec
     ? { id: linhaRec.id, rotulo: linhaRec.rotulo, cor: linhaRec.cor, ultimos4: linhaRec.ultimos4 }
     : null;
+  const [atendimento, resolvida] = await Promise.all([
+    ultimoAtendimento(irmaos, triage.resolved, registros, contatos),
+    estaResolvida(irmaos, triage.resolved, registros, contatos),
+  ]);
 
   return (
     <GroupWorkspace
@@ -73,15 +84,15 @@ export default async function GroupPage({
       slug={canonico}
       groupName={g?.name ?? groupName}
       messages={messages}
-      ultimoAtendimento={await ultimoAtendimento(irmaos, triage.resolved, registros)}
+      ultimoAtendimento={atendimento}
       total={total}
       painel={painel}
       agora={Date.now()}
-      donoLogin={donoLogin}
+      donoLogin={quem.donoLogin}
       jidReserva={g?.jid ?? null}
       atribuicao={atribuicao}
       linhaInfo={linhaInfo}
-      resolvida={await estaResolvida(irmaos, triage.resolved, registros)}
+      resolvida={resolvida}
       lastSeenInicial={triage.lastSeen[canonico] ?? triage.lastSeen[slug] ?? null}
       snoozedUntilInicial={triage.snoozedUntil[canonico] ?? triage.snoozedUntil[slug] ?? null}
       autonomoInicial={autonomoDosIrmaos(triage.autonomo, irmaos)}

@@ -24,6 +24,9 @@ import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import { casaBusca } from "@/lib/busca";
 import { contactsFromMessages } from "@/lib/chat-contacts";
+import { confirmacoesDeVisto } from "@/lib/caixa-atualizacao";
+import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
+import { lerJsonCompartilhado } from "./caixa/leitura-compartilhada";
 import { SeloLinha } from "./caixa/SeloLinha";
 import { Bubble } from "./chat/Bubble";
 import { Composer, type MembroEquipeInterna, type ParticipanteGrupo, type ReplyTarget } from "./chat/Composer";
@@ -177,6 +180,8 @@ export function Timeline({
   draft,
   onPedirResumo,
   lastSeenInicial = null,
+  copilotoInicial,
+  aoChegarMensagem,
   participantes,
   atendenteNome = null,
   departamentoNome = null,
@@ -203,6 +208,10 @@ export function Timeline({
   /** Dispara a geração de um novo resumo no painel lateral (menu de IA do compositor). */
   onPedirResumo?: () => void;
   lastSeenInicial?: string | null;
+  /** Copiloto já lido no servidor (painel do dono): dispensa o GET /api/triage da abertura. */
+  copilotoInicial?: boolean;
+  /** Mensagem nova que entrou pelo poll (o workspace reabre conversa resolvida, risco 1). */
+  aoChegarMensagem?: (m: MessageView) => void;
   participantes?: ParticipanteGrupo[];
   atendenteNome?: string | null;
   departamentoNome?: string | null;
@@ -225,7 +234,8 @@ export function Timeline({
   // Há mais histórico acima? (some quando uma paginação volta vazia ou incompleta)
   const [hasMore, setHasMore] = useState((total ?? initial.length) > initial.length);
   const [teamIds, setTeamIds] = useState<Set<string>>(new Set());
-  const [copilotOn, setCopilotOn] = useState(false);
+  const [copilotOn, setCopilotOn] = useState(copilotoInicial ?? false);
+  const caixaCtx = useCaixaConfirmacao();
   const [showJump, setShowJump] = useState(false);
   const [mediaFilter, setMediaFilter] = useState("all");
   const [filtroAberto, setFiltroAberto] = useState(false);
@@ -385,49 +395,64 @@ export function Timeline({
   // Quem é do time (para marcar e separar de cliente).
   useEffect(() => {
     if (!rotas.recursos.time) return;
-    fetch("/api/team", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((cs: Array<{ id: string; ids?: string[]; role: string }>) =>
-        setTeamIds(new Set(cs.filter((c) => c.role === "team").flatMap((c) => c.ids ?? [c.id]))),
-      )
+    let alive = true;
+    lerJsonCompartilhado<Array<{ id: string; ids?: string[]; role: string }>>("/api/team")
+      .then((cs) => {
+        if (alive && cs) setTeamIds(new Set(cs.filter((c) => c.role === "team").flatMap((c) => c.ids ?? [c.id])));
+      })
       .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [rotas]);
 
-  // Copiloto ligado neste chat: sem ele, nenhum rascunho é pedido.
+  // Copiloto ligado neste chat: sem ele, nenhum rascunho é pedido. O inicial já veio do servidor
+  // no painel; este efeito só escuta a mudança feita no painel (aí relê, compartilhado).
   useEffect(() => {
     let alive = true;
-    setCopilotOn(false);
     if (!rotas.recursos.copiloto) return;
+    if (copilotoInicial !== undefined) setCopilotOn(copilotoInicial);
     const ler = () =>
-      fetch("/api/triage", { cache: "no-store" })
-        .then((r) => r.json())
-        .then((t: { copilot?: Record<string, boolean> }) => {
-          if (alive) setCopilotOn(Boolean(t.copilot?.[slug]));
+      lerJsonCompartilhado<{ copilot?: Record<string, boolean> }>("/api/triage", { ttlMs: 0, forcar: true })
+        .then((t) => {
+          if (alive && t) setCopilotOn(Boolean(t.copilot?.[slug]));
         })
         .catch(() => {});
-    void ler();
+    if (copilotoInicial === undefined) void ler();
     // O painel do cliente liga e desliga o copiloto: acompanha sem recarregar.
     window.addEventListener("copiloto:mudou", ler);
     return () => {
       alive = false;
       window.removeEventListener("copiloto:mudou", ler);
     };
+    // copilotoInicial só na montagem/troca de slug: o valor vivo vem do evento acima.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug, rotas]);
 
-  // Marca a conversa como vista ao abrir e atualiza a fila (zera as não lidas).
+  // Marca a conversa como vista ao abrir: confirmando com o instante do servidor, o overlay
+  // zera as não lidas na fila na hora — sem refresh global (que trazia a fila inteira de volta).
+  // Falha/sessão expirada não confirma nada: fica o último estado, sem sucesso falso.
   useEffect(() => {
     const v = rotas.visto(slug, new Date().toISOString());
+    let vivo = true;
     fetch(v.url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(v.body),
     })
-      .then((r) => {
+      .then(async (r) => {
         checarSessao(r, rotas);
-        router.refresh();
+        if (!r.ok || !vivo) return;
+        const confs = confirmacoesDeVisto(await r.json().catch(() => null), slug);
+        if (confs) caixaCtx?.confirmarVarias(confs);
       })
       .catch(() => {});
-  }, [slug, router, rotas]);
+    return () => {
+      vivo = false;
+    };
+    // caixaCtx é contexto estável da Caixa; a chave da confirmação é o slug capturado.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, rotas]);
 
   // Mapa de id → nome (de quem já mandou mensagem) e os ids que são "você".
   // Também amarra o LID do quotedSender ao autor da msg citada — sem isso a
@@ -524,6 +549,11 @@ export function Timeline({
       };
       if (!Array.isArray(tail)) return;
       lastBodyRef.current = body;
+      // Aviso ao workspace das mensagens que entraram agora (reabrir conversa resolvida).
+      if (aoChegarMensagem) {
+        const atuais = new Set(messagesRef.current.map((m) => m.id));
+        for (const m of tail) if (!atuais.has(m.id)) aoChegarMensagem(m);
+      }
       setUltimoAtendimento(atendimento);
       // Preserva o histórico paginado acima e troca só a cauda (o que veio agora, por id).
       // Cauda vazia não zera a tela (fusão transitória / reinício).
@@ -533,7 +563,7 @@ export function Timeline({
     } finally {
       if (pollRef.current === ctrl) pollRef.current = null;
     }
-  }, [slug, rotas]);
+  }, [slug, rotas, aoChegarMensagem]);
 
   // Total da conversa só cresce com a cauda (antes era atualizado dentro do updater de setMessages).
   useEffect(() => {
@@ -558,21 +588,28 @@ export function Timeline({
     return () => clearInterval(id);
   }, [poll, tempoReal?.ativo]);
 
+  const slugColabRef = useRef(slug);
+  slugColabRef.current = slug;
   const carregarColaboracao = useCallback(async () => {
+    const pedido = slug;
     try {
-      const [resNotas, resAud] = await Promise.all([
-        fetch(`/api/atendimento/notas-internas?slug=${encodeURIComponent(slug)}`, { cache: "no-store" }),
-        fetch(`/api/atendimento/atribuicao?slug=${encodeURIComponent(slug)}`, { cache: "no-store" }),
+      // Compartilhado com o CardPassagem (mesma URL da atribuição): uma requisição só por montagem.
+      const [d, aud] = await Promise.all([
+        lerJsonCompartilhado<{ notas?: NotaInterna[]; equipe?: MembroEquipeInterna[] }>(
+          `/api/atendimento/notas-internas?slug=${encodeURIComponent(pedido)}`,
+          { ttlMs: 0, forcar: true },
+        ),
+        lerJsonCompartilhado<{ eventos?: EventoAuditoriaView[] }>(
+          `/api/atendimento/atribuicao?slug=${encodeURIComponent(pedido)}`,
+          { ttlMs: 0, forcar: true },
+        ),
       ]);
-      if (resNotas.ok) {
-        const d = (await resNotas.json()) as { notas?: NotaInterna[]; equipe?: MembroEquipeInterna[] };
+      if (slugColabRef.current !== pedido) return; // resposta da conversa anterior não pinta na nova
+      if (d) {
         if (Array.isArray(d.notas)) setNotasInternas(d.notas);
         if (Array.isArray(d.equipe)) setEquipeInterna(d.equipe);
       }
-      if (resAud.ok) {
-        const d = (await resAud.json()) as { eventos?: EventoAuditoriaView[] };
-        if (Array.isArray(d.eventos)) setEventosAuditoria(d.eventos);
-      }
+      if (aud && Array.isArray(aud.eventos)) setEventosAuditoria(aud.eventos);
     } catch {
       /* ignora erro transitório */
     }

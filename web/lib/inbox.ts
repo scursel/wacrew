@@ -239,6 +239,37 @@ export function candidatosDoInbox<T extends { slug: string }>(
   );
 }
 
+/**
+ * Veredicto por conversa, guardado pela identidade dos registros (o cache por
+ * stat devolve o mesmo array enquanto o arquivo não muda) e dos contatos (o
+ * índice devolve o mesmo objeto enquanto nada muda). Sem mudança nos dois,
+ * a avaliação não roda de novo — a fila só recalcula o que mudou (etapa 3).
+ */
+const vereditosGuardados = new Map<
+  string,
+  { registros: ReadonlyArray<unknown>; contatos: Contacts; valor: GroupVerdict | null }
+>();
+
+function veredictoDaConversa<T extends MensagemAvaliavel & { id: string }>(
+  chave: string,
+  listas: T[][],
+  contacts: Contacts,
+): GroupVerdict | null {
+  const guardado = vereditosGuardados.get(chave);
+  if (
+    guardado &&
+    guardado.contatos === contacts &&
+    guardado.registros.length === listas.length &&
+    guardado.registros.every((r, i) => r === listas[i])
+  ) {
+    return guardado.valor;
+  }
+  const valor = avaliarConversa(listas, contacts);
+  if (vereditosGuardados.size > 8192) vereditosGuardados.clear();
+  vereditosGuardados.set(chave, { registros: [...listas], contatos: contacts, valor });
+  return valor;
+}
+
 export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
   const now = Date.now(); // calculado uma vez, server-side
   const [groups, contacts, triage] = await Promise.all([
@@ -251,7 +282,9 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
 
   const items = await Promise.all(
     agruparConversas(candidates, opts.canonicoDe).map(async ({ slug, membros }) => {
-      const verdict = avaliarConversa(await Promise.all(membros.map((m) => readGroupRecords(chaveDoGrupo(m as GroupSummary)))), contacts);
+      const listas = await Promise.all(membros.map((m) => readGroupRecords(chaveDoGrupo(m as GroupSummary))));
+      const chaveVeredicto = `${slug}|${membros.map((m) => chaveDoGrupo(m as GroupSummary)).join(",")}`;
+      const verdict = veredictoDaConversa(chaveVeredicto, listas, contacts);
       if (!verdict) return null;
       const g = membros.find((m) => chaveDoGrupo(m as GroupSummary) === slug) ?? membros[0];
       if (!g) return null;

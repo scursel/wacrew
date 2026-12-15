@@ -268,6 +268,67 @@ async function assinaturaBaseDosArquivos(chats: ChatEnumerado[], registro: Retur
   return partes.join("|");
 }
 
+/** O que um histórico contribui ao índice: primeiro nome qualquer por id, primeiro nome real por id, e os ids "você". */
+interface ExtratoChat {
+  qualquer: Map<string, string>;
+  real: Map<string, string>;
+  own: Set<string>;
+}
+
+const extratosPorArquivo = new Map<string, { mtimeMs: number; size: number; valor: ExtratoChat }>();
+
+/** Extrato de contatos de um messages.jsonl, guardado por (mtime, size): sem mudança, sem releitura. */
+async function extratoDoChat(caminho: string): Promise<ExtratoChat | null> {
+  let st: Awaited<ReturnType<typeof stat>>;
+  try {
+    st = await stat(caminho);
+  } catch {
+    extratosPorArquivo.delete(caminho);
+    return null;
+  }
+  const guardado = extratosPorArquivo.get(caminho);
+  if (guardado && guardado.mtimeMs === st.mtimeMs && guardado.size === st.size) return guardado.valor;
+
+  let raw: string;
+  try {
+    raw = await readFile(caminho, "utf8");
+  } catch {
+    return null;
+  }
+  const qualquer = new Map<string, string>();
+  const real = new Map<string, string>();
+  const own = new Set<string>();
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const m = JSON.parse(trimmed) as {
+        sender?: string;
+        senderName?: string;
+        fromMe?: boolean;
+        groupJid?: string;
+      };
+      const jid = remetenteDaLinha(m) ?? "";
+      // Ignora remetentes que caíram no jid do grupo (não são pessoas).
+      if (jid.endsWith("@g.us")) continue;
+      const num = numberFromJid(jid);
+      if (!num) continue;
+      if (m.senderName && m.senderName !== "Você") {
+        if (!real.has(num)) real.set(num, m.senderName);
+        if (!qualquer.has(num)) qualquer.set(num, m.senderName);
+      } else if (!qualquer.has(num)) {
+        qualquer.set(num, m.senderName ?? num);
+      }
+      if (m.fromMe) own.add(num);
+    } catch {
+      /* linha corrompida */
+    }
+  }
+  const valor = { qualquer, real, own };
+  extratosPorArquivo.set(caminho, { mtimeMs: st.mtimeMs, size: st.size, valor });
+  return valor;
+}
+
 export async function buildContacts(): Promise<Contacts> {
   const { registro, chats } = await enumerarChats();
 
@@ -285,35 +346,22 @@ export async function buildContacts(): Promise<Contacts> {
     const names = new Map<string, string>();
     const ownIds = new Set<string>();
 
+    // Incremental (etapa 3): o extrato de cada histórico fica guardado por
+    // (mtime, size) — mudou UM chat, só ele é relido; os demais reaproveitam.
+    const caminhosAtuais = new Set<string>();
     for (const { linha, slug } of chats) {
-      let raw = "";
-      try {
-        raw = await readFile(safeDataPathLinha(linha.id, slug, "messages.jsonl"), "utf8");
-      } catch {
-        continue;
-      }
-      for (const line of raw.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const m = JSON.parse(trimmed) as {
-            sender?: string;
-            senderName?: string;
-            fromMe?: boolean;
-            groupJid?: string;
-          };
-          const jid = remetenteDaLinha(m) ?? "";
-          // Ignora remetentes que caíram no jid do grupo (não são pessoas).
-          if (jid.endsWith("@g.us")) continue;
-          const num = numberFromJid(jid);
-          if (!num) continue;
-          // Nome real tem prioridade sobre "Você"/número.
-          if (m.senderName && m.senderName !== "Você") names.set(num, m.senderName);
-          else if (!names.has(num)) names.set(num, m.senderName ?? num);
-          if (m.fromMe) ownIds.add(num);
-        } catch {
-          /* linha corrompida */
-        }
+      const caminho = safeDataPathLinha(linha.id, slug, "messages.jsonl");
+      caminhosAtuais.add(caminho);
+      const extrato = await extratoDoChat(caminho);
+      if (!extrato) continue;
+      for (const [num, nome] of extrato.qualquer) if (!names.has(num)) names.set(num, nome);
+      // Nome real tem prioridade sobre "Você"/número, em qualquer chat.
+      for (const [num, nome] of extrato.real) names.set(num, nome);
+      for (const num of extrato.own) ownIds.add(num);
+    }
+    if (extratosPorArquivo.size > caminhosAtuais.size + 1024) {
+      for (const caminho of [...extratosPorArquivo.keys()]) {
+        if (!caminhosAtuais.has(caminho)) extratosPorArquivo.delete(caminho);
       }
     }
 
@@ -357,6 +405,44 @@ export async function buildContacts(): Promise<Contacts> {
   };
   memoFinal = { assinaturaBase, assinaturaTeam, valor };
   return valor;
+}
+
+/**
+ * Contatos de UMA conversa (etapa 2 do plano de latência): nomes e "você" dos
+ * registros dela + o sidecar LID↔telefone da linha + o time marcado. É o
+ * subconjunto de `buildContacts` de que nome/prévia/papel desta conversa
+ * precisam — sem ler o histórico de todas as outras. Para quem escreveu nela,
+ * o `senderName` das próprias mensagens e o sidecar são as mesmas fontes do
+ * índice global.
+ */
+export async function contatosDaConversa(
+  linhaId: string,
+  registros: ReadonlyArray<{ sender?: string; senderName?: string; fromMe?: boolean; groupJid?: string }>,
+): Promise<Contacts> {
+  const names = new Map<string, string>();
+  const ownIds = new Set<string>();
+  for (const r of registros) {
+    const jid = remetenteDaLinha(r) ?? "";
+    if (jid.endsWith("@g.us")) continue;
+    const num = numberFromJid(jid);
+    if (!num) continue;
+    if (r.senderName && r.senderName !== "Você") names.set(num, r.senderName);
+    else if (!names.has(num)) names.set(num, r.senderName ?? num);
+    if (r.fromMe) ownIds.add(num);
+  }
+  const sidecar = await readContactSidecar(linhaId);
+  for (const [id, name] of sidecar.names) {
+    if (name && name !== "Você") names.set(id, name);
+    else if (!names.has(id)) names.set(id, name);
+  }
+  return {
+    names,
+    ownIds,
+    teamIds: timeExpandido(sidecar, await readTeam()),
+    phones: sidecar.phones,
+    lids: sidecar.lids,
+    hasSidecar: sidecar.hasSidecar,
+  };
 }
 
 /** Formata telefone BR (55 + DDD + número) como +55 DD 9XXXX-XXXX; outros saem com "+". */

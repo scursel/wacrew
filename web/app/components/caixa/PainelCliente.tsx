@@ -15,6 +15,7 @@ import type { ContatoCrm } from "@/lib/contatos-crm";
 import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, placaValida } from "@/lib/placa";
 import { veiculoPrincipal, veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
+import { invalidarLeituras, lerJsonCompartilhado } from "./leitura-compartilhada";
 
 type IdSecao = "veiculo" | "resumo" | "contato" | "servico" | "orcamento" | "etiquetas" | "pessoas" | "notas" | "copiloto" | "midia";
 
@@ -172,7 +173,9 @@ export function PainelCliente({
     }
   }
   const [qtdResumos, setQtdResumos] = useState<number | null>(null);
-  const notas = useNotas(dados.slug, dono !== null);
+  // Painel fechado não busca nada: as seções (e as notas) só montam quando ele abre (etapa 3).
+  const visivel = aberto || sobreposto;
+  const notas = useNotas(dados.slug, dono !== null && visivel);
 
   useEffect(() => {
     try {
@@ -268,6 +271,8 @@ export function PainelCliente({
         </IconButton>
       )}
 
+      {visivel && (
+        <>
       <ContextoCard dados={dados} />
 
       <CardPassagem slug={dados.slug} eu={eu} />
@@ -392,7 +397,6 @@ export function PainelCliente({
           fim={qtdResumos !== null && qtdResumos > 0 ? <span className="font-mono tabular-nums">{qtdResumos}</span> : undefined}
           aberta={abertas.resumo}
           onAlternar={alternar}
-          manterMontado
         >
           <ResumoConversa slug={dados.slug} gatilhoGerar={pedidoResumo} onQuantidade={setQtdResumos} />
         </Secao>
@@ -429,6 +433,8 @@ export function PainelCliente({
           </>
         )}
       </Secao>
+        </>
+      )}
     </aside>
     </>
   );
@@ -683,10 +689,10 @@ function SecaoVeiculos({
   useEffect(() => {
     if (!ehDono) return;
     let alive = true;
-    fetch(`/api/contatos-crm?id=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then(async (r) => {
-        if (!r.ok) throw new Error("ficha indisponível");
-        return (await r.json()) as { contato?: ContatoCrm | null };
+    lerJsonCompartilhado<{ contato?: ContatoCrm | null }>(`/api/contatos-crm?id=${encodeURIComponent(slug)}`)
+      .then((d) => {
+        if (!d) throw new Error("ficha indisponível");
+        return d;
       })
       .then((d) => {
         if (!alive || !d?.contato) return;
@@ -744,6 +750,7 @@ function SecaoVeiculos({
         veiculos?: Veiculo[];
       };
       if (!res.ok) throw new Error(d.error ?? "Não foi possível salvar o veículo. Tente de novo.");
+      invalidarLeituras("/api/contatos-crm");
       if (ehDono && d.contato) {
         setContatoDono(d.contato);
         setVeiculos(veiculosEfetivos(d.contato));
@@ -997,10 +1004,10 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
 
   useEffect(() => {
     let alive = true;
-    fetch(`/api/contatos-crm?id=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then(async (r) => {
-        if (!r.ok) throw new Error("ficha indisponível");
-        return (await r.json()) as { contato?: ContatoCrm | null };
+    lerJsonCompartilhado<{ contato?: ContatoCrm | null }>(`/api/contatos-crm?id=${encodeURIComponent(slug)}`)
+      .then((d) => {
+        if (!d) throw new Error("ficha indisponível");
+        return d;
       })
       .then((d) => {
         if (!alive) return;
@@ -1040,6 +1047,7 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; contato?: ContatoCrm };
       if (res.ok && d.contato) {
+        invalidarLeituras("/api/contatos-crm");
         setContato(d.contato);
         setEditando(false);
       } else {

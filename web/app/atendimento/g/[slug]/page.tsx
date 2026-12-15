@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
-import { atribuicaoDaConversaAberta } from "@/lib/caixa-dados";
+import { atribuicaoDaConversaAberta, resumoDoAtendente } from "@/lib/caixa-dados";
+import { contatosDaConversa } from "@/lib/contacts";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { irmaosLiberados } from "@/lib/equipe/acesso";
 import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
-import { listaDaPagina, paginaDoAtendente } from "@/lib/equipe/pagina";
+import { paginaDoAtendente } from "@/lib/equipe/pagina";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { registroDeLinhas } from "@/lib/paths";
@@ -24,9 +25,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { slug } = await params;
   const p = await paginaDoAtendente();
   if (!p || !p.a.chats.has(slug)) return { title: "Conversa" };
-  const lista = await listaDaPagina();
   const canonico = p.canonicoDe(slug);
-  const item = lista?.find((x) => (x.chave ?? x.slug) === canonico || x.slug === canonico);
+  const item = (await resumoDoAtendente(canonico, p.a.usuario.login)) ?? (await resumoDoAtendente(slug, p.a.usuario.login));
   return { title: item?.name ?? "Conversa" };
 }
 
@@ -34,44 +34,51 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 export default async function AtendimentoChat({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const p = await paginaDoAtendente();
+  // Acesso validado ANTES de ler qualquer dado da conversa (etapa 2/O5): sem o chat liberado, nem o nome sai.
   if (!p || !p.a.chats.has(slug)) notFound();
   const irmaos = await irmaosLiberados(p.a, slug);
-  // A lista vem do mesmo cache da renderização do layout: nada de listGroups de novo.
-  const [messages, total, lista, listas, triage] = await Promise.all([
-    janelaDaConversa(irmaos, { limit: 150 }),
-    totalDaConversa(irmaos),
-    listaDaPagina(),
+  const canonico = p.canonicoDe(slug);
+  const [listas, triage, itemRes] = await Promise.all([
     Promise.all(irmaos.map((s) => readGroupRecords(s))),
     readTriage(),
+    resumoDoAtendente(canonico, p.a.usuario.login),
+  ]);
+  const item = itemRes ?? (await resumoDoAtendente(slug, p.a.usuario.login));
+  const registros = fundirMensagens(listas);
+  const registro = registroDeLinhas();
+  const contatos = await contatosDaConversa(linhaDeChave(canonico, registro), registros);
+  const [messages, total, atribuicao] = await Promise.all([
+    janelaDaConversa(irmaos, { limit: 150, contatos }),
+    totalDaConversa(irmaos),
+    atribuicaoDaConversaAberta(canonico, p.a.usuario.login),
   ]);
   const fallback = conversationName(slug, messages.at(-1)?.group ?? slug, messages);
-  const canonico = p.canonicoDe(slug);
-  const item = lista?.find((x) => (x.chave ?? x.slug) === canonico || x.slug === canonico);
-  const registro = registroDeLinhas();
   const linhaRec = linhaPorId(linhaDeChave(canonico, registro), registro);
   const linhaInfo = linhasAtivas(registro).length > 1 && linhaRec
     ? { id: linhaRec.id, rotulo: linhaRec.rotulo, cor: linhaRec.cor, ultimos4: linhaRec.ultimos4 }
     : null;
   const groupName = item?.name ?? fallback;
-  const registros = fundirMensagens(listas);
   const painel = await dadosDoPainel(
     { slug, nome: groupName, avatarPath: item?.avatarPath ?? null, registros },
     null,
+    { contatos },
   );
-  // A atribuição vale no slug canônico, como na lista da equipe.
-  const atribuicao = await atribuicaoDaConversaAberta(canonico, p.a.usuario.login);
+  const [atendimento, resolvida] = await Promise.all([
+    ultimoAtendimento(irmaos, undefined, registros, contatos),
+    estaResolvida(irmaos, undefined, registros, contatos),
+  ]);
   return (
     <GroupWorkspace
       key={slug}
       slug={slug}
       groupName={groupName}
       messages={messages}
-      ultimoAtendimento={await ultimoAtendimento(irmaos, undefined, registros)}
+      ultimoAtendimento={atendimento}
       total={total}
       painel={painel}
       agora={Date.now()}
       atribuicao={atribuicao}
-      resolvida={await estaResolvida(irmaos, undefined, registros)}
+      resolvida={resolvida}
       copilotoLiberado={Boolean(p.a.usuario.copilotoLiberado)}
       autonomoInicial={irmaos.some((s) => Boolean(triage.autonomo[s]))}
       linhaInfo={linhaInfo}

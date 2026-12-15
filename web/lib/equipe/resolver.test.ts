@@ -51,7 +51,11 @@ describe('resolverConversa', () => {
   it('falha ao soltar o responsável não derruba o resolvido', async () => {
     vi.mocked(registrar).mockRejectedValueOnce(new Error('disco cheio'));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await expect(resolverConversa('grupo', '2026-11-25T12:00:00.000Z')).resolves.toBeUndefined();
+    // Contrato O2: a chamada resolve com as chaves e o corte gravados, mesmo se a atribuição falhar.
+    await expect(resolverConversa('grupo', '2026-11-25T12:00:00.000Z')).resolves.toMatchObject({
+      chaves: ['grupo'],
+      resolvidoEm: '2026-11-25T12:00:00.000Z',
+    });
     expect(setResolved).toHaveBeenCalledWith('grupo', '2026-11-25T12:00:00.000Z');
   });
 });

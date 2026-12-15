@@ -1,4 +1,4 @@
-import { buildContacts, displayNameOf, numberFromJid, roleOf } from './contacts';
+import { buildContacts, displayNameOf, numberFromJid, roleOf, type Contacts } from './contacts';
 import { type MessageRecord, readGroupRecords } from './data';
 import { acharUsuario } from './equipe/usuarios';
 import { readTriage } from './triage';
@@ -32,12 +32,13 @@ export async function estaResolvida(
   slugs: readonly string[],
   resolved?: Record<string, string>,
   registros?: readonly MessageRecord[],
+  contatosProntos?: Contacts,
 ): Promise<boolean> {
   const { resolvidoEm, corte } = corteMaisRecente(slugs, resolved ?? (await readTriage()).resolved);
   if (!resolvidoEm) return false;
   const [mensagens, contatos] = await Promise.all([
     registros ?? Promise.all(slugs.map(readGroupRecords)).then((listas) => listas.flat()),
-    buildContacts(),
+    contatosProntos ?? buildContacts(),
   ]);
   return !mensagens.some((m) => {
     if (m.fromMe || !m.sender || m.type === 'event') return false;
@@ -51,13 +52,14 @@ export async function ultimoAtendimento(
   slugs: readonly string[],
   resolved?: Record<string, string>,
   registros?: readonly MessageRecord[],
+  contatosProntos?: Contacts,
 ): Promise<UltimoAtendimento | null> {
   const { resolvidoEm, corte } = corteMaisRecente(slugs, resolved ?? (await readTriage()).resolved);
   if (!resolvidoEm) return null;
 
   const [mensagens, contatos] = await Promise.all([
     registros ?? Promise.all(slugs.map(readGroupRecords)).then((listas) => listas.flat()),
-    buildContacts(),
+    contatosProntos ?? buildContacts(),
   ]);
   let reabertura: MessageRecord | undefined;
   let resposta: MessageRecord | undefined;

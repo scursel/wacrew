@@ -129,6 +129,13 @@ export interface DadosFila {
   meusDepartamentos: string[];
   /** Relógio do servidor: a primeira pintura usa ele, sem diferença na hidratação. */
   geradoEm: number;
+  /**
+   * Instante (ms) em que a leitura deste snapshot COMEÇOU no servidor,
+   * capturado antes de qualquer leitura de disco. É a versão que ordena
+   * snapshots (O3): só uma leitura nascida depois de uma confirmação pode
+   * aposentá-la. Ausente em snapshots antigos/montados à mão.
+   */
+  leituraIniciadaEm?: number;
   /** Linhas da instalação (só >1 muda a tela: filtro/selo; ausente = 1 linha como hoje). */
   linhas?: Array<{ id: string; rotulo: string; cor: string; ultimos4: string }>;
   /** Meta de primeira resposta (min de expediente) por departamento id → minutos, para a cor do SLA. */

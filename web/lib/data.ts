@@ -3,7 +3,7 @@ import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { readGroupsConfig } from './config';
-import { buildContacts, type Contacts, displayNameOf, numberFromJid } from './contacts';
+import { buildContacts, contatosDaConversa, type Contacts, displayNameOf, numberFromJid } from './contacts';
 import { chaveDe, idDaLinhaPadrao, linhaPadrao, linhaPorId, linhasAtivas, separarChave, type Linha, type RegistroLinhas } from './linhas';
 import { chatsFileDaLinha, dirDaLinha, registroDeLinhas, safeDataPathLinha } from './paths';
 import { remetenteDaLinha } from './remetente';
@@ -384,9 +384,12 @@ interface ChatStateSidecar {
  * chave completa (dentro do arquivo a chave é o slug puro daquela linha).
  * Tolerante a ausência: linha sem arquivo contribui com nada.
  */
-async function readChatStates(registro: RegistroLinhas = registroDeLinhas()): Promise<Record<string, ChatStateEntry>> {
+async function readChatStates(
+  registro: RegistroLinhas = registroDeLinhas(),
+  linhaId?: string,
+): Promise<Record<string, ChatStateEntry>> {
   const porChave: Record<string, ChatStateEntry> = {};
-  for (const linha of linhasAtivas(registro)) {
+  for (const linha of linhasAtivas(registro).filter((l) => !linhaId || l.id === linhaId)) {
     try {
       const raw = await readFile(chatsFileDaLinha(linha.id), 'utf8');
       const parsed = JSON.parse(raw) as ChatStateSidecar;
@@ -448,9 +451,7 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
     const last = records.at(-1);
     const hasAvatar = await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg'));
     const seen = vistosPorChave[chave];
-    const unread = seen
-      ? records.filter((r) => !r.fromMe && r.timestamp > seen).length
-      : 0;
+    const unread = contarNaoLidas(records, seen);
 
     const state = chatStates[chave];
     return {
@@ -505,6 +506,18 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
   return groups;
 }
 
+/** Não lidas desde `seen`: registros vêm ordenados por timestamp, então conta de trás para frente e para no corte. */
+function contarNaoLidas(records: MessageRecord[], seen: string | undefined): number {
+  if (!seen) return 0;
+  let n = 0;
+  for (let i = records.length - 1; i >= 0; i--) {
+    const r = records[i];
+    if (!r || !(r.timestamp > seen)) break;
+    if (!r.fromMe) n += 1;
+  }
+  return n;
+}
+
 export const PREVIA_CAPTURA_VAZIA = 'Captura ligada, ainda sem mensagens';
 
 /**
@@ -529,37 +542,107 @@ async function monitoradosSemMensagem(
     // Slug vem do arquivo de config: só um nome de pasta simples, nunca caminho nem oculto.
     if (!slug || /[/\\]/.test(slug) || slug.startsWith('.') || jaListados.has(chave) || vistos.has(chave)) continue;
     vistos.add(chave);
-    let dir: string;
-    try {
-      dir = safeDataPathLinha(linha.id, slug);
-    } catch {
-      continue;
-    }
-    const pasta = await stat(dir).catch(() => null);
-    const hasAvatar = pasta ? await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg')) : false;
-    const state = chatStates[chave];
-    out.push({
-      slug,
-      linha: linha.id,
-      chave,
-      name: g.name,
-      messageCount: 0,
-      lastTimestamp: null,
-      capturaDesde: pasta?.isDirectory() ? pasta.mtime.toISOString() : null,
-      ...(g.id.endsWith('@g.us') ? { jid: g.id } : {}),
-      avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
-      lastPreview: PREVIA_CAPTURA_VAZIA,
-      unread: 0,
-      pinned: state?.pinned ?? false,
-      pinnedAt: state?.pinnedAt ?? null,
-      muted: state?.muted ?? false,
-      archived: state?.archived ?? false,
-      lastActivity: state?.lastActivity ?? null,
-      etiquetas: etiquetas[chave] ?? [],
-    });
+    const resumo = await resumoDeMonitoradoSemMensagem(g, linha, chatStates, etiquetas, registro);
+    if (resumo) out.push(resumo);
   }
   }
   return out;
+}
+
+/** Resumo de UM grupo monitorado na config, sem messages.jsonl (o mesmo objeto que `monitoradosSemMensagem` monta na lista). */
+async function resumoDeMonitoradoSemMensagem(
+  g: { id: string; name: string },
+  linha: Linha,
+  chatStates: Awaited<ReturnType<typeof readChatStates>>,
+  etiquetas: Record<string, string[]>,
+  registro: RegistroLinhas,
+): Promise<GroupSummary | null> {
+  const slug = canonicalSlug(g);
+  const chave = chaveDe(linha.id, slug, registro);
+  if (!slug || /[/\\]/.test(slug) || slug.startsWith('.')) return null;
+  let dir: string;
+  try {
+    dir = safeDataPathLinha(linha.id, slug);
+  } catch {
+    return null;
+  }
+  const pasta = await stat(dir).catch(() => null);
+  const hasAvatar = pasta ? await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg')) : false;
+  const state = chatStates[chave];
+  return {
+    slug,
+    linha: linha.id,
+    chave,
+    name: g.name,
+    messageCount: 0,
+    lastTimestamp: null,
+    capturaDesde: pasta?.isDirectory() ? pasta.mtime.toISOString() : null,
+    ...(g.id.endsWith('@g.us') ? { jid: g.id } : {}),
+    avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
+    lastPreview: PREVIA_CAPTURA_VAZIA,
+    unread: 0,
+    pinned: state?.pinned ?? false,
+    pinnedAt: state?.pinnedAt ?? null,
+    muted: state?.muted ?? false,
+    archived: state?.archived ?? false,
+    lastActivity: state?.lastActivity ?? null,
+    etiquetas: etiquetas[chave] ?? [],
+  };
+}
+
+/**
+ * Resumo de UMA conversa, sem varrer as demais (etapa 2 do plano de latência):
+ * lê só o messages.jsonl dela (cache por stat), o sidecar de contatos da linha,
+ * o `.chats.json` da linha e a triagem. O resultado é o mesmo objeto que
+ * `listGroups` montaria para esta chave — inclusive o grupo monitorado ainda
+ * sem mensagens (via config da linha) e `null` para chave que a lista não teria.
+ * Nome/prévia de DM saem dos registros dela + sidecar (`contatosDaConversa`),
+ * sem depender do índice global de todos os históricos.
+ */
+export async function resumoDoGrupo(
+  chaveOuSlug: string,
+  opts: { lastSeen?: Record<string, string> } = {},
+): Promise<GroupSummary | null> {
+  const registro = registroDeLinhas();
+  const { linha: linhaId, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registro), registro);
+  const linha = linhaConhecida(linhaId, registro);
+  const chave = chaveDe(linha.id, slug, registro);
+  const [triage, chatStates] = await Promise.all([readTriage(), readChatStates(registro, linha.id)]);
+  const etiquetas = triage.etiquetas;
+  const seen = (opts.lastSeen ?? triage.lastSeen)[chave];
+
+  const records = await cachedByStat(safeDataPathLinha(linha.id, slug, 'messages.jsonl'), parseJsonl);
+  if (!records) {
+    const config = await readGroupsConfig(linha.id).catch(() => []);
+    const entrada = config.find((g) => g.watch && canonicalSlug(g) === slug);
+    return entrada ? resumoDeMonitoradoSemMensagem(entrada, linha, chatStates, etiquetas, registro) : null;
+  }
+
+  const contacts = await contatosDaConversa(linha.id, records);
+  const last = records.at(-1);
+  const hasAvatar = await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg'));
+  const state = chatStates[chave];
+  return {
+    slug,
+    linha: linha.id,
+    chave,
+    name: (() => {
+      const raw = conversationName(slug, last?.group ?? slug, records);
+      if (!slug.startsWith('dm-')) return raw;
+      return displayNameOf(contacts, raw === slug ? '' : raw, slug.slice(3));
+    })(),
+    messageCount: records.length,
+    lastTimestamp: last?.timestamp ?? null,
+    avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
+    lastPreview: last ? previewOf(last, contacts) : null,
+    unread: contarNaoLidas(records, seen),
+    pinned: state?.pinned ?? false,
+    pinnedAt: state?.pinnedAt ?? null,
+    muted: state?.muted ?? false,
+    archived: state?.archived ?? false,
+    lastActivity: state?.lastActivity ?? null,
+    etiquetas: etiquetas[chave] ?? [],
+  };
 }
 
 /**
@@ -892,7 +975,7 @@ export async function countGroupMessages(chaveOuSlug: string): Promise<number> {
  */
 export async function readGroupMessages(
   chaveOuSlug: string,
-  opts: { limit?: number; before?: string; irmaos?: string[] } = {},
+  opts: { limit?: number; before?: string; irmaos?: string[]; contatos?: Contacts } = {},
 ): Promise<MessageView[]> {
   const registro = registroDeLinhas();
   const { linha: linhaId, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registro), registro);
@@ -917,7 +1000,7 @@ export async function readGroupMessages(
   const sidecarSlugs = opts.irmaos?.length ? opts.irmaos : [slug];
   const [reactions, contacts] = await Promise.all([
     readReactions(sidecarSlugs, linhaId),
-    buildContacts(),
+    opts.contatos ?? buildContacts(),
   ]);
   const [receipts, polls, edits, deletes, calls] = await Promise.all([
     readReceipts(sidecarSlugs, contacts, linhaId),

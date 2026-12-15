@@ -13,12 +13,13 @@ import {
 } from './caixa';
 import { lerContatosCrm } from './contatos-crm';
 import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
-import { type GroupSummary, chaveDoGrupo, listGroups } from './data';
+import { type GroupSummary, chaveDoGrupo, listGroups, resumoDoGrupo } from './data';
 import { lerExpedienteWeb } from './expediente-web';
 import { buildInbox, type InboxItem } from './inbox';
 import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, normalizarChave, separarChave } from './linhas';
 import { controlUrlDaLinha, dirDaLinha, registroDeLinhas } from './paths';
 import { type Atribuicao, type Atribuicoes, DONO, lerAtribuicoes } from '@/lib/equipe/atribuicoes';
+import { lerVisto } from '@/lib/equipe/visto';
 import { type PendenteDepartamento, classificarPendentes } from '@/lib/equipe/classificar-departamento';
 import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
 import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
@@ -34,6 +35,18 @@ import { veiculosEfetivos } from './veiculos';
 
 /** Lista de conversas uma vez por renderização: o trilho e a fila dividem a mesma leitura. */
 export const conversasDaRequisicao = cache(() => listGroups());
+
+/**
+ * Resumo de UMA conversa por requisição (etapa 2): página e `generateMetadata`
+ * dividem a mesma leitura direcionada, sem listar todos os históricos.
+ */
+export const resumoDaRequisicao = cache((chave: string): Promise<GroupSummary | null> => resumoDoGrupo(chave));
+
+/** O mesmo para a área da equipe, com o visto do login (não lidas dele, como em `listaDaPagina`). */
+export const resumoDoAtendente = cache(
+  async (chave: string, login: string): Promise<GroupSummary | null> =>
+    resumoDoGrupo(chave, { lastSeen: await lerVisto(login) }),
+);
 
 export function paraEspera(i: InboxItem): EsperaFila {
   return { slug: i.slug, linha: i.linha, nome: i.groupName, motivo: i.reason, de: i.who, previa: i.preview, desde: i.waitingSince };
@@ -265,9 +278,11 @@ function linhasDaInstalacao(): Array<{ id: string; rotulo: string; cor: string; 
 }
 
 export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
-  const [inbox, grupos, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
-    buildInbox(),
-    conversasDaRequisicao(),
+  // O3/obs3: a versão da leitura nasce ANTES de qualquer leitura; `geradoEm` (fim) é o relógio da tela.
+  const inicioLeitura = Date.now();
+  const grupos = await conversasDaRequisicao();
+  const [inbox, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
+    buildInbox({ grupos }),
     iaDaCaixa(),
     contextoAtribuicao(),
     canonicoGlobal(),
@@ -298,6 +313,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
     meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
     geradoEm: agora,
+    leituraIniciadaEm: inicioLeitura,
     linhas: linhasDaInstalacao(),
     slaMetas: metasSla(ctx.departamentos),
     expediente,
@@ -318,6 +334,7 @@ export async function filaDaEquipe(
   lista: GroupSummary[],
   eu: string,
 ): Promise<DadosFila> {
+  const inicioLeitura = Date.now();
   const [inbox, ctx, triage, placasPorId, expediente] = await Promise.all([
     buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
     contextoAtribuicao(),
@@ -344,6 +361,7 @@ export async function filaDaEquipe(
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     meusDepartamentos: departamentosDe(ctx.departamentos, eu),
     geradoEm: Date.now(),
+    leituraIniciadaEm: inicioLeitura,
     linhas: linhasDaInstalacao(),
     slaMetas: metasSla(ctx.departamentos),
     expediente,

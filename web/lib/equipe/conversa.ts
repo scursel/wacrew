@@ -1,9 +1,10 @@
+import type { Contacts } from '../contacts';
 import { type MessageView, readGroupMessages, readGroupRecords } from '../data';
 import { fundirMensagens } from '../dm-irmaos';
 
 interface Leitor {
   registros(slug: string): Promise<Array<{ id: string; timestamp: string }>>;
-  mensagens(slug: string, o: { limit: number; before?: string; irmaos?: string[] }): Promise<MessageView[]>;
+  mensagens(slug: string, o: { limit: number; before?: string; irmaos?: string[]; contatos?: Contacts }): Promise<MessageView[]>;
 }
 
 const PADRAO: Leitor = { registros: readGroupRecords, mensagens: readGroupMessages };
@@ -18,7 +19,7 @@ const PADRAO: Leitor = { registros: readGroupRecords, mensagens: readGroupMessag
  */
 export async function janelaDaConversa(
   slugs: string[],
-  o: { limit: number; before?: string },
+  o: { limit: number; before?: string; contatos?: Contacts },
   ler: Leitor = PADRAO,
 ): Promise<MessageView[]> {
   if (slugs.length <= 1) return ler.mensagens(slugs[0] ?? '', o);
@@ -46,14 +47,16 @@ export async function janelaDaConversa(
       const idxSelf = rs.findIndex((x) => x.id === o.before);
       if (idxSelf >= 0) {
         if (idxSelf === 0) return [];
-        return ler.mensagens(s, { limit: o.limit, before: o.before, irmaos: slugs });
+        return ler.mensagens(s, { limit: o.limit, before: o.before, irmaos: slugs, contatos: o.contatos });
       }
       // Usa `>` em vez de `>=` para não descartar mensagens de outro irmão no mesmo segundo.
       const idx = rs.findIndex((x) => x.timestamp > (corte as string));
       if (idx === 0) return [];
       return ler.mensagens(
         s,
-        idx < 0 ? { limit: o.limit, irmaos: slugs } : { limit: o.limit, before: rs[idx]?.id, irmaos: slugs },
+        idx < 0
+          ? { limit: o.limit, irmaos: slugs, contatos: o.contatos }
+          : { limit: o.limit, before: rs[idx]?.id, irmaos: slugs, contatos: o.contatos },
       );
     }),
   );

@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { cache } from 'react';
 import type { Contacts } from '../contacts';
+import { resolverIrmaosDmDe } from '../dm-conversa';
 import { slugCanonicoDm, slugsIrmaosDeDm } from '../dm-irmaos';
 import { chaveDe, separarChave } from '../linhas';
 import { registroDeLinhas } from '../paths';
@@ -128,6 +129,23 @@ export async function irmaosLiberados(a: Atendente, chaveOuSlug: string): Promis
   const chave = chaveDe(linha, slug, registro);
   if (!/^dm-\d+$/.test(slug)) return [chave];
   return irmaosPermitidos(a.chats, chave, await contatosDeIdentidade(), await slugsExistentes());
+}
+
+/**
+ * Irmãos de DM (telefone × LID) da MESMA linha, já filtrados pela permissão de
+ * quem chama: o dono vê todos; o atendente, só os liberados para ele — a rota
+ * nunca grava nem devolve chave de irmão sem acesso. A chave completa é
+ * resolvida com `resolverIrmaosDmDe` (ciente de linha: `oficina--dm-…` não é
+ * slug puro e `slugsIrmaosDeDm` sozinho a perderia).
+ */
+export function irmaosAutorizados(
+  atendente: Pick<Atendente, 'chats'> | null,
+  chaveOuSlug: string,
+  c: Contacts,
+  existentes: ReadonlySet<string>,
+): string[] {
+  if (atendente) return irmaosPermitidos(atendente.chats, chaveOuSlug, c, existentes);
+  return resolverIrmaosDmDe(chaveOuSlug, c, existentes).irmaos;
 }
 
 /** Chat fora da lista responde como inexistente. A comparação é pela chave completa da conversa. */

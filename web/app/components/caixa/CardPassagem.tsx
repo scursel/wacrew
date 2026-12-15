@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { passagemVisivelPara } from "@/lib/equipe/resumo-passagem";
 import { Button } from "../ui";
+import { lerJsonCompartilhado } from "./leitura-compartilhada";
 
 const CHAVE_DISPENSA = (slug: string) => `wac-passagem-dispensada:${slug}`;
 
@@ -41,18 +42,26 @@ export function CardPassagem({ slug, eu }: { slug: string; eu?: string }) {
     let alive = true;
     setEvento(null);
     setDispensadoEm(lerDispensado(slug));
-    fetch(`/api/atendimento/atribuicao?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { eventos?: EventoDelegacao[] } | null) => {
-        if (!alive || !Array.isArray(d?.eventos)) return;
-        const ultima = [...d.eventos]
-          .reverse()
-          .find((e) => e.tipo === "delegar" && (e.resumo?.trim() || e.nota?.trim()));
-        if (ultima) setEvento(ultima);
+    const ler = (forcar: boolean) =>
+      lerJsonCompartilhado<{ eventos?: EventoDelegacao[] }>(`/api/atendimento/atribuicao?slug=${encodeURIComponent(slug)}`, {
+        ttlMs: 0,
+        forcar,
       })
-      .catch(() => {});
+        .then((d) => {
+          if (!alive || !Array.isArray(d?.eventos)) return;
+          const ultima = [...d.eventos]
+            .reverse()
+            .find((e) => e.tipo === "delegar" && (e.resumo?.trim() || e.nota?.trim()));
+          setEvento(ultima ?? null);
+        })
+        .catch(() => {});
+    void ler(false);
+    // Delegação feita nesta tela/leitura seguinte: relê o histórico (a leitura compartilhada manda).
+    const aoMudar = () => void ler(true);
+    window.addEventListener("atribuicao:mudou", aoMudar);
     return () => {
       alive = false;
+      window.removeEventListener("atribuicao:mudou", aoMudar);
     };
   }, [slug]);
 

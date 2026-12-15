@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { alterarJsonAtomico } from './json-store';
 import { normalizarChave } from './linhas';
@@ -89,17 +89,53 @@ function normalizeTriage(raw: unknown): TriageState {
   };
 }
 
+/**
+ * Cache por (mtime, size) da leitura: readTriage é chamado por fila, por
+ * conversa e por escrita — sem ele cada um relia e re-normalizava o arquivo.
+ * Leituras concorrentes dividem a mesma leitura em voo. Toda escrita pelo
+ * painel passa por `alterarTriage`, que invalida o cache.
+ */
+let cacheTriage: { mtimeMs: number; size: number; valor: TriageState } | null = null;
+/** Voo de leitura com a versão (mtime+size) de quando começou: versão nova não herda voo velho. */
+let vooTriage: { chave: string; promessa: Promise<TriageState> } | null = null;
+
 /** Lê o estado de triagem (default vazio se não existir ou estiver corrompido). */
 export async function readTriage(): Promise<TriageState> {
+  let s: Awaited<ReturnType<typeof stat>>;
   try {
-    return normalizeTriage(JSON.parse(await readFile(TRIAGE_FILE, 'utf8')));
+    s = await stat(TRIAGE_FILE);
   } catch {
+    cacheTriage = null;
     return emptyState();
+  }
+  if (cacheTriage && cacheTriage.mtimeMs === s.mtimeMs && cacheTriage.size === s.size) {
+    return cacheTriage.valor;
+  }
+  const chave = `${s.mtimeMs}:${s.size}`;
+  if (vooTriage && vooTriage.chave === chave) return vooTriage.promessa;
+  const promessa = (async () => {
+    try {
+      const valor = normalizeTriage(JSON.parse(await readFile(TRIAGE_FILE, 'utf8')));
+      // Só guarda no cache se este voo ainda é o vigente: um voo antigo terminando
+      // depois de uma versão nova não pode sobrescrever o cache mais novo com o velho.
+      if (vooTriage?.chave === chave) cacheTriage = { mtimeMs: s.mtimeMs, size: s.size, valor };
+      return valor;
+    } catch {
+      return emptyState();
+    }
+  })();
+  vooTriage = { chave, promessa };
+  try {
+    return await promessa;
+  } finally {
+    if (vooTriage?.promessa === promessa) vooTriage = null;
   }
 }
 
 async function alterarTriage(fn: (state: TriageState) => void): Promise<void> {
   await alterarJsonAtomico(TRIAGE_FILE, emptyState, fn, { normalizar: normalizeTriage });
+  cacheTriage = null;
+  vooTriage = null;
 }
 
 /**

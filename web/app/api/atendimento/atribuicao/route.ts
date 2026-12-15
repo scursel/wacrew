@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { slugValido } from '@/lib/api-v1';
-import { slugsIrmaosDeDm } from '@/lib/dm-irmaos';
-import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from '@/lib/equipe/acesso';
+import { atendenteDoPedido, ErroHttp, exigirChat, irmaosAutorizados, respostaDeErro } from '@/lib/equipe/acesso';
 import { atribuirRoundRobinSeLivre, DONO, lerAtribuicoes, lerHistoricoAtribuicoes, registrarComResultado, type EventoAtribuicao } from '@/lib/equipe/atribuicoes';
 import { agendarCsatPosResolver } from '@/lib/equipe/csat-gatilho';
 import { lerDepartamentos, lerNomeDono } from '@/lib/equipe/departamentos';
@@ -63,7 +62,21 @@ export async function POST(req: Request) {
     const slug = body.slug;
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, 'não encontrado');
-    if (quem.papel === 'atendente') exigirChat(await atendenteDoPedido(), slug);
+    const atendente = quem.papel === 'atendente' ? await atendenteDoPedido() : null;
+    if (atendente) exigirChat(atendente, slug);
+    // Irmãos DM da mesma linha, só os que quem chamou pode ver (atendente: filtrado; dono: todos).
+    const irmaosDaConversa = async (): Promise<string[]> =>
+      irmaosAutorizados(atendente, slug, await contatosDeIdentidade(), existentes);
+    // Toda resposta ao atendente expõe só chaves permitidas: o canônico global continua
+    // valendo por dentro (atribuição/CSAT), mas fora vai a chave autorizada dele.
+    const respostaParaQuemChamou = (canonicoInterno: string, chaves: string[]): { canonico: string; chaves: string[] } => {
+      if (!atendente) return { canonico: canonicoInterno, chaves };
+      const permitidas = chaves.filter((ch) => atendente.chats.has(ch));
+      return {
+        canonico: atendente.chats.has(canonicoInterno) ? canonicoInterno : slug,
+        chaves: permitidas.includes(slug) ? permitidas : [slug, ...permitidas],
+      };
+    };
     const { acao, para, departamento, nota, resumo, motivo, confirmadoSemResumo } = body;
     const deptos = await lerDepartamentos();
     const depObj = typeof departamento === 'string' ? deptos.find((d) => d.id === departamento) : undefined;
@@ -82,12 +95,23 @@ export async function POST(req: Request) {
     let evento: EventoAtribuicao;
     switch (acao) {
       case 'reabrir': {
-        const contatos = await contatosDeIdentidade();
-        for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, '');
+        const chavesReabrir = await irmaosDaConversa();
+        for (const irmao of chavesReabrir) await setResolved(irmao, '');
         // O histórico da conversa mostra quem reabriu — e o `resolvidoEm` sai junto,
         // para a IA não tratar a reabertura manual como atendimento novo.
-        await registrarComResultado(await chaveCanonicoDaConversa(slug), { tipo: 'reabrir', por: quem.id });
-        return NextResponse.json({ ok: true });
+        const canonicoReabrir = await chaveCanonicoDaConversa(slug);
+        const resultadoReabrir = await registrarComResultado(canonicoReabrir, { tipo: 'reabrir', por: quem.id });
+        const expostoReabrir = respostaParaQuemChamou(canonicoReabrir, chavesReabrir);
+        return NextResponse.json({
+          ok: true,
+          aplicou: resultadoReabrir.aplicou,
+          atribuicao: resultadoReabrir.atribuicao,
+          slug,
+          canonico: expostoReabrir.canonico,
+          chaves: expostoReabrir.chaves,
+          resolvidoEm: null,
+          confirmadoEmMs: Date.now(),
+        });
       }
       case 'assumir':
       case 'soltar':
@@ -121,10 +145,14 @@ export async function POST(req: Request) {
         throw new ErroHttp(400, 'ação inválida');
     }
     const canonico = await chaveCanonicoDaConversa(slug);
+    let chavesDaAcao: string[] = [canonico];
+    let resolvidoEmDaAcao: string | null = null;
     if (acao === 'resolver') {
-      const contatos = await contatosDeIdentidade();
       const agora = new Date().toISOString();
-      for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setResolved(irmao, agora);
+      // Contrato O2: o corte é gravado nestas chaves e o mesmo instante volta na resposta.
+      chavesDaAcao = await irmaosDaConversa();
+      resolvidoEmDaAcao = agora;
+      for (const irmao of chavesDaAcao) await setResolved(irmao, agora);
     }
     // CSAT (F7): responsável/departamento de antes do resolver carimbam a nota.
     const atribuicaoAnterior =
@@ -141,15 +169,23 @@ export async function POST(req: Request) {
         responsavel === DONO
           ? await lerNomeDono().catch(() => responsavel)
           : ((await acharUsuario(responsavel).catch(() => null))?.nome ?? responsavel);
+      const expostoConflito = respostaParaQuemChamou(canonico, [canonico]);
       return NextResponse.json(
-        { ok: false, aplicou: false, error: `Esta conversa já está com ${nomeResponsavel}.`, atribuicao },
+        {
+          ok: false,
+          aplicou: false,
+          error: `Esta conversa já está com ${nomeResponsavel}.`,
+          atribuicao,
+          slug,
+          canonico: expostoConflito.canonico,
+          chaves: expostoConflito.chaves,
+        },
         { status: 409 },
       );
     }
     if (resultado.aplicou && (acao === 'assumir' || acao === 'delegar')) {
       // Quem assume ou delega o atendimento assume no lugar da IA: desliga o modo autônomo no chat (e irmãos de DM).
-      const contatos = await contatosDeIdentidade();
-      for (const irmao of slugsIrmaosDeDm(slug, contatos, existentes)) await setAutonomo(irmao, false);
+      for (const irmao of await irmaosDaConversa()) await setAutonomo(irmao, false);
     }
     if (acao === 'delegar' && resultado.aplicou && typeof para === 'string') {
       const textoNota = textoNotaDelegacao({ resumo: resumoLimpo, motivo: motivoLimpo });
@@ -212,7 +248,18 @@ export async function POST(req: Request) {
         departamento: atribuicao.departamento,
       }).catch(() => {});
     }
-    return NextResponse.json({ ok: true, aplicou: resultado.aplicou, atribuicao });
+    const exposto = respostaParaQuemChamou(canonico, chavesDaAcao);
+    return NextResponse.json({
+      ok: true,
+      aplicou: resultado.aplicou,
+      atribuicao,
+      slug,
+      canonico: exposto.canonico,
+      chaves: exposto.chaves,
+      resolvidoEm: acao === 'resolver' ? resolvidoEmDaAcao : (atribuicao.resolvidoEm ?? null),
+      // Versão pós-escrita: toda leitura iniciada antes da gravação terminar não aposenta o overlay.
+      confirmadoEmMs: Date.now(),
+    });
   } catch (e) {
     return respostaDeErro(e);
   }

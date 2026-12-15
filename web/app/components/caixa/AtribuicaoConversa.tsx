@@ -1,14 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
+import { atribuicaoConfirmadaDe, confirmacoesDeAtribuicao } from "@/lib/caixa-atualizacao";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { RotasPainel } from "@/lib/rotas-painel";
 import { ErroAtribuicao, erroDaRespostaAtribuicao, mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { MSG_DELEGAR_SEM_RESUMO } from "@/lib/equipe/resumo-passagem";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { BotaoConfirmar, Button, Icone, Select, cn } from "../ui";
+import { useCaixaConfirmacao } from "./contexto-caixa";
+import { invalidarLeituras } from "./leitura-compartilhada";
 import { SeloPresencaConversa } from "./SeloPresencaConversa";
 
 export interface AtribuicaoConversaProps {
@@ -46,12 +48,25 @@ export type CorpoAtribuicao = {
   confirmadoSemResumo?: boolean;
 };
 
+/** O que a rota de atribuição devolveu (contrato O2): aplicado ou não, chaves e o instante gravados. */
+export interface ResultadoAtribuicaoCli {
+  ok: boolean;
+  aplicou?: boolean;
+  atribuicao?: { responsavel?: string | null; departamento?: string | null; resolvidoEm?: string } | null;
+  slug?: string;
+  canonico?: string;
+  chaves?: string[];
+  resolvidoEm?: string | null;
+}
+
 /**
  * Envia uma ação de atribuição. A rota também marca a conversa como resolvida quando a ação é "resolver".
  * Falha nunca é muda: o erro carrega a mensagem do servidor (ex.: 409 "Esta conversa já
  * está com Fulano") ou o aviso de conexão, para quem chamou mostrar na tela.
+ * Sucesso devolve o corpo da rota para o chamador confirmar o estado na hora —
+ * sem refresh global, e `aplicou=false` reconciliado em vez de presumido.
  */
-export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rotas: RotasPainel): Promise<void> {
+export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rotas: RotasPainel): Promise<ResultadoAtribuicaoCli> {
   let res: Response;
   try {
     res = await fetch(ROTA, {
@@ -64,14 +79,18 @@ export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rot
   }
   // Sessão vencida (ou conta desativada) na área da equipe leva ao login, como as outras rotas da conversa.
   checarSessao(res, rotas);
-  const erro = erroDaRespostaAtribuicao(res.status, await res.json().catch(() => null));
+  const dados = (await res.json().catch(() => null)) as ResultadoAtribuicaoCli | null;
+  const erro = erroDaRespostaAtribuicao(res.status, dados);
   if (erro) throw erro;
+  return dados ?? { ok: true };
 }
 
 /**
  * Responsável e departamento da conversa aberta: chips, trocar departamento, assumir,
  * soltar e delegar (a uma pessoa, com departamento opcional). Sem responsável, mostra
- * quem atendeu por último. Cada ação recarrega a página para mostrar o estado novo.
+ * quem atendeu por último. Cada ação confirmada atualiza o estado na hora (resposta
+ * da rota + overlay da Caixa) — nada de refresh global; falha reconcilia com o que
+ * o servidor devolveu (ex.: o 409 do "assumir" ocupado).
  */
 export function AtribuicaoConversa({
   slug,
@@ -85,10 +104,12 @@ export function AtribuicaoConversa({
   acoes,
   resolvida = false,
 }: AtribuicaoConversaProps) {
-  const router = useRouter();
   const rotas = useRotas();
+  const caixaCtx = useCaixaConfirmacao();
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  /** Atribuição já confirmada pelo servidor nesta sessão da conversa (resposta da mutação); vale sobre `inicial` até a leitura seguinte. */
+  const [confirmada, setConfirmada] = useState<AtribuicaoFila | null>(null);
   /** Celular: a gestão nasce recolhida numa linha de status; o painel abre por cima do toque. */
   const [gestaoAberta, setGestaoAberta] = useState(false);
   const [deptoLocal, setDeptoLocal] = useState(inicial.departamento ?? "");
@@ -100,13 +121,18 @@ export function AtribuicaoConversa({
   /** Quem digitou não tem o texto sobrescrito pelo rascunho que chega depois. */
   const resumoEditado = useRef(false);
 
+  const atual: AtribuicaoFila = confirmada ?? inicial;
+
   useEffect(() => {
-    setDeptoLocal(inicial.departamento ?? "");
-  }, [inicial.departamento]);
+    setDeptoLocal(atual.departamento ?? "");
+    // Só quando o departamento exibido muda (prop nova ou confirmação); o slug troca zera a confirmada abaixo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [atual.departamento]);
 
   useEffect(() => {
     setGestaoAberta(false);
     setDelegando(false);
+    setConfirmada(null);
   }, [slug]);
 
   // Ao abrir a delegação, pré-preenche o resumo da passagem (F8). Sem resposta
@@ -126,22 +152,54 @@ export function AtribuicaoConversa({
     };
   }, [delegando, slug]);
 
+  /** A atribuição que o servidor devolveu virada exibição (nomes da lista conhecida; o resto é o login até a leitura seguinte). */
+  const reconciliar = (bruta: unknown) => {
+    const conf = atribuicaoConfirmadaDe(bruta);
+    if (!conf) return;
+    setConfirmada((base) => {
+      const anterior = base ?? inicial;
+      const responsavel = conf.responsavel !== undefined ? conf.responsavel : anterior.responsavel;
+      const departamento = conf.departamento !== undefined ? conf.departamento : anterior.departamento;
+      return {
+        departamento,
+        departamentoNome:
+          departamento === anterior.departamento
+            ? anterior.departamentoNome
+            : (departamentos.find((d) => d.id === departamento)?.nome ?? null),
+        departamentoSugerido: departamento === anterior.departamento ? anterior.departamentoSugerido : false,
+        responsavel,
+        responsavelNome:
+          responsavel === anterior.responsavel
+            ? anterior.responsavelNome
+            : responsavel === null
+              ? null
+              : (equipe.find((p) => p.id === responsavel)?.nome ?? responsavel),
+      };
+    });
+  };
+
   const executar = async (corpo: CorpoAtribuicao) => {
     if (ocupado) return;
     setOcupado(true);
     setErro(null);
     try {
-      await enviarAtribuicao(slug, corpo, rotas);
-      setDelegando(false);
-      setResumoDelegar("");
-      setMotivoDelegar("");
-      router.refresh();
+      const r = await enviarAtribuicao(slug, corpo, rotas);
+      // Confirmou no servidor: vale já (overlay da fila + esta tela), sem refresh global.
+      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao(corpo.acao, slug, r, Date.now()));
+      invalidarLeituras("/api/atendimento/atribuicao");
+      window.dispatchEvent(new Event("atribuicao:mudou"));
+      reconciliar(r);
+      if (r.aplicou !== false) {
+        setDelegando(false);
+        setResumoDelegar("");
+        setMotivoDelegar("");
+      }
     } catch (e) {
       setErro(mensagemDeErro(e, "Não foi possível salvar. Tente de novo."));
-      setDeptoLocal(inicial.departamento ?? "");
-      // O servidor é a verdade sobre responsável e departamento: recarrega para o chip
-      // mostrar quem está com a conversa (ex.: o 409 do "assumir" ocupado).
-      router.refresh();
+      // O servidor é a verdade sobre responsável e departamento: o 409 traz a atribuição
+      // vigente nela — reconcilia com ela em vez de presumir a mudança (e sem refresh).
+      if (e instanceof ErroAtribuicao && e.atribuicao) reconciliar({ atribuicao: e.atribuicao });
+      setDeptoLocal(atual.departamento ?? "");
     } finally {
       setOcupado(false);
     }
@@ -157,9 +215,9 @@ export function AtribuicaoConversa({
       ...(confirmadoSemResumo ? { confirmadoSemResumo: true } : {}),
     });
 
-  const meu = inicial.responsavel === eu || assumidoLocal;
-  const livre = inicial.responsavel === null && !assumidoLocal;
-  const nomeResponsavel = meu ? "você" : (inicial.responsavelNome ?? inicial.responsavel);
+  const meu = atual.responsavel === eu || assumidoLocal;
+  const livre = atual.responsavel === null && !assumidoLocal;
+  const nomeResponsavel = meu ? "você" : (atual.responsavelNome ?? atual.responsavel);
 
   // O <select> já mostra o departamento atual: o chip com o mesmo nome era só ruído.
   // Fica o selo "sugerido pela IA" quando é o caso — informação que o select não carrega.
@@ -186,7 +244,7 @@ export function AtribuicaoConversa({
       </Select>
     ) : null;
 
-  const seloSugerido = inicial.departamentoSugerido && inicial.departamentoNome && (
+  const seloSugerido = atual.departamentoSugerido && atual.departamentoNome && (
     <span className="whitespace-nowrap text-id-ia" title="Departamento sugerido pela IA; confirme ou troque">
       sugerido pela IA
     </span>
@@ -229,7 +287,7 @@ export function AtribuicaoConversa({
   /** Resumo de uma linha no celular: responsável · departamento · IA · resolvida. */
   const resumoGestao = [
     livre ? "Sem responsável" : `Com ${nomeResponsavel}`,
-    inicial.departamentoNome ?? "sem departamento",
+    atual.departamentoNome ?? "sem departamento",
     autonomo ? "IA respondendo" : null,
     resolvida ? "resolvida" : null,
   ]
@@ -244,9 +302,9 @@ export function AtribuicaoConversa({
           max-h em dvh descontando cabeçalho, trilho e compositor. */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 max-[860px]:hidden">
         {seletorDepartamento() ??
-          (inicial.departamentoNome && (
+          (atual.departamentoNome && (
             <span title="Departamento da conversa" className="max-w-56 truncate">
-              {inicial.departamentoNome}
+              {atual.departamentoNome}
             </span>
           ))}
         {seloSugerido}
@@ -286,8 +344,8 @@ export function AtribuicaoConversa({
         <div className="flex shrink-0 flex-col gap-2 pb-2.5 min-[861px]:hidden">
           <div className="flex items-center gap-2">
             {seletorDepartamento("min-w-0 flex-1") ?? (
-              <span title={inicial.departamentoNome ?? undefined} className="min-w-0 flex-1 truncate text-fg-faint">
-                {inicial.departamentoNome ?? "sem departamento"}
+              <span title={atual.departamentoNome ?? undefined} className="min-w-0 flex-1 truncate text-fg-faint">
+                {atual.departamentoNome ?? "sem departamento"}
               </span>
             )}
             {seloSugerido}

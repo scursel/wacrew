@@ -2,13 +2,21 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { podeAssumirConversa, type PainelCliente as DadosPainel } from "@/lib/caixa";
+import { podeAssumirConversa, type AtribuicaoFila, type PainelCliente as DadosPainel } from "@/lib/caixa";
+import {
+  atribuicaoConfirmadaDe,
+  confirmadoDeConversa,
+  confirmacoesDeAtribuicao,
+  resolvidaAposConfirmacao,
+} from "@/lib/caixa-atualizacao";
 import type { MessageView } from "@/lib/data";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
-import { mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
+import { ErroAtribuicao, mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { variaveisDeResposta } from "@/lib/veiculos";
 import { AtribuicaoConversa, enviarAtribuicao } from "./caixa/AtribuicaoConversa";
+import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
+import { invalidarLeituras } from "./caixa/leitura-compartilhada";
 import { PainelCliente } from "./caixa/PainelCliente";
 import { useRotas } from "./RotasPainel";
 import { Timeline } from "./Timeline";
@@ -18,6 +26,17 @@ const CHAVE_PAINEL = "wac-painel-cliente";
 const ESTREITO = "(max-width: 1360px)";
 
 type Resolucao = "parada" | "salvando" | "feita" | "erro";
+
+/** Resolução e atribuição CONFIRMADAS pelo servidor nesta visita (O1) — separadas do indicador transitório de 2,5 s abaixo. */
+interface ConfirmadoConversa {
+  resolvida: boolean;
+  resolvidoEm: string | null;
+  responsavel: string | null;
+  responsavelNome: string | null;
+  departamento: string | null;
+  departamentoNome: string | null;
+  departamentoSugerido: boolean;
+}
 
 /**
  * Conversa e painel do cliente: o centro e a direita da Caixa. Aqui moram as
@@ -124,7 +143,165 @@ export function GroupWorkspace({
   const [resolucao, setResolucao] = useState<Resolucao>("parada");
   const [assumindo, setAssumindo] = useState<"parada" | "salvando" | "erro">("parada");
   const [assumidoLocal, setAssumidoLocal] = useState(false);
-  const [reaberta, setReaberta] = useState(false);
+  const caixaCtx = useCaixaConfirmacao();
+
+  const confirmadoDasProps = useCallback(
+    (): ConfirmadoConversa => ({
+      resolvida,
+      resolvidoEm: null,
+      responsavel: atribuicao.inicial.responsavel,
+      responsavelNome: atribuicao.inicial.responsavelNome,
+      departamento: atribuicao.inicial.departamento,
+      departamentoNome: atribuicao.inicial.departamentoNome,
+      departamentoSugerido: atribuicao.inicial.departamentoSugerido,
+    }),
+    // Só para o reset por slug (montagem/troca de conversa); valores lidos são os da troca.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slug],
+  );
+  const [confirmado, setConfirmado] = useState<ConfirmadoConversa>(() => ({
+    resolvida,
+    resolvidoEm: null,
+    responsavel: atribuicao.inicial.responsavel,
+    responsavelNome: atribuicao.inicial.responsavelNome,
+    departamento: atribuicao.inicial.departamento,
+    departamentoNome: atribuicao.inicial.departamentoNome,
+    departamentoSugerido: atribuicao.inicial.departamentoSugerido,
+  }));
+  const slugConfirmadoRef = useRef(slug);
+  /** Última mensagem de cliente vista nesta conversa (inclusive antes de uma resposta de resolver voltar). */
+  const ultimaMsgClienteRef = useRef<string | null>(
+    [...messages].reverse().find((m) => !m.fromMe)?.timestamp ?? null,
+  );
+  useEffect(() => {
+    if (slugConfirmadoRef.current !== slug) {
+      slugConfirmadoRef.current = slug;
+      overlaySigRef.current = "";
+      filaMsRef.current = 0;
+      ultimaMsgClienteRef.current =
+        [...messages].reverse().find((m) => !m.fromMe)?.timestamp ?? null;
+      setConfirmado(confirmadoDasProps());
+    }
+    // messages entra pelo slug novo; o resto vem de confirmadoDasProps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slug, confirmadoDasProps]);
+
+  /** Reconcilia o estado confirmado com a atribuição que o servidor devolveu (nunca presume a mudança). */
+  const reconciliarAtribuicao = useCallback(
+    (bruta: unknown) => {
+      const conf = atribuicaoConfirmadaDe(bruta);
+      if (!conf) return;
+      setConfirmado((prev) => {
+        const responsavel = conf.responsavel !== undefined ? conf.responsavel : prev.responsavel;
+        const departamento = conf.departamento !== undefined ? conf.departamento : prev.departamento;
+        return {
+          ...prev,
+          responsavel,
+          responsavelNome:
+            responsavel === prev.responsavel
+              ? prev.responsavelNome
+              : responsavel === null
+                ? null
+                : (atribuicao.equipe.find((p) => p.id === responsavel)?.nome ?? responsavel),
+          departamento,
+          departamentoNome:
+            departamento === prev.departamento
+              ? prev.departamentoNome
+              : (atribuicao.departamentos.find((d) => d.id === departamento)?.nome ?? null),
+          departamentoSugerido: departamento === prev.departamento ? prev.departamentoSugerido : false,
+        };
+      });
+    },
+    [atribuicao.departamentos, atribuicao.equipe],
+  );
+
+  // Overlay confirmado de OUTRA parte da Caixa (gestão, bulk): vale aqui também, só para este slug.
+  // A guarda é a ASSINATURA do overlay, não o máximo agregado: uma fusão pode manter o mesmo
+  // confirmadoEmMs (visto@300 no meio) e ainda assim mudar resolução/atribuição (@200) — comparar
+  // só o máximo ignoraria a mudança e a tela ficaria no estado velho.
+  const overlay = caixaCtx?.overlays[slug];
+  const overlaySigRef = useRef("");
+  useEffect(() => {
+    if (!overlay) return;
+    const assinatura = `${overlay.confirmadoEmMs}|${overlay.resolvidoEmMs ?? ""}|${overlay.atribuicaoMs ?? ""}|${overlay.resolvidoEm ?? "∅"}|${overlay.status ?? ""}|${overlay.vistoEm ?? ""}|${JSON.stringify(overlay.atribuicao ?? null)}`;
+    if (assinatura === overlaySigRef.current) return;
+    overlaySigRef.current = assinatura;
+    if (overlay.resolvidoEm !== undefined) {
+      setConfirmado((prev) => ({
+        ...prev,
+        // O corte só vale se o cliente não escreveu depois dele — nem antes de esta resposta chegar.
+        resolvida: resolvidaAposConfirmacao(overlay.resolvidoEm ?? null, ultimaMsgClienteRef.current),
+        resolvidoEm: overlay.resolvidoEm ?? null,
+      }));
+    }
+    if (overlay.atribuicao) reconciliarAtribuicao({ atribuicao: overlay.atribuicao });
+  }, [overlay, reconciliarAtribuicao]);
+
+  /** Mensagem nova do cliente: SEMPRE guardada (mesmo com a conversa aberta) e reabre se passou do corte (risco 1). */
+  const aoChegarMensagem = useCallback((m: MessageView) => {
+    if (m.fromMe) return;
+    if (!ultimaMsgClienteRef.current || m.timestamp > ultimaMsgClienteRef.current) {
+      ultimaMsgClienteRef.current = m.timestamp;
+    }
+    setConfirmado((prev) => {
+      if (!prev.resolvida) return prev;
+      if (prev.resolvidoEm && m.timestamp <= prev.resolvidoEm) return prev;
+      return { ...prev, resolvida: false };
+    });
+  }, []);
+
+  // Snapshot autoritativo da fila (outra aba resolveu/reabriu, polling, SSE): reconcilia a tela
+  // com a MESMA chave, sem esperar trocar de conversa. O snapshot já traz o overlay aplicado.
+  const ultimaFila = caixaCtx?.ultimaFila;
+  const filaMsRef = useRef(0);
+  useEffect(() => {
+    const leitura = ultimaFila?.leituraIniciadaEm;
+    if (!ultimaFila || leitura === undefined || leitura <= filaMsRef.current) return;
+    filaMsRef.current = leitura;
+    // Snapshot cuja leitura ANTERIOR à confirmação vigente não sobrescreve a tela
+    // (voltar ao chat antes dos 3s da reconciliação adiada, outra aba, etc.).
+    const overlayAtual = caixaCtx?.overlays[slug];
+    if (overlayAtual && leitura < overlayAtual.confirmadoEmMs) return;
+    const conv = ultimaFila.conversas.find((c) => c.slug === slug);
+    if (!conv) return;
+    const c = confirmadoDeConversa(conv);
+    setConfirmado((prev) => ({
+      ...prev,
+      responsavel: c.responsavel,
+      responsavelNome: c.responsavelNome,
+      departamento: c.departamento,
+      departamentoNome: c.departamentoNome,
+      departamentoSugerido: c.departamentoSugerido,
+      resolvida: c.resolvida
+        ? prev.resolvidoEm
+          ? resolvidaAposConfirmacao(prev.resolvidoEm, ultimaMsgClienteRef.current)
+          : true
+        : false,
+      resolvidoEm: c.resolvida ? prev.resolvidoEm : null,
+    }));
+  }, [ultimaFila, slug]);
+
+  // Props novas da MESMA conversa (refresh do servidor): reconcilia, salvo confirmação local mais nova.
+  const propsSig = `${resolvida}|${atribuicao.inicial.responsavel}|${atribuicao.inicial.responsavelNome}|${atribuicao.inicial.departamento}|${atribuicao.inicial.departamentoNome}|${atribuicao.inicial.departamentoSugerido}`;
+  const propsSigRef = useRef(propsSig);
+  const propsAplicadoEmRef = useRef(Date.now());
+  useEffect(() => {
+    if (propsSigRef.current === propsSig) return;
+    propsSigRef.current = propsSig;
+    const overlayAtual = caixaCtx?.overlays[slug];
+    if (overlayAtual && overlayAtual.confirmadoEmMs > propsAplicadoEmRef.current) return;
+    propsAplicadoEmRef.current = Date.now();
+    setConfirmado((prev) => ({
+      resolvida,
+      resolvidoEm: resolvida ? prev.resolvidoEm : null,
+      responsavel: atribuicao.inicial.responsavel,
+      responsavelNome: atribuicao.inicial.responsavelNome,
+      departamento: atribuicao.inicial.departamento,
+      departamentoNome: atribuicao.inicial.departamentoNome,
+      departamentoSugerido: atribuicao.inicial.departamentoSugerido,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propsSig]);
   const [snoozeAberto, setSnoozeAberto] = useState(false);
   const [snoozeAte, setSnoozeAte] = useState<string | null>(snoozedUntilInicial);
   const [snoozeCustom, setSnoozeCustom] = useState("");
@@ -159,7 +336,6 @@ export function GroupWorkspace({
   }, [snoozeAberto, menuMaisAberto]);
 
   useEffect(() => {
-    setReaberta(false);
     setSnoozeAte(snoozedUntilInicial);
     setAutonomo(autonomoInicial ?? dono?.autonomo ?? false);
     setAssumidoLocal(false);
@@ -210,17 +386,30 @@ export function GroupWorkspace({
     setErroAcao(null);
     setAssumindo("salvando");
     try {
-      await enviarAtribuicao(slug, { acao: "assumir" }, rotas);
+      const r = await enviarAtribuicao(slug, { acao: "assumir" }, rotas);
+      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("assumir", slug, r, Date.now()));
+      invalidarLeituras("/api/atendimento/atribuicao");
+      reconciliarAtribuicao(r);
+      if (r.aplicou === false) {
+        // Não aplicou (outra pessoa): o que vale é a atribuição devolvida, já reconciliada acima.
+        setAssumindo("erro");
+        setErroAcao("Esta conversa já está com outra pessoa.");
+        return;
+      }
       setAssumidoLocal(true);
       setAutonomo(false);
       setAssumindo("parada");
-      router.refresh();
     } catch (e) {
       setAssumindo("erro");
       setErroAcao(mensagemDeErro(e, "Não foi possível assumir esta conversa. Tente de novo."));
-      router.refresh();
+      if (e instanceof ErroAtribuicao && e.atribuicao) {
+        reconciliarAtribuicao({ atribuicao: e.atribuicao });
+        caixaCtx?.confirmarVarias(
+          confirmacoesDeAtribuicao("assumir", slug, { ok: true, aplicou: false, atribuicao: e.atribuicao, canonico: slug }, Date.now()),
+        );
+      }
     }
-  }, [assumindo, resolucao, slug, rotas, router]);
+  }, [assumindo, resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
 
   useEffect(() => {
     if (assumindo !== "erro") return;
@@ -234,37 +423,49 @@ export function GroupWorkspace({
     if (resolucao === "salvando") return;
     setErroAcao(null);
     setResolucao("salvando");
-    setReaberta(false);
     try {
-      await enviarAtribuicao(slug, { acao: "resolver" }, rotas);
+      const r = await enviarAtribuicao(slug, { acao: "resolver" }, rotas);
+      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("resolver", slug, r, Date.now()));
+      invalidarLeituras("/api/atendimento/atribuicao");
+      reconciliarAtribuicao(r);
+      if (r.resolvidoEm) {
+        // Cliente escreveu depois do corte enquanto o POST estava em voo: o sucesso tardio não volta a verde.
+        setConfirmado((prev) => ({
+          ...prev,
+          resolvida: resolvidaAposConfirmacao(r.resolvidoEm ?? null, ultimaMsgClienteRef.current),
+          resolvidoEm: r.resolvidoEm ?? null,
+        }));
+      }
       setAssumidoLocal(false);
       setResolucao("feita");
-      router.refresh();
     } catch (e) {
       setResolucao("erro");
       setErroAcao(mensagemDeErro(e, "Não foi possível resolver a conversa. Tente de novo."));
-      router.refresh();
+      if (e instanceof ErroAtribuicao && e.atribuicao) reconciliarAtribuicao({ atribuicao: e.atribuicao });
     }
-  }, [resolucao, slug, router, rotas]);
+  }, [resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
 
   const reabrir = useCallback(async () => {
     if (resolucao === "salvando") return;
     setErroAcao(null);
     setResolucao("salvando");
     try {
-      await enviarAtribuicao(slug, { acao: "reabrir" }, rotas);
-      setReaberta(true);
+      const r = await enviarAtribuicao(slug, { acao: "reabrir" }, rotas);
+      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("reabrir", slug, r, Date.now()));
+      invalidarLeituras("/api/atendimento/atribuicao");
+      reconciliarAtribuicao(r);
+      setConfirmado((prev) => ({ ...prev, resolvida: false, resolvidoEm: null }));
       setResolucao("parada");
-      router.refresh();
     } catch (e) {
       setResolucao("erro");
       setErroAcao(mensagemDeErro(e, "Não foi possível reabrir a conversa. Tente de novo."));
-      router.refresh();
+      if (e instanceof ErroAtribuicao && e.atribuicao) reconciliarAtribuicao({ atribuicao: e.atribuicao });
     }
-  }, [resolucao, slug, router, rotas]);
+  }, [resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
 
-  // Verde já no clique (antes de a página voltar do servidor) e enquanto continuar resolvida.
-  const verde = resolucao !== "erro" && !reaberta && (resolvida || resolucao === "feita");
+  // Verde vem do estado CONFIRMADO (resposta da rota ou prop do servidor), não do transitório de 2,5 s:
+  // passado o indicador, resolvida continua resolvida — e mensagem nova (aoChegarMensagem) reabre.
+  const verde = confirmado.resolvida;
 
   useEffect(() => {
     if (resolucao !== "feita" && resolucao !== "erro") return;
@@ -289,9 +490,17 @@ export function GroupWorkspace({
   const painelVisivel = estreito ? sobreposto : aberto;
 
   // "Meu" vale também logo após assumir, antes de a página voltar do servidor.
-  const meu = atribuicao.inicial.responsavel === atribuicao.eu || assumidoLocal;
-  const livre = atribuicao.inicial.responsavel === null && !assumidoLocal;
+  const meu = confirmado.responsavel === atribuicao.eu || assumidoLocal;
+  const livre = confirmado.responsavel === null && !assumidoLocal;
   const podeAssumir = podeAssumirConversa({ verde, meu, autonomo });
+  /** Atribuição exibida: a confirmada nesta visita por cima da prop do servidor. */
+  const inicialEfetivo: AtribuicaoFila = {
+    departamento: confirmado.departamento,
+    departamentoNome: confirmado.departamentoNome,
+    departamentoSugerido: confirmado.departamentoSugerido,
+    responsavel: confirmado.responsavel,
+    responsavelNome: confirmado.responsavelNome,
+  };
 
   const acoesComposer = verde ? (
     <>
@@ -594,8 +803,10 @@ export function GroupWorkspace({
           onPedirResumo={dono ? pedirResumo : undefined}
           lastSeenInicial={lastSeenInicial}
           participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome, jid: p.jid }))}
-          atendenteNome={atribuicao.inicial.responsavelNome ?? donoLogin ?? null}
-          departamentoNome={atribuicao.inicial.departamentoNome}
+          copilotoInicial={painel.dono?.copiloto}
+          aoChegarMensagem={aoChegarMensagem}
+          atendenteNome={inicialEfetivo.responsavelNome ?? donoLogin ?? null}
+          departamentoNome={inicialEfetivo.departamentoNome}
           variaveisResposta={variaveisDeResposta(painel.veiculos)}
           acoesComposer={acoesComposer}
           linhaInfo={linhaInfo}
@@ -604,7 +815,7 @@ export function GroupWorkspace({
             <AtribuicaoConversa
               slug={slug}
               eu={atribuicao.eu}
-              inicial={atribuicao.inicial}
+              inicial={inicialEfetivo}
               departamentos={atribuicao.departamentos}
               equipe={atribuicao.equipe}
               ultimoAtendimento={ultimoAtendimento}

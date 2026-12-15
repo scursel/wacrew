@@ -1,5 +1,5 @@
-import { buildContacts, type Contacts } from './contacts';
-import { listGroups } from './data';
+import { buildContacts, readContactSidecar, type Contacts } from './contacts';
+import { listGroups, resumoDoGrupo } from './data';
 import { chaveDe, separarChave } from './linhas';
 import { registroDeLinhas } from './paths';
 import { slugCanonicoDm, slugsIrmaosDeDm } from './dm-irmaos';
@@ -38,6 +38,44 @@ export function resolverIrmaosDmDe(
  * Painel do dono: lê contatos + grupos no disco e resolve irmãos/canônico
  * da conversa. Use na página `/g/[slug]` e em `/api/messages` / `/api/history`.
  */
+/**
+ * Mesmo resultado de `resolverIrmaosDm` sem varrer a base (etapa 2/O6): os
+ * candidatos a irmão de uma DM são só os ids que o sidecar da linha liga ao
+ * telefone dela, e a existência de cada um é a leitura direcionada
+ * (`resumoDoGrupo`, a mesma semântica de `listGroups`). Grupo nem isso paga.
+ */
+export async function resolverIrmaosDmDireto(chaveOuSlug: string): Promise<IrmaosDm> {
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  const propria = chaveDe(linha, slug, registro);
+  const m = /^dm-(\d+)$/.exec(slug);
+  if (!m?.[1]) return { irmaos: [propria], canonico: propria };
+
+  const sidecar = await readContactSidecar(linha);
+  const contacts: Contacts = {
+    names: sidecar.names,
+    ownIds: new Set(),
+    teamIds: new Set(),
+    phones: sidecar.phones,
+    lids: sidecar.lids,
+    hasSidecar: sidecar.hasSidecar,
+  };
+  const id = m[1];
+  const tel = sidecar.phones.get(id) ?? (sidecar.lids.has(id) ? null : /^\d{8,}$/.test(id) ? id : null);
+  if (!tel) return { irmaos: [propria], canonico: propria };
+  const partes = new Set<string>([tel, id]);
+  for (const [userPart, phone] of sidecar.phones) if (phone === tel) partes.add(userPart);
+
+  const existentes = new Set<string>();
+  await Promise.all(
+    [...partes].map(async (p) => {
+      const chaveP = chaveDe(linha, `dm-${p}`, registro);
+      if (chaveP === propria || (await resumoDoGrupo(chaveP)) !== null) existentes.add(chaveP);
+    }),
+  );
+  return resolverIrmaosDmDe(chaveOuSlug, contacts, existentes);
+}
+
 export async function resolverIrmaosDm(chaveOuSlug: string): Promise<IrmaosDm> {
   const registro = registroDeLinhas();
   const { slug } = separarChave(chaveOuSlug, registro);

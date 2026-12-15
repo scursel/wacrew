@@ -5,10 +5,19 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
 import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila, vistaSalva } from "@/lib/caixa";
+import {
+  aplicarAlteracoes,
+  confirmacoesDeAtribuicao,
+  conjuntoDePendentes,
+  deveAplicarSnapshotFila,
+  mesclarSnapshotFila,
+  pendentesNovos,
+} from "@/lib/caixa-atualizacao";
 import { ErroAtribuicao, erroDaRespostaAtribuicao } from "@/lib/equipe/erro-atribuicao";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
 import { Button, Segmentado, Select, cn, Icone } from "../ui";
+import { useCaixaConfirmacao } from "./contexto-caixa";
 import { InboxItem } from "./InboxItem";
 
 export type DadosCaixa = DadosFila;
@@ -129,8 +138,28 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const [arquivadasAbertas, setArquivadasAbertas] = useState(false);
   const [paradasAbertas, setParadasAbertas] = useState(false);
   // Os dados chegam do servidor na montagem (e quando a página se refaz) e depois pela rota leve da fila.
-  const [atuais, setAtuais] = useState(dados);
-  useEffect(() => setAtuais(dados), [dados]);
+  // O snapshot bruto é guardado como veio; o overlay confirmado (contexto da Caixa) é aplicado por
+  // cima na leitura — props RSC atrasadas nunca desfazem um visto/resolver já confirmado (O3).
+  const caixaCtx = useCaixaConfirmacao();
+  const overlays = caixaCtx?.overlays ?? {};
+  const [bruto, setBruto] = useState(dados);
+  useEffect(() => {
+    setBruto((prev) => mesclarSnapshotFila(prev, dados));
+  }, [dados]);
+  const aplicacao = useMemo(() => aplicarAlteracoes(bruto, overlays), [bruto, overlays]);
+  const atuais = aplicacao.dados;
+  const incorporadasChave = aplicacao.incorporadas.join(",");
+  useEffect(() => {
+    if (!caixaCtx || aplicacao.incorporadas.length === 0) return;
+    const combinacao: Record<string, number> = {};
+    for (const chave of aplicacao.incorporadas) {
+      const alt = overlays[chave];
+      if (alt) combinacao[chave] = alt.confirmadoEmMs;
+    }
+    caixaCtx.aposentar(combinacao);
+    // incorporadasChave muda junto das incorporadas; overlays é o contexto do cálculo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [incorporadasChave]);
   const [ia, setIa] = useState({ entregas: dados.entregas, aguardandoOk: dados.aguardandoOk });
   const [agora, setAgora] = useState(dados.geradoEm);
   const tempoReal = useTempoReal();
@@ -180,33 +209,86 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   }, []);
 
   // A sugestão de departamento da IA nasce de um POST explícito (o GET da fila só
-  // lê): dispara ao montar e a cada atualização bem-sucedida; o servidor monta a
-  // espera e ignora quem já foi classificado, então repetir é barato e seguro.
-  const dispararClassificacao = useCallback(() => {
-    void fetch(rotas.classificar, { method: "POST" }).catch(() => {
-      /* sem rede: a próxima atualização dispara de novo */
-    });
-  }, [rotas]);
-  const classificacaoInicial = useRef(false);
+  // lê), e só quando ENTRA pendente novo (O8 corrigido): mera remoção da espera
+  // (resolver tirou a conversa) não dispara — o POST reconstruiria a espera no
+  // servidor (buildInbox completo) bem no caminho do próximo clique. Falha não
+  // marca o conjunto, então a próxima atualização tenta de novo; pedido feito
+  // durante um disparo em voo fica guardado e roda quando ele termina.
+  const conjuntoDisparadoRef = useRef<Set<string> | null>(null);
+  const classificacaoEmVooRef = useRef(false);
+  const pendenteClassificacaoRef = useRef<DadosFila["esperando"] | null>(null);
+  const dispararClassificacao = useCallback(
+    (esperando: DadosFila["esperando"]) => {
+      const ja = conjuntoDisparadoRef.current;
+      if (ja && pendentesNovos(esperando, ja).length === 0) return;
+      if (classificacaoEmVooRef.current) {
+        pendenteClassificacaoRef.current = esperando;
+        return;
+      }
+      classificacaoEmVooRef.current = true;
+      const conjunto = conjuntoDePendentes(esperando);
+      void fetch(rotas.classificar, { method: "POST" })
+        .then((r) => {
+          if (r.ok) conjuntoDisparadoRef.current = conjunto;
+        })
+        .catch(() => {
+          /* sem rede: conjunto não marcado, a próxima atualização tenta de novo */
+        })
+        .finally(() => {
+          classificacaoEmVooRef.current = false;
+          const pendente = pendenteClassificacaoRef.current;
+          pendenteClassificacaoRef.current = null;
+          if (pendente) dispararClassificacao(pendente);
+        });
+    },
+    [rotas],
+  );
   useEffect(() => {
-    if (classificacaoInicial.current) return;
-    classificacaoInicial.current = true;
-    dispararClassificacao();
-  }, [dispararClassificacao]);
+    dispararClassificacao(atuais.esperando);
+  }, [atuais.esperando, dispararClassificacao]);
+
+  // Publica cada snapshot efetivo (overlay já aplicado) para a conversa aberta reconciliar
+  // com mudança externa (outra aba/servidor) sem depender de refresh.
+  useEffect(() => {
+    caixaCtx?.publicarFila(atuais);
+  }, [atuais, caixaCtx]);
 
   // Quem espera e as não lidas: SSE dispara atualização imediata; polling fica só como rede de segurança.
-  const buscarFila = useCallback(async () => {
-    try {
-      const res = checarSessao(await fetch(rotas.fila, { cache: "no-store" }), rotas);
-      if (!res.ok) return;
-      const d = (await res.json()) as DadosFila;
-      setAtuais(d);
-      if (dono) setIa({ entregas: d.entregas, aguardandoOk: d.aguardandoOk });
-      dispararClassificacao();
-    } catch {
-      /* painel reiniciando: fica o último estado */
+  // Buscas são numeradas e agrupadas (O3/O8): uma em voo absorve os pedidos seguintes
+  // (a última atualização nunca se perde — o laço roda de novo se algo chegou no meio)
+  // e resposta superada não se aplica.
+  const seqBuscaRef = useRef(0);
+  const seqAplicadaRef = useRef(0);
+  const buscaEmVooRef = useRef<Promise<void> | null>(null);
+  const buscaPendenteRef = useRef(false);
+  const buscarFila = useCallback((): Promise<void> => {
+    if (buscaEmVooRef.current) {
+      buscaPendenteRef.current = true;
+      return buscaEmVooRef.current;
     }
-  }, [rotas, dono, dispararClassificacao]);
+    const executar = async () => {
+      do {
+        buscaPendenteRef.current = false;
+        const seq = ++seqBuscaRef.current;
+        try {
+          const res = checarSessao(await fetch(rotas.fila, { cache: "no-store" }), rotas);
+          if (!res.ok) continue;
+          const d = (await res.json()) as DadosFila;
+          if (!deveAplicarSnapshotFila(seq, seqAplicadaRef.current)) continue;
+          seqAplicadaRef.current = seq;
+          setBruto((prev) => mesclarSnapshotFila(prev, d));
+          if (dono) setIa({ entregas: d.entregas, aguardandoOk: d.aguardandoOk });
+        } catch {
+          /* painel reiniciando: fica o último estado */
+        }
+      } while (buscaPendenteRef.current);
+    };
+    const promessa = executar().finally(() => {
+      if (buscaEmVooRef.current === promessa) buscaEmVooRef.current = null;
+    });
+    buscaEmVooRef.current = promessa;
+    return promessa;
+  }, [rotas, dono]);
 
   useEffect(() => {
     const intervalo = tempoReal?.ativo ? 60_000 : 20_000;
@@ -216,17 +298,33 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     return () => clearInterval(id);
   }, [buscarFila, tempoReal?.ativo]);
 
+  const overlaysRef = useRef(overlays);
+  overlaysRef.current = overlays;
   useEffect(() => {
     if (!tempoReal) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let timerLento: ReturnType<typeof setTimeout> | null = null;
     const unsub = tempoReal.assinar((ev) => {
-      if (ev.tipo === "message" || ev.tipo === "entrega" || ev.tipo === "atribuicao") {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => void buscarFila(), 250);
+      if (ev.tipo !== "message" && ev.tipo !== "entrega" && ev.tipo !== "atribuicao") return;
+      // Evento de atribuição da nossa própria confirmação recente: o overlay já
+      // reconciliou a fila — o GET completo de 2 MB não entra no caminho do
+      // próximo clique; a reconciliação autoritativa fica para daqui a pouco
+      // (ou para o polling), sem nunca ser descartada. Evento externo busca já.
+      const alt = ev.tipo === "atribuicao" && ev.slug ? overlaysRef.current[ev.slug] : undefined;
+      if (alt && Date.now() - alt.confirmadoEmMs < 10_000) {
+        // NÃO cancela o timer imediato: um evento externo rápido (mensagem nova)
+        // já agendado continua valendo — são reconciliações distintas.
+        if (timerLento) clearTimeout(timerLento);
+        timerLento = setTimeout(() => void buscarFila(), 3000);
+        return;
       }
+      if (timerLento) clearTimeout(timerLento);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void buscarFila(), 250);
     });
     return () => {
       if (timer) clearTimeout(timer);
+      if (timerLento) clearTimeout(timerLento);
       unsub();
     };
   }, [tempoReal, buscarFila]);
@@ -321,9 +419,13 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ slug, acao: "resolver" }),
             });
+            const corpo = await res.json().catch(() => null);
             // A causa do servidor (não só o slug) para o aviso em massa poder mostrá-la.
-            const erroResposta = erroDaRespostaAtribuicao(res.status, await res.json().catch(() => null));
+            const erroResposta = erroDaRespostaAtribuicao(res.status, corpo);
             if (erroResposta) throw erroResposta;
+            // Cada sucesso entra no overlay NA HORA (obs6/O3): uma busca antiga em voo
+            // não pode reverter a resolução em massa depois que ela confirmou.
+            caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("resolver", slug, corpo, Date.now()));
             return slug;
           }),
         );
