@@ -87,6 +87,14 @@ describe('resumoEsperando', () => {
       paradas: 2,
     });
   });
+  it('espera >7d com última msg recente (ultimaMsgMs <= 7d) conta como ativa e não como parada', () => {
+    expect(
+      resumoEsperando([
+        { waitingMs: 10 * 24 * H, ultimaMsgMs: 5 * MIN },
+        { waitingMs: 10 * 24 * H, ultimaMsgMs: 8 * 24 * H },
+      ]),
+    ).toEqual({ total: 1, acimaDe4h: 1, paradas: 1 });
+  });
 });
 
 describe('estadoDoWhatsApp', () => {
@@ -170,6 +178,20 @@ describe('sinaisDoDia', () => {
     expect(chaves).not.toContain('norte|espera');
     expect(filtrados.some((x) => x.slug === 'bonito')).toBe(false);
     expect(filtrados).toEqual([]);
+  });
+  it('mantém o piso de 24 h pela espera, mesmo com mensagem recente', () => {
+    const s = sinaisDoDia(
+      [{ slug: 'recente', groupName: 'Recente', waitingMs: 10 * H, ultimaMsgMs: 10 * MIN }],
+      AGORA,
+    );
+    expect(s).toEqual([]);
+  });
+  it('inclui espera de 10d reativada por mensagem recente (ultimaMsgMs <= 7d)', () => {
+    const s = sinaisDoDia(
+      [{ slug: 'reativado', groupName: 'Reativado', waitingMs: 10 * 24 * H, ultimaMsgMs: 10 * MIN }],
+      AGORA,
+    );
+    expect(s.map((x) => x.slug)).toEqual(['reativado']);
   });
 });
 

@@ -22,7 +22,7 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
       altura="padrao"
       icone={<Icone nome="inbox" />}
       titulo="Esperando você"
-      meta="mais antigo primeiro"
+      meta="novas no topo · maior espera"
       rodape={
         <>
           <span className="font-mono tabular-nums">
@@ -71,8 +71,8 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
               apoio={l.previa ? `${l.quem}: ${l.previa}` : l.quem}
             />
             <span className="flex shrink-0 flex-col items-end gap-1.5">
-              <AnelEspera ms={l.waitingMs} />
-              <Contador n={l.naoLidas} destaque={l.mencao} />
+              <AnelEspera ms={l.waitingMs} nova={l.temNova} />
+              <Contador n={l.naoLidas} destaque={l.mencao} tom={l.temNova ? "ok" : undefined} />
             </span>
           </Linha>
         ))

@@ -41,7 +41,7 @@ export default async function PainelPage({
   const [p, dados, inbox, triagem] = await Promise.all([
     painelAtual(periodo),
     montarDashboardAtual(),
-    buildInbox({ grupos }),
+    buildInbox({ grupos, priorizarNovas: true }),
     readTriage(),
   ]);
   const rodapes = rodapesDosIndicadores(p);
