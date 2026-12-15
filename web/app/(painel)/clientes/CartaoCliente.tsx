@@ -45,8 +45,8 @@ export function CartaoCliente({
           {c.nome}
         </Link>
         {c.linhaRotulo && <SeloLinha rotulo={c.linhaRotulo} cor={c.linhaCor} />}
-        <Contador n={c.naoLidas} destaque={!c.silenciado} />
-        {c.aguardando && <AnelEspera ms={c.waitingMs} />}
+        <Contador n={c.naoLidas} destaque={!c.silenciado} tom={c.temMsgNova ? "ok" : undefined} />
+        {c.aguardando && <AnelEspera ms={c.waitingMs} nova={c.temMsgNova} />}
       </div>
 
 {c.veiculo && (

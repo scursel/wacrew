@@ -22,6 +22,8 @@ export interface LinhaCliente {
   waitingMs: number;
   silenciado: boolean;
   ultimaTimestamp: string | null;
+  temMsgNova?: boolean;
+  ultimaEsperaEm?: string | null;
   /** Mensagens do cliente nos últimos 30 dias. */
   msgsCliente30d: number;
   /** Orçamentos enviados: no autocenter, quem recebeu orçamento é cliente. */

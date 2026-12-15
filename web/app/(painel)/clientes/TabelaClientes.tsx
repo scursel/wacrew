@@ -229,7 +229,7 @@ function Linha({
             {l.nome}
           </Link>
           {l.linhaRotulo && <SeloLinha rotulo={l.linhaRotulo} cor={l.linhaCor} />}
-          <Contador n={l.naoLidas} destaque={!l.silenciado} />
+          <Contador n={l.naoLidas} destaque={!l.silenciado} tom={l.temMsgNova ? "ok" : undefined} />
           {l.silenciado && (
             <span title="Silenciado" className="text-fg-faint">
               <IcSilencio className="h-3.5 w-3.5" />
@@ -292,7 +292,7 @@ function Celula({
         </td>
       );
     case "esperando":
-      return <td className={classe}>{l.aguardando ? <AnelEspera ms={l.waitingMs} /> : VAZIO}</td>;
+      return <td className={classe}>{l.aguardando ? <AnelEspera ms={l.waitingMs} nova={l.temMsgNova} /> : VAZIO}</td>;
     case "ultima":
       return (
         <td className={cn(classe, "font-mono tabular-nums text-fg-dim")} title={l.ultimaPreview ?? undefined}>

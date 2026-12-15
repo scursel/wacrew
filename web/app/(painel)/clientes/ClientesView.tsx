@@ -265,8 +265,8 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
                         <Avatar nome={l.nome} tipo={l.tipo} fotoUrl={l.avatarPath ? rotas.midia(l.avatarPath) : null} tamanho="sm" />
                         <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{l.nome}</span>
                         {l.linhaRotulo && <SeloLinha rotulo={l.linhaRotulo} cor={l.linhaCor} />}
-                        <Contador n={l.naoLidas} destaque={!l.silenciado} />
-                        {l.aguardando && <AnelEspera ms={l.waitingMs} />}
+                        <Contador n={l.naoLidas} destaque={!l.silenciado} tom={l.temMsgNova ? "ok" : undefined} />
+                        {l.aguardando && <AnelEspera ms={l.waitingMs} nova={l.temMsgNova} />}
                       </span>
                       {l.veiculo && <span className="font-mono text-[12px] font-medium text-fg-dim">{l.veiculo}</span>}
                       {l.etiquetas.length > 0 && (
