@@ -431,6 +431,171 @@ describe('montarFila', () => {
       expect(f.contagens).toEqual({ esperando: 2, ia: 0, fila: 1, minhas: 2 });
     }
   });
+
+  describe('msg nova: prioridade, pílula e Paradas pela ultimaEm', () => {
+    const AGORA = Date.parse('2026-12-15T12:00:00.000Z');
+    const H = 3_600_000;
+    const D = 24 * H;
+
+    it('Esperando: temNova sobe acima da vista com mais espera; temMsgNova e naoLidas >= 1 mesmo com naoLidas 0', () => {
+      const entrada = {
+        esperando: [
+          espera('visto-5d', '2026-12-10T12:00:00.000Z', { temNova: false, ultimaEm: '2026-12-10T12:00:00.000Z' }),
+          espera('nova-2d', '2026-12-13T12:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T11:55:00.000Z' }),
+        ],
+        conversas: [
+          conversa('visto-5d', { naoLidas: 0 }),
+          conversa('nova-2d', { naoLidas: 0 }),
+        ],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const f = montarFila(entrada, { vista: 'esperando', agoraMs: AGORA });
+      const linhas = f.secoes.find((s) => s.id === 'esperando')?.linhas ?? [];
+      expect(linhas.map((l) => l.slug)).toEqual(['nova-2d', 'visto-5d']);
+      expect(linhas[0]).toMatchObject({ temMsgNova: true, naoLidas: 1, esperaDesde: '2026-12-13T12:00:00.000Z' });
+      expect(linhas[1]?.temMsgNova).toBeFalsy();
+    });
+
+    it('Esperando: duas temNova ordenam por ultimaEm desc; empate por desde antigo e depois mencao', () => {
+      const entrada = {
+        esperando: [
+          espera('antiga-msg', '2026-12-14T10:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T10:00:00.000Z' }),
+          espera('recente-msg', '2026-12-14T11:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T11:00:00.000Z' }),
+          espera('empate-a', '2026-12-13T08:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T09:00:00.000Z' }),
+          espera('empate-b', '2026-12-13T09:00:00.000Z', {
+            temNova: true,
+            ultimaEm: '2026-12-15T09:00:00.000Z',
+            motivo: 'mentioned',
+          }),
+        ],
+        conversas: ['antiga-msg', 'recente-msg', 'empate-a', 'empate-b'].map((s) => conversa(s)),
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const f = montarFila(entrada, { vista: 'esperando', agoraMs: AGORA });
+      expect(f.secoes[0]?.linhas.map((l) => l.slug)).toEqual(['recente-msg', 'antiga-msg', 'empate-a', 'empate-b']);
+      // Mesma ultimaEm: desde mais antigo primeiro; empate-a (08h) antes de empate-b (09h mentioned).
+      // Com mesma ultimaEm e desde diferente já desempatou — mencao só no empate total de desde.
+      const empatadas = {
+        esperando: [
+          espera('so-espera', '2026-12-13T10:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T09:00:00.000Z' }),
+          espera('com-mencao', '2026-12-13T10:00:00.000Z', {
+            temNova: true,
+            ultimaEm: '2026-12-15T09:00:00.000Z',
+            motivo: 'mentioned',
+          }),
+        ],
+        conversas: [conversa('so-espera'), conversa('com-mencao')],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      expect(montarFila(empatadas, { vista: 'esperando', agoraMs: AGORA }).secoes[0]?.linhas.map((l) => l.slug)).toEqual([
+        'com-mencao',
+        'so-espera',
+      ]);
+    });
+
+    it('Paradas > 7d: ultimaEm recente sai de Paradas; ultimaEm antiga fica; temNova no topo das paradas', () => {
+      const entrada = {
+        esperando: [
+          espera('reativada', '2026-12-05T12:00:00.000Z', {
+            temNova: true,
+            ultimaEm: '2026-12-15T11:55:00.000Z',
+          }),
+          espera('parada', '2026-12-01T12:00:00.000Z', {
+            temNova: false,
+            ultimaEm: '2026-12-01T12:00:00.000Z',
+          }),
+          espera('parada-marcada', '2026-12-02T12:00:00.000Z', {
+            temNova: true,
+            ultimaEm: '2026-12-02T12:00:00.000Z',
+          }),
+        ],
+        conversas: [conversa('reativada'), conversa('parada'), conversa('parada-marcada')],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const f = montarFila(entrada, { vista: 'esperando', agoraMs: AGORA, paradasAbertas: true });
+      expect(f.secoes.find((s) => s.id === 'esperando')?.linhas.map((l) => l.slug)).toEqual(['reativada']);
+      expect(f.secoes.find((s) => s.id === 'esperando')?.linhas[0]).toMatchObject({
+        esperaDesde: '2026-12-05T12:00:00.000Z',
+        temMsgNova: true,
+      });
+      expect(f.secoes.find((s) => s.id === 'paradas')?.linhas.map((l) => l.slug)).toEqual([
+        'parada-marcada',
+        'parada',
+      ]);
+      expect(AGORA - Date.parse('2026-12-05T12:00:00.000Z')).toBeGreaterThan(7 * D);
+    });
+
+    it('Todas com ordenacao espera e Fila propagam temMsgNova e naoLidas >= 1', () => {
+      const entrada = {
+        esperando: [
+          espera('vista', '2026-12-10T12:00:00.000Z', { temNova: false, ultimaEm: '2026-12-10T12:00:00.000Z' }),
+          espera('nova', '2026-12-14T12:00:00.000Z', { temNova: true, ultimaEm: '2026-12-15T11:50:00.000Z' }),
+        ],
+        conversas: [
+          conversa('vista', { naoLidas: 0, ultimaEm: '2026-12-10T12:00:00.000Z' }),
+          conversa('nova', { naoLidas: 0, ultimaEm: '2026-12-15T11:50:00.000Z' }),
+        ],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const todas = montarFila(entrada, { vista: 'todas', ordenacao: 'espera', agoraMs: AGORA });
+      const ordemTodas = todas.secoes.flatMap((s) => s.linhas).map((l) => l.slug);
+      expect(ordemTodas[0]).toBe('nova');
+      expect(todas.secoes.flatMap((s) => s.linhas).find((l) => l.slug === 'nova')).toMatchObject({
+        temMsgNova: true,
+        naoLidas: 1,
+      });
+      const fila = montarFila(entrada, { vista: 'fila', agoraMs: AGORA });
+      expect(fila.secoes[0]?.linhas.map((l) => l.slug)).toEqual(['nova', 'vista']);
+      expect(fila.secoes[0]?.linhas[0]).toMatchObject({ temMsgNova: true, naoLidas: 1 });
+    });
+
+    it('vista nao_lidas: espera temNova com naoLidas 0 e markedUnread false aparece com pílula', () => {
+      const entrada = {
+        esperando: [
+          espera('pendente-nova', '2026-12-14T12:00:00.000Z', {
+            temNova: true,
+            ultimaEm: '2026-12-15T11:00:00.000Z',
+          }),
+        ],
+        conversas: [conversa('pendente-nova', { naoLidas: 0, markedUnread: false })],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const f = montarFila(entrada, { vista: 'nao_lidas', agoraMs: AGORA });
+      const linha = f.secoes.flatMap((s) => s.linhas).find((l) => l.slug === 'pendente-nova');
+      expect(linha).toMatchObject({ temMsgNova: true, naoLidas: 1 });
+    });
+
+    it('contagensPorLinha.naoLidas >= 1 com temNova e naoLidas 0; foraDaLista ordena por ultimaEm', () => {
+      const entrada = {
+        esperando: [
+          espera('na-lista', '2026-12-14T12:00:00.000Z', {
+            linha: 'principal',
+            temNova: true,
+            ultimaEm: '2026-12-15T11:00:00.000Z',
+          }),
+          espera('fora', '2026-12-01T12:00:00.000Z', {
+            temNova: false,
+            ultimaEm: '2026-12-15T11:30:00.000Z',
+            nome: 'Fora',
+          }),
+        ],
+        conversas: [conversa('na-lista', { linha: 'principal', naoLidas: 0, ultimaEm: '2026-12-14T12:00:00.000Z' })],
+        entregas: [],
+        aguardandoOk: [],
+      };
+      const f = montarFila(entrada, { vista: 'todas', agoraMs: AGORA });
+      expect(f.contagensPorLinha?.principal?.naoLidas).toBeGreaterThanOrEqual(1);
+      const conversas = f.secoes.find((s) => s.id === 'conversas')?.linhas ?? [];
+      expect(conversas.map((l) => l.slug)).toEqual(['fora', 'na-lista']);
+      expect(conversas[0]?.ultimaEm).toBe('2026-12-15T11:30:00.000Z');
+    });
+  });
 });
 
 describe('rotuloEstadoIa', () => {

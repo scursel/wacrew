@@ -254,6 +254,7 @@ describe('classificação da IA e espera de DM partida', () => {
     classificarPendentes.mockResolvedValueOnce(undefined);
     await mod.classificarEsperandoDoDono();
     irmaos.clear();
+    expect(buildInbox).toHaveBeenLastCalledWith({ priorizarNovas: true });
     expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'dm-tel', desde: expect.any(String) }]);
   });
 
@@ -261,7 +262,12 @@ describe('classificação da IA e espera de DM partida', () => {
     buildInbox.mockResolvedValueOnce([esperaFake('grupo-a', 'Grupo A')]);
     classificarPendentes.mockResolvedValueOnce(undefined);
     await mod.classificarEsperandoDaEquipe(new Set(['grupo-a']), (s) => s);
-    expect(buildInbox).toHaveBeenLastCalledWith({ slugs: new Set(['grupo-a']), ignorarSilenciados: true, canonicoDe: expect.any(Function) });
+    expect(buildInbox).toHaveBeenLastCalledWith({
+      slugs: new Set(['grupo-a']),
+      ignorarSilenciados: true,
+      canonicoDe: expect.any(Function),
+      priorizarNovas: true,
+    });
     expect(classificarPendentes).toHaveBeenLastCalledWith([{ slug: 'grupo-a', desde: expect.any(String) }]);
   });
 
@@ -301,6 +307,124 @@ describe('classificação da IA e espera de DM partida', () => {
 
     const linha = montarFila(f, { vista: 'esperando' }).secoes[0]?.linhas.find((l) => l.slug === 'dm-lid');
     expect(linha).toMatchObject({ responsavel: 'ana', departamentoNome: 'Suporte' });
+  });
+
+  it('filaDoDono e filaDaEquipe passam priorizarNovas: true ao buildInbox', async () => {
+    buildInbox.mockResolvedValueOnce([]);
+    await mod.filaDaEquipe(new Set(['grupo-a']), (s) => s, [grupo('grupo-a')], 'ana');
+    expect(buildInbox).toHaveBeenLastCalledWith(
+      expect.objectContaining({ slugs: new Set(['grupo-a']), priorizarNovas: true }),
+    );
+    buildInbox.mockResolvedValueOnce([]);
+    await mod.filaDoDono();
+    expect(buildInbox).toHaveBeenLastCalledWith(expect.objectContaining({ priorizarNovas: true }));
+  });
+});
+
+describe('paraEspera e markedUnread de irmãos de DM', () => {
+  const ctxVazio: ContextoAtribuicao = { atribuicoes: {}, departamentos: [], nomeDono: 'Operador', nomeDe: new Map() };
+  const triageDe = (extra: Partial<TriageState>): TriageState => ({
+    resolved: {}, status: {}, snoozedUntil: {}, markedUnread: {}, muted: {}, notes: {}, lastSeen: {},
+    copilot: {}, alertar: {}, autonomo: {}, typos: {}, memorySources: {}, etiquetas: {},
+    latenciaMaxima: {}, sinaisIgnorados: {}, ...extra, etiquetasPadrao: extra.etiquetasPadrao ?? [],
+  });
+  const eq = () => join(tmp, 'data', '.equipe');
+  const msg = (slug: string, ts: string) =>
+    `${JSON.stringify({
+      id: `m-${slug}`,
+      groupJid: `${slug}@s.whatsapp.net`,
+      group: slug,
+      sender: '5511999990000@s.whatsapp.net',
+      senderName: 'Carla',
+      fromMe: false,
+      timestamp: ts,
+      type: 'text',
+      text: 'oi',
+    })}\n`;
+
+  it('paraEspera propaga ultimaEm do timestamp e temNova do item', () => {
+    const item = {
+      ...esperaFake('dm-tel', 'Carla'),
+      timestamp: '2026-12-15T11:55:00.000Z',
+      waitingMs: 300_000,
+      band: 'fresh' as const,
+      waitingLabel: 'há 5 min',
+      temNova: true,
+    };
+    expect(mod.paraEspera(item)).toMatchObject({
+      slug: 'dm-tel',
+      desde: item.waitingSince,
+      ultimaEm: '2026-12-15T11:55:00.000Z',
+      temNova: true,
+    });
+  });
+
+  it('paraConversa: irmaosChaves (7º) detecta markedUnread no irmão; placas continuam no 6º', () => {
+    const triage = triageDe({ markedUnread: { 'dm-lid': true } });
+    const c = mod.paraConversa(
+      grupo('dm-tel'),
+      ctxVazio,
+      'dm-tel',
+      triage,
+      Date.parse('2026-12-15T12:00:00.000Z'),
+      ['ABC1D23'],
+      ['dm-tel', 'dm-lid'],
+    );
+    expect(c).toMatchObject({ markedUnread: true, naoLidas: 1, placas: ['ABC1D23'] });
+    const semIrmao = mod.paraConversa(
+      grupo('dm-tel'),
+      ctxVazio,
+      'dm-tel',
+      triage,
+      Date.parse('2026-12-15T12:00:00.000Z'),
+      ['ABC1D23'],
+    );
+    expect(semIrmao.markedUnread).toBe(false);
+  });
+
+  it('filaDoDono: markedUnread só no irmão aparece na conversa do outro lado', async () => {
+    await mkdir(join(tmp, 'data', 'dm-tel'), { recursive: true });
+    await mkdir(join(tmp, 'data', 'dm-lid'), { recursive: true });
+    await writeFile(join(tmp, 'data', 'dm-tel', 'messages.jsonl'), msg('dm-tel', '2026-12-15T11:00:00.000Z'));
+    await writeFile(join(tmp, 'data', 'dm-lid', 'messages.jsonl'), msg('dm-lid', '2026-12-15T11:00:00.000Z'));
+    await writeFile(
+      join(tmp, 'data', '.triage.json'),
+      JSON.stringify({ markedUnread: { 'dm-lid': true }, lastSeen: {}, resolved: {}, status: {}, snoozedUntil: {}, muted: {}, notes: {}, etiquetas: {}, etiquetasPadrao: [] }),
+    );
+    await mkdir(eq(), { recursive: true });
+    await writeFile(join(eq(), 'departamentos.json'), JSON.stringify(DEPARTAMENTOS));
+    irmaos.set('dm-lid', 'dm-tel');
+    irmaos.set('dm-tel', 'dm-tel');
+    buildInbox.mockResolvedValueOnce([]);
+
+    const f = await mod.filaDoDono();
+    irmaos.clear();
+
+    const tel = f.conversas.find((c) => c.slug === 'dm-tel');
+    expect(tel).toMatchObject({ markedUnread: true, naoLidas: expect.any(Number) });
+    expect(tel!.naoLidas).toBeGreaterThanOrEqual(1);
+  });
+
+  it('filaDaEquipe: chats=dm-tel e lista=dm-lid — markedUnread só no tel marca o lid', async () => {
+    await mkdir(eq(), { recursive: true });
+    await writeFile(
+      join(eq(), 'usuarios.json'),
+      JSON.stringify([{ login: 'ana', nome: 'Ana Souza', senha: 'scrypt$x$y', ativo: true, versao: 1, chats: [], criadoEm: '2026-10-06T12:00:00.000Z', ultimoAcesso: null }]),
+    );
+    await writeFile(join(eq(), 'departamentos.json'), JSON.stringify([]));
+    await writeFile(join(eq(), 'atribuicoes.json'), JSON.stringify({}));
+    await writeFile(
+      join(tmp, 'data', '.triage.json'),
+      JSON.stringify({ markedUnread: { 'dm-tel': true }, lastSeen: {}, resolved: {}, status: {}, snoozedUntil: {}, muted: {}, notes: {}, etiquetas: {}, etiquetasPadrao: [] }),
+    );
+    const canonicoDe = (slug: string) => (slug === 'dm-lid' ? 'dm-tel' : slug);
+    buildInbox.mockResolvedValueOnce([]);
+
+    const f = await mod.filaDaEquipe(new Set(['dm-tel']), canonicoDe, [grupo('dm-lid')], 'ana');
+
+    expect(f.conversas).toHaveLength(1);
+    expect(f.conversas[0]).toMatchObject({ slug: 'dm-lid', markedUnread: true });
+    expect(f.conversas[0]!.naoLidas).toBeGreaterThanOrEqual(1);
   });
 });
 
