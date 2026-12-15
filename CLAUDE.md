@@ -200,13 +200,19 @@ tool de mídia normalmente, ela busca da nuvem. Só num setup 100% local (sem `W
 
 ## Deploy de produção
 
-O serviço `wacrew` roda no Coolify. Após o push, reconstrua e atualize o serviço pela
-configuração existente. Nesta máquina, o compose fica em
-`/data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va/docker-compose.yml` e usa este
-repositório como contexto de build. Execute
-`sudo sh -c 'cd /data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va && docker compose up -d --build'`.
-Confira o healthcheck do container e a resposta do painel, e
-preserve o volume existente. Push na main não garante deploy automático.
+O serviço `wacrew` roda no Coolify da máquina **hermes** (Tailscale `100.115.118.6`), com o
+painel em `http://100.115.118.6:3304`. A `workhorse` não hospeda mais o wacrew: o serviço antigo
+(`rifzrfkhm3uzvlvmmw4rc7va`) foi apagado de lá em 2026-12-14. Nunca suba o compose na workhorse.
+No Coolify da hermes, o wacrew é a aplicação `wacrew-app` (uuid `os38zoscjiu1fsepirfjuqqg`).
+Ela é montada a partir do `docker-compose.yml` do repositório, branch `main`. O volume é
+`os38zoscjiu1fsepirfjuqqg_wacrew-data` e o container se chama `wacrew-os38zoscjiu1fsepirfjuqqg-<data>`.
+
+- **Deploy:** o auto-deploy está ligado. O push na `main` dispara o webhook do GitHub para
+  `coolify.postoscursel.com.br`. Se não disparar, use **Redeploy** no painel do Coolify.
+- **Acesso:** `ssh -i ~/.ssh/id_ed25519_hermes scursel@100.115.118.6`. Containers via
+  `sudo -n docker`; banco do Coolify via `sudo -n docker exec coolify-db psql -U coolify -d coolify`.
+- **Depois do deploy:** confira o healthcheck do container e a resposta do painel, e preserve
+  o volume.
 
 ## Vídeo: `assistir_video` (MCP) e a skill `watch`
 
