@@ -8,13 +8,22 @@ import {
   respostaDeErro,
 } from "@/lib/equipe/acesso";
 import { lerContatosCrm, salvarVeiculosDoContato, type ContatoCrm } from "@/lib/contatos-crm";
-import { normalizarChave, slugDeChave } from "@/lib/linhas";
-import { veiculosEfetivos } from "@/lib/veiculos";
+import { normalizarChave } from "@/lib/linhas";
+import { veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Chave (composta) ou slug da conversa; o acesso se checa pelo slug. */
+/** Resposta da equipe: só o necessário ao painel (sem e-mail/notas/campos privados). */
+function respostaVeiculos(contato: ContatoCrm | null, veiculos?: Veiculo[]) {
+  return {
+    ok: true as const,
+    contatoId: contato?.id ?? null,
+    veiculos: veiculos ?? veiculosEfetivos(contato),
+  };
+}
+
+/** Chave (composta) ou slug da conversa; o acesso se checa pela chave completa. */
 function chaveDoPedido(req: Request, body?: { chave?: unknown; slug?: unknown } | null): string {
   const url = new URL(req.url);
   const bruto =
@@ -28,23 +37,29 @@ function chaveDoPedido(req: Request, body?: { chave?: unknown; slug?: unknown } 
   return chave;
 }
 
-async function resolverContato(a: Atendente, chave: string): Promise<{ contato: ContatoCrm | null; ids: string[] }> {
-  const slug = slugDeChave(chave);
-  const normalizada = normalizarChave(chave);
-  const irmaos = await irmaosLiberados(a, slug).catch(() => [slug]);
-  const ids = [...new Set([normalizada, chave, slug, ...irmaos])];
+/**
+ * Resolve o contato CRM só entre ids da linha liberada (chave completa + irmãos
+ * autorizados). Não mistura slug nu de outra linha.
+ */
+async function resolverContato(
+  a: Atendente,
+  chave: string,
+): Promise<{ contato: ContatoCrm | null; ids: string[]; chaveNormalizada: string }> {
+  const chaveNormalizada = normalizarChave(chave);
+  exigirChat(a, chaveNormalizada);
+  const irmaos = await irmaosLiberados(a, chaveNormalizada).catch(() => [chaveNormalizada]);
+  const ids = [...new Set([chaveNormalizada, chave, ...irmaos])];
   const mapa = await lerContatosCrm();
   const contato = ids.map((id) => mapa[id]).find(Boolean) ?? null;
-  return { contato, ids };
+  return { contato, ids, chaveNormalizada };
 }
 
 export async function GET(req: Request) {
   try {
     const a = await atendenteDoPedido();
     const chave = chaveDoPedido(req);
-    exigirChat(a, slugDeChave(chave));
     const { contato } = await resolverContato(a, chave);
-    return NextResponse.json({ veiculos: veiculosEfetivos(contato), contatoId: contato?.id ?? null });
+    return NextResponse.json(respostaVeiculos(contato));
   } catch (e) {
     return respostaDeErro(e);
   }
@@ -61,19 +76,18 @@ export async function POST(req: Request) {
       telefone?: unknown;
     } | null;
     const chave = chaveDoPedido(req, body);
-    exigirChat(a, slugDeChave(chave));
     if (!Array.isArray(body?.veiculos)) throw new ErroHttp(400, "veiculos deve ser uma lista");
-    const { ids } = await resolverContato(a, chave);
+    const { ids, chaveNormalizada } = await resolverContato(a, chave);
     const contato = await salvarVeiculosDoContato({
       ids,
-      id: normalizarChave(chave),
+      id: chaveNormalizada,
       nome: typeof body.nome === "string" ? body.nome : undefined,
       telefone: typeof body.telefone === "string" ? body.telefone : undefined,
       veiculos: body.veiculos,
     }).catch((e: unknown) => {
       throw new ErroHttp(400, e instanceof Error ? e.message : "veículos inválidos");
     });
-    return NextResponse.json({ ok: true, contato, veiculos: veiculosEfetivos(contato) });
+    return NextResponse.json(respostaVeiculos(contato));
   } catch (e) {
     return respostaDeErro(e);
   }
@@ -86,7 +100,6 @@ export async function DELETE(req: Request) {
     const chave = chaveDoPedido(req);
     const veiculoId = url.searchParams.get("id")?.trim() ?? "";
     if (!veiculoId) throw new ErroHttp(400, "id do veículo inválido");
-    exigirChat(a, slugDeChave(chave));
     const { contato, ids } = await resolverContato(a, chave);
     if (!contato) throw new ErroHttp(404, "não encontrado");
     if (veiculoId === "legado" && !contato.veiculos?.length) {
@@ -94,8 +107,13 @@ export async function DELETE(req: Request) {
     }
     const restantes = (contato.veiculos ?? []).filter((v) => v.id !== veiculoId);
     // removerId: o filtro roda sobre a lista atual na escrita atômica, não sobre esta leitura.
-    const salvo = await salvarVeiculosDoContato({ ids, id: contato.id, veiculos: restantes, removerId: veiculoId });
-    return NextResponse.json({ ok: true, contato: salvo, veiculos: veiculosEfetivos(salvo) });
+    const salvo = await salvarVeiculosDoContato({
+      ids,
+      id: contato.id,
+      veiculos: restantes,
+      removerId: veiculoId,
+    });
+    return NextResponse.json(respostaVeiculos(salvo));
   } catch (e) {
     return respostaDeErro(e);
   }

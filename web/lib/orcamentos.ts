@@ -242,18 +242,33 @@ const agoraIso = (opts.agora ?? new Date()).toISOString();
 
 /**
  * Transição de status do registro atual da conversa (ou por id).
+ * Quando `chaveAutorizada` vem preenchida, o registro por id só avança se
+ * pertencer a essa conversa — rejeição não altera estado.
  * Lança com o motivo quando a transição é inválida (a rota responde 409).
  */
 export function transicionarRegistroOrcamento(
   chaveOuId: string,
   para: StatusOrcamento,
-  opts: { por: string; motivo?: string; agoraIso: string; correcaoDono?: boolean },
+  opts: {
+    por: string;
+    motivo?: string;
+    agoraIso: string;
+    correcaoDono?: boolean;
+    /** Chave da conversa autorizada no momento da escrita (equipe). */
+    chaveAutorizada?: string;
+  },
   dataDir = DATA_DIR,
 ): Promise<OrcamentoRegistro> {
   return alterarOrcamentos((s) => {
-    const reg =
-      s.registros[chaveOuId] ?? registroAtual(s, chaveOuId);
+    const porId = s.registros[chaveOuId];
+    const reg = porId ?? registroAtual(s, chaveOuId);
     if (!reg) throw new Error('nenhum orçamento registrado nesta conversa');
+    if (opts.chaveAutorizada) {
+      const autorizada = chaveDeOrcamento(opts.chaveAutorizada, dataDir);
+      if (reg.chave !== autorizada) {
+        throw new Error('orçamento não pertence a esta conversa');
+      }
+    }
     s.registros[reg.id] = transicionarStatus(reg, para, opts);
     return s.registros[reg.id] as OrcamentoRegistro;
   }, dataDir).then((s) => {

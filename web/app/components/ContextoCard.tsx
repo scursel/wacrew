@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PainelCliente } from "@/lib/caixa";
 import { EditorEtiquetas } from "./Etiqueta";
 import { useRotas } from "./RotasPainel";
@@ -24,10 +24,13 @@ export function ContextoCard({ dados }: { dados: PainelCliente }) {
   );
 }
 
+type CargaEquipe = "idle" | "carregando" | "pronta" | "erro";
+
 /**
  * Etiquetas do cliente (editáveis): dono usa o dado do painel; a equipe
- * busca na rota dela. Falha ao carregar aparece em vez de abrir vazio
- * (salvar por cima de uma lista que não carregou apagaria as etiquetas).
+ * busca na rota dela. A carga da equipe fica separada das props iniciais do
+ * dono — re-render (ex.: expandir Mídia) não zera a lista já lida. Edição
+ * só após leitura válida; falha de carga aparece em vez de abrir vazio.
  */
 export function EtiquetasDoCliente({
   slug,
@@ -42,37 +45,58 @@ export function EtiquetasDoCliente({
 }) {
   const rotas = useRotas();
   const atendimento = rotas.modo === "atendimento";
-  const [etiquetas, setEtiquetas] = useState<string[]>(etiquetasIniciais);
-  const [conhecidas, setConhecidas] = useState<string[]>(conhecidasIniciais);
+  const [etiquetasDono, setEtiquetasDono] = useState<string[]>(etiquetasIniciais);
+  const [conhecidasDono, setConhecidasDono] = useState<string[]>(conhecidasIniciais);
+  const [etiquetasEquipe, setEtiquetasEquipe] = useState<string[]>([]);
+  const [conhecidasEquipe, setConhecidasEquipe] = useState<string[]>([]);
+  const [cargaEquipe, setCargaEquipe] = useState<CargaEquipe>("idle");
   const [editando, setEditando] = useState(false);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const slugCargaRef = useRef(slug);
+
+  // Dono: props do painel. Equipe: não misturar com o estado carregado.
+  useEffect(() => {
+    if (atendimento) return;
+    setEtiquetasDono(etiquetasIniciais);
+    setConhecidasDono(conhecidasIniciais);
+  }, [atendimento, slug, etiquetasIniciais, conhecidasIniciais]);
 
   useEffect(() => {
-    setEtiquetas(etiquetasIniciais);
-    setConhecidas(conhecidasIniciais);
-  }, [slug, etiquetasIniciais, conhecidasIniciais]);
-
-  useEffect(() => {
-    if (!atendimento) return;
+    if (!atendimento) {
+      setCargaEquipe("idle");
+      setErroCarga(null);
+      return;
+    }
     let alive = true;
+    slugCargaRef.current = slug;
+    setCargaEquipe("carregando");
+    setErroCarga(null);
+    setEditando(false);
     fetch(`/api/atendimento/etiquetas?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
       .then(async (r) => {
         if (!r.ok) throw new Error("etiquetas indisponíveis");
         return (await r.json()) as { etiquetas?: string[]; conhecidas?: string[] };
       })
       .then((res) => {
-        if (!alive) return;
+        if (!alive || slugCargaRef.current !== slug) return;
         setErroCarga(null);
-        if (Array.isArray(res.etiquetas)) setEtiquetas(res.etiquetas);
-        if (Array.isArray(res.conhecidas)) setConhecidas(res.conhecidas);
+        setEtiquetasEquipe(Array.isArray(res.etiquetas) ? res.etiquetas : []);
+        setConhecidasEquipe(Array.isArray(res.conhecidas) ? res.conhecidas : []);
+        setCargaEquipe("pronta");
       })
       .catch(() => {
-        if (alive) setErroCarga("Não foi possível carregar as etiquetas deste cliente.");
+        if (!alive || slugCargaRef.current !== slug) return;
+        setErroCarga("Não foi possível carregar as etiquetas deste cliente.");
+        setCargaEquipe("erro");
       });
     return () => {
       alive = false;
     };
   }, [atendimento, slug]);
+
+  const etiquetas = atendimento ? etiquetasEquipe : etiquetasDono;
+  const conhecidas = atendimento ? conhecidasEquipe : conhecidasDono;
+  const podeEditar = !atendimento || cargaEquipe === "pronta";
 
   return (
     <div className="relative flex flex-wrap items-center gap-1">
@@ -81,26 +105,31 @@ export function EtiquetasDoCliente({
           {erroCarga}
         </p>
       )}
+      {atendimento && cargaEquipe === "carregando" && (
+        <p className="w-full text-[12px] text-fg-faint">Carregando etiquetas…</p>
+      )}
       {etiquetas.map((e) => (
         <Etiqueta key={e} nome={e} />
       ))}
       <button
         type="button"
-        onClick={() => setEditando((v) => !v)}
+        onClick={() => podeEditar && setEditando((v) => !v)}
         aria-expanded={editando}
-        className="inline-flex h-[22px] items-center gap-1 rounded-full border border-dashed border-line-2 px-2 text-[12px] text-fg-faint transition-colors hover:border-fg-mute hover:text-fg max-[860px]:h-10 max-[860px]:px-3"
+        disabled={!podeEditar}
+        className="inline-flex h-[22px] items-center gap-1 rounded-full border border-dashed border-line-2 px-2 text-[12px] text-fg-faint transition-colors hover:border-fg-mute hover:text-fg max-[860px]:h-10 max-[860px]:px-3 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <Icone nome="plus" tamanho={12} />
         {etiquetas.length === 0 ? "Etiqueta" : <span className="sr-only">Editar etiquetas</span>}
       </button>
-      {editando && (
+      {editando && podeEditar && (
         <EditorEtiquetas
           slug={slug}
           atuais={etiquetas}
           conhecidas={conhecidas}
           modoAtendimento={atendimento}
           onSalvo={(lista) => {
-            setEtiquetas(lista);
+            if (atendimento) setEtiquetasEquipe(lista);
+            else setEtiquetasDono(lista);
             onEtiquetas?.();
           }}
           onFechar={() => setEditando(false)}

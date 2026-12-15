@@ -7,13 +7,14 @@ import {
   textoCsat,
 } from '../csat';
 import { slugsIrmaosDeDm } from '../dm-irmaos';
-import { criarJob, listarJobs } from '../jobs';
-import { linhaDeChave } from '../linhas';
+import { criarJob, listarJobsDaLinhaEstrito } from '../jobs';
+import { chaveDe, idDaLinhaPadrao, separarChave, slugDeChave } from '../linhas';
 import { lerOrcamentos } from '../orcamentos';
 import { statusEfetivo } from '../orcamento-status';
+import { registroDeLinhas } from '../paths';
 import { readTriage } from '../triage';
 import { lerConfigDono } from './departamentos';
-import { contatosDeIdentidade } from './identidade';
+import { contatosDeIdentidadeDaLinha } from './identidade';
 
 /**
  * Gatilho do CSAT na resolução (F7): depois de um "resolver" que de fato
@@ -23,6 +24,10 @@ import { contatosDeIdentidade } from './identidade';
  * avaliação já pendente. Modo confirmar nasce `aguardando_aprovacao` (nada sai
  * sozinho); autônomo nasce `agendada`. Qualquer falha vira `false` silencioso:
  * a pesquisa nunca derruba o encerramento do atendimento.
+ *
+ * Isolamento multi-linha: contatos, chaves de triage/CRM/jobs e autonomia
+ * ficam na própria linha (`registroDeLinhas` + `contatosDeIdentidadeDaLinha`).
+ * Consentimento e janela de 30 dias continuam globais por telefone.
  */
 export interface EntradaCsatPosResolver {
   slug: string;
@@ -44,17 +49,38 @@ function maiorIso(mapa: Record<string, string>, chaves: readonly string[]): stri
   return melhor;
 }
 
-/** Orçamento enviado ainda pendente nesta conversa? (registro da F4 ou marcação manual.) */
 async function orcamentoPendente(chaves: readonly string[]): Promise<boolean> {
   const store = await lerOrcamentos().catch(() => null);
   if (!store) return false;
-  for (const reg of Object.values(store.registros ?? {})) {
-    if (chaves.includes(reg.chave) && statusEfetivo(reg, false) === 'enviado') return true;
-  }
+  const regs = Object.values(store.registros ?? {}).filter((r) => chaves.includes(r.chave));
+  if (regs.some((reg) => statusEfetivo(reg, false) === 'enviado')) return true;
+
   const marcado = maiorIso(store.manual, chaves);
   if (!marcado) return false;
   const corte = maiorIso(store.removidos, chaves) ?? '';
-  return marcado > corte;
+  if (!(marcado > corte)) return false;
+
+  const decisaoMaisRecente = regs
+    .filter((r) => {
+      const st = statusEfetivo(r, false);
+      return st === 'aprovado' || st === 'recusado' || st === 'sem_retorno';
+    })
+    .map((r) => r.atualizadoEm)
+    .sort()
+    .at(-1);
+  if (decisaoMaisRecente && decisaoMaisRecente >= marcado) return false;
+  if (
+    regs.some((r) => {
+      const st = statusEfetivo(r, false);
+      return (
+        (st === 'aprovado' || st === 'recusado' || st === 'sem_retorno') &&
+        r.criadoEm === marcado
+      );
+    })
+  ) {
+    return false;
+  }
+  return true;
 }
 
 async function veiculoDaConversa(ids: readonly string[]): Promise<string | null> {
@@ -85,47 +111,101 @@ export async function agendarCsatPosResolver(entrada: EntradaCsatPosResolver): P
     const cfg = await lerConfigDono();
     if (!cfg.csatAtivo) return false;
 
-    const contatos = await contatosDeIdentidade().catch(() => null);
+    const registro = registroDeLinhas();
+    const linhaPadrao = idDaLinhaPadrao(registro);
+    const { linha } = separarChave(entrada.chave, registro);
+    const slugLocal = slugDeChave(entrada.slug, registro);
+    const canonicoLocal = slugDeChave(entrada.canonico, registro);
+    const chaveLinha = chaveDe(linha, slugDeChave(entrada.chave, registro), registro);
+    const canonicoLinha = chaveDe(linha, canonicoLocal, registro);
+    const slugLinha = chaveDe(linha, slugLocal, registro);
+
+    const contatos = await contatosDeIdentidadeDaLinha(linha).catch(() => null);
     const telefone =
-      telefoneCanonicoDaDm(entrada.slug, contatos?.phones) ??
-      telefoneCanonicoDaDm(entrada.canonico, contatos?.phones);
+      telefoneCanonicoDaDm(slugLinha, contatos?.phones) ??
+      telefoneCanonicoDaDm(canonicoLinha, contatos?.phones) ??
+      telefoneCanonicoDaDm(slugLocal, contatos?.phones);
     if (!telefone) return false;
 
-    const digitos = /^dm-(\d+)$/.exec(entrada.slug.trim())?.[1] ?? /^dm-(\d+)$/.exec(entrada.canonico.trim())?.[1];
-    const jid = contatos && digitos ? sendableDmJid(contatos, digitos) : digitos ? `${digitos}@s.whatsapp.net` : null;
+    const digitos = /^dm-(\d+)$/.exec(slugLocal)?.[1] ?? /^dm-(\d+)$/.exec(canonicoLocal)?.[1];
+    if (!digitos) return false;
+    const jid = contatos ? sendableDmJid(contatos, digitos) : `${digitos}@s.whatsapp.net`;
     if (!jid) return false;
 
-    const irmaos = contatos ? slugsIrmaosDeDm(entrada.slug, contatos, entrada.existentes) : [entrada.slug];
-    const chaves = [...new Set([entrada.slug, entrada.canonico, entrada.chave, ...irmaos])];
+    // Existentes e irmãos só desta linha (nunca slugs nus da padrão misturados).
+    const existentesDaLinha = new Set<string>();
+    for (const e of entrada.existentes) {
+      const { linha: l, slug: s } = separarChave(e, registro);
+      if (l === linha) {
+        existentesDaLinha.add(s);
+        existentesDaLinha.add(chaveDe(linha, s, registro));
+      } else if (linha === linhaPadrao && !e.includes('--')) {
+        existentesDaLinha.add(s);
+      }
+    }
+    existentesDaLinha.add(slugLocal);
+    existentesDaLinha.add(canonicoLocal);
+    const irmaosLocais = contatos
+      ? slugsIrmaosDeDm(slugLocal, contatos, existentesDaLinha)
+      : [slugLocal];
+    const irmaosChave = irmaosLocais.map((s) => chaveDe(linha, s, registro));
+
+    // Chaves de permissão/triage/orçamento: só compostas (ou slug se for a padrão).
+    const chavesDaLinha = [
+      ...new Set([
+        chaveLinha,
+        canonicoLinha,
+        slugLinha,
+        entrada.chave,
+        entrada.canonico,
+        ...(linha === linhaPadrao ? [slugLocal, canonicoLocal, ...irmaosLocais] : []),
+        ...irmaosChave,
+      ]),
+    ];
 
     const triage = await readTriage().catch(() => null);
     const agoraMs = Date.now();
-    const snoozed = triage ? maiorIso(triage.snoozedUntil, chaves) : undefined;
+    const snoozed = triage ? maiorIso(triage.snoozedUntil, chavesDaLinha) : undefined;
     if (snoozed && Date.parse(snoozed) > agoraMs) return false;
 
-    if (await orcamentoPendente(chaves)) return false;
+    if (await orcamentoPendente(chavesDaLinha)) return false;
 
+    // Consentimento / janela de 30 dias: global por telefone.
     const envios = await lerEnviosCsat();
     if (!devePerguntarCsat(envios, telefone, agoraMs)) return false;
 
-    const pendentes = await listarJobs().catch(() => []);
+    let pendentes: Awaited<ReturnType<typeof listarJobsDaLinhaEstrito>> = [];
+    try {
+      pendentes = await listarJobsDaLinhaEstrito(linha);
+    } catch {
+      return false;
+    }
     const jaPendente = pendentes.some(
       (j) =>
         j.tipo === 'csat' &&
         (j.estado === 'aguardando_aprovacao' || j.estado === 'agendada' || j.estado === 'enviando') &&
-        (j.slug === entrada.slug || j.chave === entrada.chave || j.payload?.telefoneCanonico === telefone),
+        (j.chave === chaveLinha ||
+          j.chave === entrada.chave ||
+          j.chave === canonicoLinha ||
+          (j.payload?.linha === linha && j.payload?.telefoneCanonico === telefone)),
     );
     if (jaPendente) return false;
 
-    const autonomo = Boolean(
-      triage && (triage.autonomo[entrada.slug] || triage.autonomo[entrada.canonico] || triage.autonomo[entrada.chave]),
-    );
-    const veiculo = await veiculoDaConversa([entrada.canonico, entrada.slug]);
+    // Autonomia só nas chaves desta linha — nunca slugLocal sozinho em linha extra.
+    const autonomo = Boolean(triage && chavesDaLinha.some((c) => triage.autonomo[c]));
+    const veiculo = await veiculoDaConversa([
+      chaveLinha,
+      canonicoLinha,
+      slugLinha,
+      ...irmaosChave,
+      ...(linha === linhaPadrao ? [slugLocal, canonicoLocal] : []),
+    ]);
 
     await criarJob({
       tipo: 'csat',
-      chave: entrada.chave,
-      slug: entrada.slug,
+      chave: chaveLinha,
+      slug: slugLocal,
+      linha,
       jid,
       texto: textoCsat(veiculo),
       executarEm: new Date(agoraMs).toISOString(),
@@ -135,7 +215,7 @@ export async function agendarCsatPosResolver(entrada: EntradaCsatPosResolver): P
         telefoneCanonico: telefone,
         agente: entrada.agente,
         ...(entrada.departamentoId ? { departamentoId: entrada.departamentoId } : {}),
-        linha: linhaDeChave(entrada.chave),
+        linha,
       },
     });
     return true;

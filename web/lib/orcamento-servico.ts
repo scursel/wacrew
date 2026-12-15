@@ -1,9 +1,18 @@
-import { buildContacts } from "./contacts";
 import { listGroups, readGroupRecords } from "./data";
 import { fundirMensagens, slugsIrmaosDeDm } from "./dm-irmaos";
 import { lerExpedienteWeb } from "./expediente-web";
 import { somarMinutosUteis } from "./expediente-comum";
-import { aprovarJob, criarJob, dispensarJob, listarJobs, type JobPainel } from "./jobs";
+import { contatosDeIdentidadeDaLinha } from "./equipe/identidade";
+import {
+  aprovarJob,
+  criarJob,
+  dispensarJob,
+  listarJobs,
+  listarJobsDaLinhaEstrito,
+  type JobPainel,
+} from "./jobs";
+import { chaveDe, linhaDeChave, normalizarChave, separarChave, slugDeChave } from "./linhas";
+import { registroDeLinhas } from "./paths";
 import {
   alterarOrcamentos,
   criarRegistroOrcamento,
@@ -17,6 +26,7 @@ import {
 import {
   estadoInicialFollowup,
   reconciliarSemRetorno,
+  type ItemOrcamento,
   type OrcamentoRegistro,
   type StatusOrcamento,
 } from "./orcamento-status";
@@ -33,6 +43,15 @@ import { readTriage } from "./triage";
 const MIN24H_UTEIS = 1440;
 const MIN48H_UTEIS = 2880;
 
+/** Estados que contam a etapa como já tratada (não recriar na retomada). */
+const ETAPA_JA_TRATADA = new Set([
+  "aguardando_aprovacao",
+  "agendada",
+  "enviando",
+  "enviada",
+  "cancelada",
+]);
+
 export interface ResumoOrcamentoCompleto extends ResumoOrcamentos {
   registro: OrcamentoRegistro | null;
   /** Detecção textual/manual sem registro estruturado (vira rascunho a confirmar). */
@@ -47,11 +66,64 @@ interface MensagensDoChat {
   irmaos: string[];
 }
 
-async function mensagensDoChat(slug: string): Promise<MensagensDoChat> {
-  const [contatos, grupos] = await Promise.all([buildContacts(), listGroups()]);
-  const irmaos = slugsIrmaosDeDm(slug, contatos, new Set(grupos.map((g) => g.slug)));
+function registroLinhasOuUndefined() {
+  try {
+    return registroDeLinhas();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Resolve mensagens na linha da chave (slug local + irmãos recompostos). */
+async function mensagensDoChat(chaveOuSlug: string): Promise<MensagensDoChat> {
+  const registro = registroLinhasOuUndefined();
+  const { linha, slug: slugLocal } = separarChave(chaveOuSlug, registro);
+  const [contatos, grupos] = await Promise.all([
+    contatosDeIdentidadeDaLinha(linha),
+    listGroups(),
+  ]);
+  // Só conversas desta linha, sempre em slug local (nunca misturar chave composta).
+  const existentes = new Set<string>();
+  for (const g of grupos) {
+    const chaveGrupo = g.chave ?? g.slug;
+    const { linha: linhaG, slug: slugG } = separarChave(chaveGrupo, registro);
+    if ((g.linha ?? linhaG) !== linha) continue;
+    existentes.add(slugG);
+  }
+  const irmaosLocais = slugsIrmaosDeDm(slugLocal, contatos, existentes);
+  const irmaos = irmaosLocais.map((s) => chaveDe(linha, s, registro));
   const listas = await Promise.all(irmaos.map((s) => readGroupRecords(s)));
   return { irmaos, mensagens: listas.length > 1 ? fundirMensagens(listas) : (listas[0] ?? []) };
+}
+
+/** Mesmos itens/valor/veículo → mesma requisição (retomada parcial não duplica). */
+function mesmoConteudoPedido(
+  reg: OrcamentoRegistro,
+  opts: {
+    itens?: ItemOrcamento[];
+    totalCentavos?: number;
+    veiculoId?: string;
+  },
+): boolean {
+  if (opts.veiculoId !== undefined && opts.veiculoId !== reg.veiculoId) return false;
+  if (opts.totalCentavos !== undefined && opts.totalCentavos !== reg.totalCentavos) return false;
+  if (opts.itens !== undefined) {
+    const a = opts.itens;
+    const b = reg.itens ?? [];
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const x = a[i]!;
+      const y = b[i]!;
+      if (
+        x.descricao !== y.descricao ||
+        x.qtd !== y.qtd ||
+        x.valorCentavos !== y.valorCentavos
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function jobsDoRegistro(jobs: JobPainel[], registroId: string): JobPainel[] {
@@ -105,53 +177,117 @@ export async function registrarOrcamentoEnviado(opts: {
   agora?: Date;
 }): Promise<{ registro: OrcamentoRegistro; followups: JobPainel[] }> {
   const agora = opts.agora ?? new Date();
-  const registro = await criarRegistroOrcamento(opts.slug, {
-    por: opts.por,
-    agora,
-    itens: opts.itens,
-    totalCentavos: opts.totalCentavos,
-    veiculoId: opts.veiculoId,
-  });
-  const { mensagens } = await mensagensDoChat(opts.slug);
+  const registroLinhas = registroLinhasOuUndefined();
+  const chave = normalizarChave(opts.slug, registroLinhas);
+  const slugLocal = slugDeChave(chave, registroLinhas);
+  const linha = linhaDeChave(chave, registroLinhas);
+
+  // Destino (jid) antes de gravar: falha de conversa vazia não deixa registro órfão.
+  const { mensagens } = await mensagensDoChat(chave);
   const jid = (mensagens.find((m) => m.groupJid)?.groupJid ?? "") as string;
   if (!jid) throw new Error("conversa sem mensagens para resolver o destino do follow-up");
+
+  const storeAntes = await lerOrcamentos();
+  const ativo = registroAtual(storeAntes, chave);
+  // Retomada só em falha parcial (faltam h24/h48). Registro completo → novo.
+  // Mesma requisição (mesmos itens/valor/veículo) no parcial não duplica.
+  const falhaParcial =
+    Boolean(ativo) &&
+    ativo!.status === "enviado" &&
+    (!ativo!.followups?.h24Em || !ativo!.followups?.h48Em);
+  const reusando = falhaParcial && mesmoConteudoPedido(ativo!, opts) ? ativo : null;
+
+  // Leitura estrita ANTES de criar registro/jobs: falha não finge sucesso nem órfão.
+  let jobsLinha: JobPainel[];
+  try {
+    jobsLinha = await listarJobsDaLinhaEstrito(linha);
+  } catch (err) {
+    const motivo = err instanceof Error ? err.message : "coletor indisponível";
+    throw new Error(`não foi possível listar lembretes do orçamento: ${motivo}`);
+  }
+
+  const registro =
+    reusando ??
+    (await criarRegistroOrcamento(chave, {
+      por: opts.por,
+      agora,
+      itens: opts.itens,
+      totalCentavos: opts.totalCentavos,
+      veiculoId: opts.veiculoId,
+    }));
 
   const [cfg, triage, store] = await Promise.all([
     lerExpedienteWeb(),
     readTriage(),
     lerOrcamentos(),
   ]);
-const autonomo = triage.autonomo?.[opts.slug] === true;
+  // Autonomia só pela chave completa desta linha — nunca slugLocal solto
+  // (evita herdar triage.autonomo da linha padrão).
+  const autonomo = triage.autonomo?.[chave] === true;
   const estado = estadoInicialFollowup(autonomo);
   const texto = textoFollowup(store.config, opts.veiculoNome);
-  const h24 = somarMinutosUteis(agora, MIN24H_UTEIS, cfg);
-  const h48 = somarMinutosUteis(agora, MIN48H_UTEIS, cfg);
-  const followups: JobPainel[] = [];
-  for (const [etapa, vencimento] of [
-    ["h24", h24],
-    ["h48", h48],
+  // Vencimentos faltantes a partir de criadoEm do registro (não do horário da tentativa).
+  const baseTempo = new Date(registro.criadoEm);
+  const h24Calc = somarMinutosUteis(baseTempo, MIN24H_UTEIS, cfg);
+  const h48Calc = somarMinutosUteis(baseTempo, MIN48H_UTEIS, cfg);
+
+  const todosJobs = jobsDoRegistro(jobsLinha, registro.id).filter(
+    (j) => j.tipo === "followup-orcamento",
+  );
+
+  const etapasFeitas = new Set(
+    todosJobs
+      .filter((j) => ETAPA_JA_TRATADA.has(j.estado))
+      .map((j) => (typeof j.payload?.etapa === "string" ? j.payload.etapa : ""))
+      .filter(Boolean),
+  );
+  const ativos = todosJobs.filter((j) =>
+    j.estado === "aguardando_aprovacao" ||
+    j.estado === "agendada" ||
+    j.estado === "enviando" ||
+    j.estado === "enviada",
+  );
+  const followups: JobPainel[] = [...ativos];
+
+  for (const [etapa, vencimentoCalc] of [
+    ["h24", h24Calc],
+    ["h48", h48Calc],
   ] as const) {
+    if (etapasFeitas.has(etapa)) continue;
+    // Preserva vencimento original gravado no registro, se houver.
+    const vencimentoIso =
+      (etapa === "h24" ? registro.followups?.h24Em : registro.followups?.h48Em) ??
+      vencimentoCalc.toISOString();
     followups.push(
       await criarJob({
         tipo: "followup-orcamento",
-        chave: opts.slug,
-        slug: opts.slug,
+        chave,
+        slug: slugLocal,
+        linha,
         jid,
         texto,
-        executarEm: vencimento.toISOString(),
+        executarEm: vencimentoIso,
         estado,
-        payload: { registroId: registro.id, etapa },
+        payload: { registroId: registro.id, etapa, linha },
       }),
     );
   }
+  const h24Em =
+    followups.find((j) => j.payload?.etapa === "h24")?.executarEm ??
+    registro.followups?.h24Em ??
+    h24Calc.toISOString();
+  const h48Em =
+    followups.find((j) => j.payload?.etapa === "h48")?.executarEm ??
+    registro.followups?.h48Em ??
+    h48Calc.toISOString();
   await alterarOrcamentos((s) => {
     const r = s.registros[registro.id];
     if (r) {
-      r.followups = { ...r.followups, h24Em: h24.toISOString(), h48Em: h48.toISOString() };
+      r.followups = { ...r.followups, h24Em, h48Em };
       s.registros[registro.id] = r;
     }
   });
-  return { registro: { ...registro, followups: { h24Em: h24.toISOString(), h48Em: h48.toISOString() } }, followups };
+  return { registro: { ...registro, followups: { h24Em, h48Em } }, followups };
 }
 
 export async function cancelarFollowupsDoRegistro(registroId: string): Promise<void> {
@@ -176,6 +312,7 @@ export async function transicionarOrcamento(opts: {
     motivo: opts.motivo,
     agoraIso: new Date().toISOString(),
     correcaoDono: opts.correcaoDono,
+    chaveAutorizada: opts.slug,
   });
   if (opts.para === "aprovado" || opts.para === "recusado") {
     await cancelarFollowupsDoRegistro(reg.id);

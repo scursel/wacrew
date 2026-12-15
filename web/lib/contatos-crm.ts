@@ -225,6 +225,8 @@ export async function salvarVeiculosDoContato(
       ...(existente?.camposCustom ? { camposCustom: existente.camposCustom } : {}),
       ...(veiculosFinais.length > 0 ? { veiculos: veiculosFinais } : {}),
       ...(existente?.bloqueado !== undefined ? { bloqueado: existente.bloqueado } : {}),
+      // SAIR do pós-venda sobrevive a edição/remoção de veículos pela equipe.
+      ...(existente?.posVendaOptOutEm ? { posVendaOptOutEm: existente.posVendaOptOutEm } : {}),
       atualizadoEm: new Date().toISOString(),
     };
     todos[idExistente] = limpo;

@@ -172,4 +172,57 @@ describe("veículos no contato", () => {
     expect(salvo.camposCustom?.obs).toBe("x");
     expect(salvo.veiculos?.[0]?.placaNormalizada).toBe("BRA2E19");
   });
+
+  it("preserva posVendaOptOutEm ao incluir, editar e remover o último veículo", async () => {
+    const optOut = "2026-12-01T12:00:00.000Z";
+    await salvarContatoCrm(
+      {
+        id: "dm-1",
+        nome: "Carlos",
+        telefone: "5511",
+        posVendaOptOutEm: optOut,
+        veiculos: [{ id: "a", placaNormalizada: "ABC1D23", modelo: "Civic", principal: true, atualizadoEm: optOut }],
+      },
+      dir,
+    );
+
+    const comNovo = await salvarVeiculosDoContato(
+      {
+        ids: ["dm-1"],
+        id: "dm-1",
+        veiculos: [
+          { id: "a", placaNormalizada: "ABC1D23", modelo: "Civic", principal: true },
+          { id: "b", placaNormalizada: "XYZ9876", modelo: "Gol", principal: true },
+        ],
+      },
+      dir,
+    );
+    expect(comNovo.posVendaOptOutEm).toBe(optOut);
+    expect(comNovo.veiculos?.filter((v) => v.principal)).toHaveLength(1);
+
+    const editado = await salvarVeiculosDoContato(
+      {
+        ids: ["dm-1"],
+        id: "dm-1",
+        veiculos: (comNovo.veiculos ?? []).map((v) => (v.id === "b" ? { ...v, modelo: "Gol 1.0" } : v)),
+      },
+      dir,
+    );
+    expect(editado.posVendaOptOutEm).toBe(optOut);
+
+    const vazio = await salvarVeiculosDoContato(
+      { ids: ["dm-1"], id: "dm-1", veiculos: [], removerId: "a" },
+      dir,
+    );
+    // removerId filtra a lista atual; remove só "a" e ainda deixa "b".
+    expect(vazio.posVendaOptOutEm).toBe(optOut);
+
+    const semVeiculos = await salvarVeiculosDoContato(
+      { ids: ["dm-1"], id: "dm-1", veiculos: [], removerId: "b" },
+      dir,
+    );
+    expect(semVeiculos.veiculos).toBeUndefined();
+    expect(semVeiculos.posVendaOptOutEm).toBe(optOut);
+    expect((await obterContatoCrm("dm-1", dir))?.posVendaOptOutEm).toBe(optOut);
+  });
 });

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  criarRegistroOrcamento,
   ehOrcamentoPorTexto,
   lerOrcamentos,
   marcarOrcamento,
@@ -10,6 +11,7 @@ import {
   precisaVisao,
   resumirOrcamentos,
   type StoreOrcamentos,
+  transicionarRegistroOrcamento,
 } from './orcamentos';
 
 const msg = (p: Partial<MsgOrcamento>): MsgOrcamento => ({
@@ -127,5 +129,38 @@ describe('marcarOrcamento', () => {
     // E o resumo pela chave composta enxerga a marcação.
     expect(resumirOrcamentos('dm-1', [], s).manual).toBe(false);
     expect(resumirOrcamentos('oficina--dm-1', [], s).manual).toBe(true);
+  });
+});
+
+describe('transicionarRegistroOrcamento com chave autorizada', () => {
+  let dir = '';
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('recusa id de outra conversa sem alterar estado; aceita o da conversa', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'orc-tr-'));
+    const regA = await criarRegistroOrcamento('dm-a', { por: 'ana', agora: new Date('2026-12-01T10:00:00Z') }, dir);
+    const regB = await criarRegistroOrcamento('dm-b', { por: 'ana', agora: new Date('2026-12-01T11:00:00Z') }, dir);
+
+    await expect(
+      transicionarRegistroOrcamento(regB.id, 'aprovado', {
+        por: 'ana',
+        agoraIso: '2026-12-01T12:00:00.000Z',
+        chaveAutorizada: 'dm-a',
+      }, dir),
+    ).rejects.toThrow('não pertence');
+
+    const store = await lerOrcamentos(dir);
+    expect(store.registros[regB.id]?.status).toBe('enviado');
+    expect(store.registros[regA.id]?.status).toBe('enviado');
+
+    const ok = await transicionarRegistroOrcamento(regA.id, 'aprovado', {
+      por: 'ana',
+      agoraIso: '2026-12-01T12:00:00.000Z',
+      chaveAutorizada: 'dm-a',
+    }, dir);
+    expect(ok.status).toBe('aprovado');
+    expect((await lerOrcamentos(dir)).registros[regA.id]?.status).toBe('aprovado');
   });
 });

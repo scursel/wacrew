@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { aprovarJob, dispensarJob, listarJobs } from "@/lib/jobs";
-import { marcarOrcamento } from "@/lib/orcamentos";
+import { lerOrcamentos, marcarOrcamento } from "@/lib/orcamentos";
+import { normalizarChave } from "@/lib/linhas";
 import type { ItemOrcamento, StatusOrcamento } from "@/lib/orcamento-status";
 import {
   registrarOrcamentoEnviado,
@@ -75,8 +76,21 @@ export async function POST(req: Request) {
       if (!jobId) throw new ErroHttp(400, "jobId é obrigatório");
       const jobs = await listarJobs();
       const job = jobs.find((j) => j.id === jobId);
-      if (!job || (job.chave !== chave && job.slug !== chave)) {
+      const chaveNorm = normalizarChave(chave);
+      if (
+        !job ||
+        job.tipo !== "followup-orcamento" ||
+        (job.chave !== chave && job.chave !== chaveNorm && job.slug !== chave && job.slug !== chaveNorm)
+      ) {
         return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
+      }
+      const registroId = typeof job.payload?.registroId === "string" ? job.payload.registroId : "";
+      if (registroId) {
+        const store = await lerOrcamentos();
+        const reg = store.registros[registroId];
+        if (!reg || (reg.chave !== chaveNorm && reg.chave !== chave)) {
+          return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
+        }
       }
       const atualizado = acao === "followup-aprovar" ? await aprovarJob(jobId) : await dispensarJob(jobId);
       return NextResponse.json({ ok: true, job: atualizado, ...(await resumoCompletoOrcamento(chave)) });

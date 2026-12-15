@@ -223,15 +223,18 @@ export function devePerguntarCsat(
 }
 
 /**
- * Telefone canônico do cliente numa DM: os dígitos do slug, resolvendo o LID
- * pelo mapa de telefones do sidecar (`phones`: LID → telefone) quando houver.
- * Grupo ou slug sem dígitos → null (CSAT só nasce em DM).
+ * Telefone canônico do cliente numa DM: os dígitos do slug (aceita chave
+ * composta `linha--dm-…`), resolvendo o LID pelo mapa de telefones do sidecar
+ * (`phones`: LID → telefone) quando houver. Grupo ou slug sem dígitos → null
+ * (CSAT só nasce em DM).
  */
 export function telefoneCanonicoDaDm(
   slug: string,
   phones?: ReadonlyMap<string, string>,
 ): string | null {
-  const m = /^dm-(\d+)$/.exec(slug.trim());
+  const bruto = slug.trim();
+  const local = bruto.includes("--") ? bruto.slice(bruto.indexOf("--") + 2) : bruto;
+  const m = /^dm-(\d+)$/.exec(local);
   if (!m) return null;
   const digitos = m[1]!;
   return phones?.get(digitos) ?? digitos;

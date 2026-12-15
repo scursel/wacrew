@@ -33,8 +33,15 @@ export async function dadosDoPainel(
   // Quem abre a conversa passa os contatos direcionados dela (etapa 2); o resto segue no índice global.
   const contatos = opts.contatos ?? (await contatosDaRequisicao());
   const crm = await lerContatosCrm().catch(() => null);
+  // Preferência pela chave completa e irmãos da mesma linha; slug nu só como
+  // fallback legado quando a chave já é a linha padrão (sem prefixo).
+  const candidatosCrm = [
+    b.slug,
+    ...(b.irmaos ?? []),
+    ...(b.slug.includes("--") ? [] : [slugDeChave(b.slug)]),
+  ];
   const contatoVeiculos = crm
-    ? [b.slug, slugDeChave(b.slug), ...(b.irmaos ?? [])].map((id) => crm[id]).find(Boolean) ?? null
+    ? [...new Set(candidatosCrm)].map((id) => crm[id]).find(Boolean) ?? null
     : null;
   const veiculos = veiculosEfetivos(contatoVeiculos);
   const pessoas = pessoasDaConversa(b.registros, {

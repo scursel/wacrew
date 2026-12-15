@@ -65,7 +65,7 @@ export function InboxItem({
   const lida = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
   const classeLinha = cn(
     "relative grid w-full items-center gap-x-3 gap-y-[3px] border-b border-line px-5 py-3.5 text-left text-[14px] leading-normal text-fg outline-none transition-colors max-[860px]:px-4",
-    selecionavel ? "cursor-pointer grid-cols-[20px_40px_minmax(0,1fr)_auto]" : "grid-cols-[40px_minmax(0,1fr)_auto]",
+    selecionavel ? "cursor-pointer grid-cols-[20px_40px_minmax(0,1fr)]" : "grid-cols-[40px_minmax(0,1fr)]",
     "focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]",
     atual
       ? "bg-selected before:absolute before:inset-y-2.5 before:left-0 before:w-0.5 before:rounded-r-sm before:bg-accent"
@@ -83,17 +83,52 @@ export function InboxItem({
         />
       )}
       <Avatar nome={linha.nome} tipo={linha.tipo} fotoUrl={fotoUrl} tamanho="lg" className="row-span-2" />
-      <span className="flex min-w-0 items-center gap-1.5">
-        <b className={cn("truncate", lida ? "font-medium text-fg-dim" : "font-semibold text-fg")}>{linha.nome}</b>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <b title={linha.nome} className={cn("min-w-0 flex-[1_1_6ch] truncate", lida ? "font-medium text-fg-dim" : "font-semibold text-fg")}>
+          {linha.nome}
+        </b>
+        <span className="ml-auto flex items-center gap-1.5">
+          {linha.ia ? (
+            <EstadoDaIa ia={linha.ia} />
+          ) : linha.esperaDesde ? (
+            <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} />
+          ) : (
+            <>
+              {linha.silenciada && <Icone nome="mute" tamanho={13} className="text-fg-mute" aria-label="Silenciada" />}
+              <span className="font-mono text-[11.5px] tabular-nums text-fg-faint">{quandoCurto(linha.ultimaEm, agoraMs)}</span>
+            </>
+          )}
+        </span>
+      </span>
+      <span className="flex min-w-0 items-center gap-3">
+        <span className="flex-1 truncate text-[13px] text-fg-dim">
+          {linha.previa ? (
+            <>
+              {linha.previa.de && <span className="text-fg-faint">{linha.previa.de}: </span>}
+              {linha.previa.texto}
+            </>
+          ) : (
+            <span className="text-fg-faint">sem mensagens</span>
+          )}
+        </span>
+        <Contador n={linha.naoLidas} destaque={linha.mencao} className="shrink-0" />
+      </span>
+      {/* As etiquetas usam a largura inteira abaixo da prévia, sem disputar espaço com o nome e o horário. */}
+      <span
+        className={cn(
+          "flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] leading-none text-fg-faint empty:hidden",
+          selecionavel ? "col-start-3" : "col-start-2",
+        )}
+      >
         {linha.mencao ? (
           <Badge variant="accent" className="h-5 shrink-0 px-1.5 text-[11.5px]">
             menção
           </Badge>
         ) : (
-          linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="shrink-0" />
+          linha.etiqueta && <Etiqueta nome={linha.etiqueta} tamanho="sm" className="max-w-full overflow-hidden" />
         )}
         {mostrarLinha && linha.linha && (
-          <SeloLinha rotulo={linha.linhaRotulo ?? linha.linha} cor={linha.linhaCor} />
+          <SeloLinha rotulo={linha.linhaRotulo ?? linha.linha} cor={linha.linhaCor} className="max-w-full overflow-hidden whitespace-nowrap" />
         )}
         {linha.placaPrincipal && (
           <span
@@ -103,7 +138,7 @@ export function InboxItem({
             {linha.placaPrincipal}
           </span>
         )}
-{linha.osEtapa && (
+        {linha.osEtapa && (
           <span
             title={linha.osAtrasada ? "Previsão do serviço vencida" : "Etapa atual do serviço"}
             className={cn(
@@ -138,55 +173,22 @@ export function InboxItem({
             espera seu OK
           </span>
         )}
-      </span>
-      <span className="flex items-center justify-self-end gap-1.5">
-        {linha.ia ? (
-          <EstadoDaIa ia={linha.ia} />
-        ) : linha.esperaDesde ? (
-          <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} />
-        ) : (
-          <>
-            {linha.silenciada && <Icone nome="mute" tamanho={13} className="text-fg-mute" aria-label="Silenciada" />}
-            <span className="font-mono text-[11.5px] tabular-nums text-fg-faint">{quandoCurto(linha.ultimaEm, agoraMs)}</span>
-          </>
+        {linha.departamentoNome && (
+          <span
+            title={linha.departamentoSugerido ? "Departamento sugerido pela IA; confirme ou troque" : "Departamento da conversa"}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] border border-line-2 px-1.5 py-[3px] text-fg-dim"
+          >
+            <span className="truncate">{linha.departamentoNome}</span>
+            {linha.departamentoSugerido && <span className="whitespace-nowrap text-id-ia">sugerido pela IA</span>}
+          </span>
+        )}
+        {linha.responsavelNome && (
+          <span title="Responsável pela conversa" className="inline-flex min-w-0 items-center gap-1">
+            <Icone nome="user" tamanho={12} />
+            <span className="truncate">{linha.responsavelNome}</span>
+          </span>
         )}
       </span>
-      <span className={cn("truncate text-[13px] text-fg-dim", selecionavel ? "col-start-3" : "col-start-2")}>
-        {linha.previa ? (
-          <>
-            {linha.previa.de && <span className="text-fg-faint">{linha.previa.de}: </span>}
-            {linha.previa.texto}
-          </>
-        ) : (
-          <span className="text-fg-faint">sem mensagens</span>
-        )}
-      </span>
-      <Contador n={linha.naoLidas} destaque={linha.mencao} className={cn("justify-self-end", selecionavel ? "col-start-4" : "col-start-3")} />
-      {(linha.departamentoNome || linha.responsavelNome) && (
-        // Depois do contador de propósito: na grade, o contador continua na linha da prévia e os chips descem uma linha.
-        <span
-          className={cn(
-            "flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] leading-none text-fg-faint",
-            selecionavel ? "col-start-3 col-end-5" : "col-start-2 col-end-4",
-          )}
-        >
-          {linha.departamentoNome && (
-            <span
-              title={linha.departamentoSugerido ? "Departamento sugerido pela IA; confirme ou troque" : "Departamento da conversa"}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-[5px] border border-line-2 px-1.5 py-[3px] text-fg-dim"
-            >
-              <span className="truncate">{linha.departamentoNome}</span>
-              {linha.departamentoSugerido && <span className="whitespace-nowrap text-id-ia">sugerido pela IA</span>}
-            </span>
-          )}
-          {linha.responsavelNome && (
-            <span title="Responsável pela conversa" className="inline-flex min-w-0 items-center gap-1">
-              <Icone nome="user" tamanho={12} />
-              <span className="truncate">{linha.responsavelNome}</span>
-            </span>
-          )}
-        </span>
-      )}
     </>
   );
 

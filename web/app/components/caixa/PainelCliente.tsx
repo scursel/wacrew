@@ -173,6 +173,11 @@ export function PainelCliente({
     }
   }
   const [qtdResumos, setQtdResumos] = useState<number | null>(null);
+  // Consumo do pedido de resumo no PAI: só com painel visível, uma vez por
+  // incremento — inclusive o primeiro clique feito com o painel oculto.
+  // Reabrir sem pedido novo não dispara de novo.
+  const pedidoResumoConsumidoRef = useRef(0);
+  const [gatilhoResumo, setGatilhoResumo] = useState(0);
   // Painel fechado não busca nada: as seções (e as notas) só montam quando ele abre (etapa 3).
   const visivel = aberto || sobreposto;
   const notas = useNotas(dados.slug, dono !== null && visivel);
@@ -204,6 +209,25 @@ export function PainelCliente({
     setAbertas((a) => ({ ...a, resumo: true }));
     requestAnimationFrame(() => ref.current?.querySelector('[data-secao="resumo"]')?.scrollIntoView({ block: "start", behavior: "smooth" }));
   }, [pedidoResumo]);
+
+  useEffect(() => {
+    pedidoResumoConsumidoRef.current = 0;
+    setGatilhoResumo(0);
+  }, [dados.slug]);
+
+  useEffect(() => {
+    if (!visivel) {
+      // Zera o gatilho já consumido ao fechar: remount do filho não re-dispara
+      // com ref zerado e gatilhoResumo ainda em 1.
+      setGatilhoResumo(0);
+      return;
+    }
+    if (!dono) return;
+    if (pedidoResumo <= pedidoResumoConsumidoRef.current) return;
+    // Primeiro pedido simultâneo à abertura: consome e dispara uma vez.
+    pedidoResumoConsumidoRef.current = pedidoResumo;
+    setGatilhoResumo(pedidoResumo);
+  }, [visivel, dono, pedidoResumo]);
 
   // Por cima da conversa: Esc e clique fora fecham.
   useEffect(() => {
@@ -302,7 +326,7 @@ export function PainelCliente({
       </Secao>
 
       <Secao id="servico" titulo="Serviço atual" aberta={abertas.servico} onAlternar={alternar}>
-        <SecaoOS slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} veiculos={dados.veiculos} />
+        <SecaoOS key={dados.slug} slug={dados.slug} dono={Boolean(dono)} onDraft={onDraft} onSalvo={onSalvo} veiculos={dados.veiculos} />
       </Secao>
 
       <Secao id="orcamento" titulo="Orçamento" aberta={abertas.orcamento} onAlternar={alternar}>
@@ -397,8 +421,9 @@ export function PainelCliente({
           fim={qtdResumos !== null && qtdResumos > 0 ? <span className="font-mono tabular-nums">{qtdResumos}</span> : undefined}
           aberta={abertas.resumo}
           onAlternar={alternar}
+          manterMontado
         >
-          <ResumoConversa slug={dados.slug} gatilhoGerar={pedidoResumo} onQuantidade={setQtdResumos} />
+          <ResumoConversa slug={dados.slug} gatilhoGerar={gatilhoResumo} onQuantidade={setQtdResumos} />
         </Secao>
       )}
 
@@ -781,10 +806,15 @@ function SecaoVeiculos({
     try {
       const base = editando === "novo" || editando === null ? null : (veiculos[editando] ?? null);
       const atualizado = veiculoDeForm(form, base);
-      const lista =
+      const listaBruta =
         editando === "novo" || editando === null
           ? [...veiculos, atualizado]
           : veiculos.map((v, i) => (i === editando ? atualizado : v));
+      // Um principal só: se o salvo é principal, os demais perdem a marca (sanitizarVeiculos
+      // no servidor preserva o primeiro marcado — aqui o usuário escolheu este).
+      const lista = atualizado.principal
+        ? listaBruta.map((v) => ({ ...v, principal: v.id === atualizado.id }))
+        : listaBruta;
       if (await salvarLista(lista)) setEditando(null);
     } finally {
       setSalvando(false);
@@ -993,6 +1023,8 @@ function SecaoVeiculos({
   );
 }
 
+type CargaFicha = "carregando" | "pronta" | "erro";
+
 function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const [editando, setEditando] = useState(false);
   const [contato, setContato] = useState<ContatoCrm | null>(null);
@@ -1001,10 +1033,17 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const [notas, setNotas] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [carga, setCarga] = useState<CargaFicha>("carregando");
+  const [tentativa, setTentativa] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    lerJsonCompartilhado<{ contato?: ContatoCrm | null }>(`/api/contatos-crm?id=${encodeURIComponent(slug)}`)
+    setCarga("carregando");
+    setEditando(false);
+    setErro(null);
+    lerJsonCompartilhado<{ contato?: ContatoCrm | null }>(`/api/contatos-crm?id=${encodeURIComponent(slug)}`, {
+      forcar: tentativa > 0,
+    })
       .then((d) => {
         if (!d) throw new Error("ficha indisponível");
         return d;
@@ -1012,24 +1051,36 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
       .then((d) => {
         if (!alive) return;
         setErro(null);
-        if (!d?.contato) return;
-        setContato(d.contato);
-        setEmail(d.contato.email ?? "");
-        setEmpresa(d.contato.empresa ?? "");
-        setNotas(d.contato.notas ?? "");
+        setCarga("pronta");
+        // null = ausência confirmada (cadastro novo); objeto = ficha existente.
+        setContato(d.contato ?? null);
+        setEmail(d.contato?.email ?? "");
+        setEmpresa(d.contato?.empresa ?? "");
+        setNotas(d.contato?.notas ?? "");
       })
       .catch(() => {
         // Sem o aviso, o formulário abriria vazio e "Salvar" apagaria a ficha existente.
-        if (alive) setErro("Não foi possível carregar a ficha deste cliente.");
+        if (alive) {
+          setErro("Não foi possível carregar a ficha deste cliente.");
+          setCarga("erro");
+        }
       });
     return () => {
       alive = false;
     };
-  }, [slug]);
+  }, [slug, tentativa]);
+
+  function restaurarCampos() {
+    setEmail(contato?.email ?? "");
+    setEmpresa(contato?.empresa ?? "");
+    setNotas(contato?.notas ?? "");
+    setErro(null);
+    setEditando(false);
+  }
 
   async function salvar(e: React.FormEvent) {
     e.preventDefault();
-    if (salvando) return;
+    if (salvando || carga !== "pronta") return;
     setSalvando(true);
     setErro(null);
     try {
@@ -1049,6 +1100,9 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
       if (res.ok && d.contato) {
         invalidarLeituras("/api/contatos-crm");
         setContato(d.contato);
+        setEmail(d.contato.email ?? "");
+        setEmpresa(d.contato.empresa ?? "");
+        setNotas(d.contato.notas ?? "");
         setEditando(false);
       } else {
         setErro(d.error ?? "Não foi possível salvar a ficha. Tente de novo.");
@@ -1058,6 +1112,23 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
     } finally {
       setSalvando(false);
     }
+  }
+
+  if (carga === "carregando") {
+    return <p className="text-[12.5px] text-fg-faint">Carregando ficha…</p>;
+  }
+
+  if (carga === "erro") {
+    return (
+      <div>
+        <p role="alert" className="mb-2 text-[12.5px] text-danger">
+          {erro ?? "Não foi possível carregar a ficha deste cliente."}
+        </p>
+        <Button variant="subtle" size="sm" onClick={() => setTentativa((t) => t + 1)}>
+          Tentar de novo
+        </Button>
+      </div>
+    );
   }
 
   if (editando) {
@@ -1078,10 +1149,10 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
           </p>
         )}
         <div className="flex justify-end gap-1.5">
-          <Button type="button" size="sm" variant="ghost" onClick={() => setEditando(false)}>
+          <Button type="button" size="sm" variant="ghost" onClick={restaurarCampos}>
             Cancelar
           </Button>
-          <Button type="submit" size="sm" loading={salvando}>
+          <Button type="submit" size="sm" loading={salvando} disabled={carga !== "pronta"}>
             Salvar
           </Button>
         </div>
@@ -1092,11 +1163,6 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
   const temDados = Boolean(contato?.email || contato?.empresa || contato?.notas);
   return (
     <div>
-      {erro && (
-        <p role="alert" className="mb-2 text-[12.5px] text-danger">
-          {erro}
-        </p>
-      )}
       {temDados ? (
         <Pares
           itens={[

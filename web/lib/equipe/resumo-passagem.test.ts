@@ -8,6 +8,7 @@ import {
   resumoRoundRobin,
   textoNotaDelegacao,
   textoNotificacaoDelegacao,
+  ultimaPassagemComTexto,
   ultimaPerguntaSemResposta,
 } from './resumo-passagem';
 
@@ -18,6 +19,26 @@ describe('passagemVisivelPara', () => {
     expect(passagemVisivelPara({ para: '@dono' }, '@dono')).toBe(true);
     expect(passagemVisivelPara({ para: null }, 'ana')).toBe(true);
     expect(passagemVisivelPara({ para: 'bia' }, undefined)).toBe(true);
+  });
+});
+
+describe('ultimaPassagemComTexto', () => {
+  it('usa a última delegação; sem texto some (não reaproveita passagem antiga)', () => {
+    const comTexto = {
+      ts: '2026-12-01T10:00:00.000Z',
+      tipo: 'delegar',
+      para: 'bia',
+      resumo: 'Precisa de pneu',
+    };
+    const semTexto = { ts: '2026-12-02T10:00:00.000Z', tipo: 'delegar', para: 'ana' };
+    expect(ultimaPassagemComTexto([comTexto, semTexto])).toBeNull();
+    expect(ultimaPassagemComTexto([comTexto])?.resumo).toBe('Precisa de pneu');
+    expect(
+      ultimaPassagemComTexto([
+        comTexto,
+        { ts: '2026-12-02T11:00:00.000Z', tipo: 'delegar', para: 'carla', nota: 'Novo destino' },
+      ])?.para,
+    ).toBe('carla');
   });
 });
 

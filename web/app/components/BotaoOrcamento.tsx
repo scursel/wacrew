@@ -133,12 +133,25 @@ export function BotaoOrcamento({
     }
   }
 
-  const marcar = (marcado: boolean) => executar(() => postar({ marcado }));
-  const registrar = () => executar(() => postar({ acao: "registrar" }));
-  const transicionar = (para: StatusOrcamento, motivo?: string) =>
-    executar(() => postar({ acao: "status", para, motivo, registroId: estado?.registro?.id }));
-  const decidirFollowup = (jobId: string, acao: "followup-aprovar" | "followup-dispensar") =>
-    executar(() => postar({ acao, jobId }));
+  const cargaOk = estado !== null && !erroCarga;
+  const acoesBloqueadas = !cargaOk || salvando;
+
+  const marcar = (marcado: boolean) => {
+    if (acoesBloqueadas) return;
+    void executar(() => postar({ marcado }));
+  };
+  const registrar = () => {
+    if (acoesBloqueadas) return;
+    void executar(() => postar({ acao: "registrar" }));
+  };
+  const transicionar = (para: StatusOrcamento, motivo?: string) => {
+    if (acoesBloqueadas) return;
+    void executar(() => postar({ acao: "status", para, motivo, registroId: estado?.registro?.id }));
+  };
+  const decidirFollowup = (jobId: string, acao: "followup-aprovar" | "followup-dispensar") => {
+    if (acoesBloqueadas) return;
+    void executar(() => postar({ acao, jobId }));
+  };
 
   const n = estado?.total ?? 0;
   const reg = estado?.registro ?? null;
@@ -153,7 +166,15 @@ export function BotaoOrcamento({
       );
     }
     return (
-      <Button variant="ghost" size="sm" className="-ml-2.5" loading={salvando} onClick={() => marcar(true)} title="Marcar que este chat recebeu orçamento">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2.5"
+        loading={salvando}
+        disabled={acoesBloqueadas && total === undefined}
+        onClick={() => marcar(true)}
+        title="Marcar que este chat recebeu orçamento"
+      >
         + Orçamento
       </Button>
     );
@@ -194,7 +215,7 @@ export function BotaoOrcamento({
           <span className="text-[12.5px] text-fg">
             Detectamos um orçamento enviado em {diaCurto(estado.ultimo)} — confirmar?
           </span>
-          <Button variant="subtle" size="sm" loading={salvando} onClick={registrar}>
+          <Button variant="subtle" size="sm" loading={salvando} disabled={acoesBloqueadas} onClick={registrar}>
             Confirmar orçamento
           </Button>
         </div>
@@ -216,7 +237,7 @@ export function BotaoOrcamento({
           )}
           {estado?.clienteRespondeuAposEnvio && reg.status === "enviado" && (
             <p className="rounded-control border border-line bg-surface-2 px-3 py-2 text-[12.5px] text-fg">
-              O cliente respondeu depois do envio — os follow-ups foram cancelados. Marcar como aprovado?
+              O cliente respondeu depois do envio. Marcar como aprovado?
             </p>
           )}
           {transicoes.length > 0 && !recusando && (
@@ -229,13 +250,14 @@ export function BotaoOrcamento({
                     variant={p === "aprovado" ? "subtle" : "ghost"}
                     size="sm"
                     loading={salvando}
+                    disabled={acoesBloqueadas}
                     onClick={() => void transicionar(p)}
                   >
                     Marcar {ROTULO_STATUS[p].toLowerCase()}
                   </Button>
                 ))}
               {transicoes.includes("recusado") && (
-                <Button variant="ghost" size="sm" loading={salvando} onClick={() => setRecusando(true)}>
+                <Button variant="ghost" size="sm" loading={salvando} disabled={acoesBloqueadas} onClick={() => setRecusando(true)}>
                   Recusar…
                 </Button>
               )}
@@ -316,11 +338,18 @@ export function BotaoOrcamento({
       {!reg && (
         <div>
           {n > 0 ? (
-            <Button variant="ghost" size="sm" className="-ml-2.5" loading={salvando} onClick={() => marcar(false)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="-ml-2.5"
+              loading={salvando}
+              disabled={acoesBloqueadas}
+              onClick={() => marcar(false)}
+            >
               Desmarcar orçamento
             </Button>
           ) : (
-            <Button variant="subtle" size="sm" loading={salvando} onClick={() => marcar(true)}>
+            <Button variant="subtle" size="sm" loading={salvando} disabled={acoesBloqueadas} onClick={() => marcar(true)}>
               Orçamento enviado
             </Button>
           )}

@@ -42,6 +42,7 @@ export function SecaoOS({
   const [ctx, setCtx] = useState<ContextoOS | null>(null);
   const [etapaSel, setEtapaSel] = useState<EtapaOficina | "">("");
   const [previsao, setPrevisao] = useState("");
+  const [avisoEnviado, setAvisoEnviado] = useState(false);
   const [avisoAberto, setAvisoAberto] = useState(false);
   const [avisoTexto, setAvisoTexto] = useState("");
   const [destinoJid, setDestinoJid] = useState<string | null>(null);
@@ -62,7 +63,7 @@ export function SecaoOS({
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = (await r.json()) as ContextoOS;
       setCtx(j);
-      if (j.destinoJid) setDestinoJid(j.destinoJid);
+      setDestinoJid(j.destinoJid ?? null);
       if (j.estado?.etapa) setEtapaSel(j.estado.etapa);
       if (j.estado?.previsaoEm) {
         const d = new Date(Date.parse(j.estado.previsaoEm) - 3 * 60 * 60 * 1000);
@@ -84,6 +85,7 @@ export function SecaoOS({
 
   async function definirEtapa(etapa: EtapaOficina) {
     setEtapaSel(etapa);
+    setAvisoEnviado(false);
     setSalvando(true);
     setErro("");
     try {
@@ -99,7 +101,8 @@ export function SecaoOS({
       const j = (await r.json()) as ContextoOS & { error?: string };
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setCtx(j);
-      if (j.avisoSugerido) setAvisoTexto(j.avisoSugerido);
+      setDestinoJid(j.destinoJid);
+      setAvisoTexto(j.avisoSugerido ?? "");
       setAvisoAberto(true);
       onSalvo?.();
     } catch (e) {
@@ -112,28 +115,22 @@ export function SecaoOS({
   async function enviarAviso() {
     const texto = avisoTexto.trim();
     if (!texto) return;
+    setAvisoEnviado(false);
     setSalvando(true);
     setErro("");
     try {
-const r = dono
-        ? await fetch("/api/send", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              jid: destinoJid ?? ctx?.destinoJid ?? "",
-              slug,
-              text: texto,
-              humano: true,
-              umBalao: true,
-            }),
-          })
-        : await fetch("/api/atendimento/enviar", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ slug, texto }),
-          });
-      const j = (await r.json().catch(() => ({}))) as { error?: string };
-      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      if (dono && !destinoJid) throw new Error("Não foi possível identificar o destino desta conversa.");
+      // Envio manual do painel. O modo humanizado só confirma a entrada na fila da IA.
+      const r = await fetch(dono ? "/api/send" : "/api/atendimento/enviar", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(dono ? { jid: destinoJid, slug, text: texto, humano: false } : { slug, texto }),
+      });
+      const j = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (r.status !== 200 || j?.ok !== true) {
+        throw new Error(j?.error ?? "Envio não confirmado. Confira a conversa antes de tentar novamente.");
+      }
+      setAvisoEnviado(true);
       setAvisoAberto(false);
       onSalvo?.();
     } catch (e) {
@@ -143,12 +140,13 @@ const r = dono
     }
   }
 
-async function agendar() {
+  async function agendar() {
     const servico = servicoTxt.trim();
     if (!servico || !inicioTxt) {
       setErro("Informe o serviço e a data/hora do agendamento.");
       return;
     }
+    setAvisoEnviado(false);
     setSalvando(true);
     setErro("");
     try {
@@ -169,8 +167,8 @@ async function agendar() {
         error?: string;
       };
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-      if (j.confirmacaoTexto) setAvisoTexto(j.confirmacaoTexto);
-      if (j.destinoJid) setDestinoJid(j.destinoJid);
+      setAvisoTexto(j.confirmacaoTexto ?? "");
+      setDestinoJid(j.destinoJid ?? null);
       setAvisoAberto(true);
       setAgendando(false);
       onSalvo?.();
@@ -257,9 +255,12 @@ async function agendar() {
         <p className="text-[12.5px] text-fg-dim">Toque numa etapa para abrir o serviço deste carro.</p>
       )}
 
-{etapaAtual && (
+      {etapaAtual && (
         <div>
-          <Button variant="subtle" size="sm" loading={salvando} onClick={() => setAvisoAberto((v) => !v)}>
+          <Button variant="subtle" size="sm" loading={salvando} onClick={() => {
+            setAvisoEnviado(false);
+            setAvisoAberto((v) => !v);
+          }}>
             Avisar cliente
           </Button>
         </div>
@@ -306,7 +307,7 @@ async function agendar() {
           )}
           <div className="flex gap-1.5">
             <Button variant="subtle" size="sm" loading={salvando} onClick={() => void agendar()}>
-              Agendar e confirmar ao cliente
+              Agendar e revisar confirmação
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setAgendando(false)}>
               Voltar
@@ -315,7 +316,7 @@ async function agendar() {
         </div>
       )}
 
-      {avisoAberto && (etapaAtual || destinoJid) && (
+      {avisoAberto && (
         <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-2 p-2.5">
           <label className="text-[12px] text-fg-dim" htmlFor={`aviso-os-${slug}`}>
             Aviso ao cliente — edite se precisar
@@ -327,7 +328,7 @@ async function agendar() {
             rows={3}
           />
           <div className="flex flex-wrap gap-1.5">
-            <Button variant="subtle" size="sm" loading={salvando} onClick={() => void enviarAviso()}>
+            <Button variant="subtle" size="sm" loading={salvando} disabled={!avisoTexto.trim()} onClick={() => void enviarAviso()}>
               Enviar agora
             </Button>
             {onDraft && (
@@ -348,6 +349,7 @@ async function agendar() {
           </div>
         </div>
       )}
+      {avisoEnviado && <p role="status" className="text-[12px] text-ok">Aviso enviado.</p>}
       {erro && (
         <p role="alert" className="text-[12px] text-danger">
           {erro}

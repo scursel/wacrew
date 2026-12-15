@@ -11,7 +11,8 @@ export function corDoPonto(nome: string): string {
 
 /**
  * Editor inline: chips atuais + conhecidos (toggle) + campo pra criar nova.
- * Salva via /api/triage e devolve a lista nova pro card atualizar otimista.
+ * Gravações em série (uma por vez); o painel só atualiza após confirmação do
+ * servidor; falha reverte a seleção.
  */
 export function EditorEtiquetas({
   slug,
@@ -31,10 +32,18 @@ export function EditorEtiquetas({
   const [selecao, setSelecao] = useState<string[]>(atuais);
   const [nova, setNova] = useState("");
   const [erro, setErro] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
   const opcoes = [...new Set([...conhecidas, ...selecao])];
   const ref = useRef<HTMLDivElement>(null);
   const fechar = useRef(onFechar);
   fechar.current = onFechar;
+  const filaRef = useRef<Promise<void>>(Promise.resolve());
+  const selecaoRef = useRef(selecao);
+  selecaoRef.current = selecao;
+
+  useEffect(() => {
+    setSelecao(atuais);
+  }, [slug, atuais]);
 
   // Fecha com clique fora do bloco do editor (o pai, que também tem o botão que o abriu: esse
   // botão continua alternando) e com Esc de qualquer lugar. Abrir o editor de outra linha fecha este.
@@ -54,26 +63,31 @@ export function EditorEtiquetas({
     };
   }, []);
 
-  async function salvar(lista: string[]) {
-    const anterior = selecao;
+  function salvar(lista: string[]) {
+    const anterior = selecaoRef.current;
     setSelecao(lista);
-    onSalvo(lista);
     setErro(null);
+    setSalvando(true);
     const url = modoAtendimento ? "/api/atendimento/etiquetas" : "/api/triage";
     const body = modoAtendimento ? { slug, etiquetas: lista } : { action: "etiquetas", slug, value: lista };
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+    filaRef.current = filaRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error("falha ao salvar etiqueta");
+          onSalvo(lista);
+        } catch {
+          setSelecao(anterior);
+          setErro("Não foi possível salvar a etiqueta. Tente de novo.");
+        } finally {
+          setSalvando(false);
+        }
       });
-      if (!res.ok) throw new Error("falha ao salvar etiqueta");
-    } catch {
-      // Falha nunca silenciosa: desfaz o otimista e avisa na hora.
-      setSelecao(anterior);
-      onSalvo(anterior);
-      setErro("Não foi possível salvar a etiqueta. Tente de novo.");
-    }
   }
 
   return (
@@ -91,8 +105,9 @@ export function EditorEtiquetas({
               key={et}
               type="button"
               aria-pressed={ativa}
+              disabled={salvando}
               onClick={() => void salvar(ativa ? selecao.filter((x) => x !== et) : [...selecao, et])}
-              className={`inline-flex items-center rounded-full transition-opacity max-[860px]:min-h-10 ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
+              className={`inline-flex items-center rounded-full transition-opacity max-[860px]:min-h-10 disabled:opacity-50 ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
             >
               <Etiqueta nome={et} tamanho="sm" />
             </button>
@@ -111,7 +126,7 @@ export function EditorEtiquetas({
         onSubmit={(e) => {
           e.preventDefault();
           const nome = nova.trim();
-          if (!nome) return;
+          if (!nome || salvando) return;
           setNova("");
           void salvar([...new Set([...selecao, nome])]);
         }}
@@ -121,11 +136,13 @@ export function EditorEtiquetas({
           value={nova}
           onChange={(e) => setNova(e.target.value)}
           placeholder="Nova etiqueta…"
+          disabled={salvando}
           className="min-h-7 min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-2 py-1 text-xs text-fg max-[860px]:min-h-10"
         />
         <button
           type="submit"
-          className="min-h-7 rounded-control border border-line px-2 py-1 text-xs text-fg-dim hover:text-fg max-[860px]:min-h-10 max-[860px]:min-w-10"
+          disabled={salvando}
+          className="min-h-7 rounded-control border border-line px-2 py-1 text-xs text-fg-dim hover:text-fg max-[860px]:min-h-10 max-[860px]:min-w-10 disabled:opacity-50"
         >
           +
         </button>

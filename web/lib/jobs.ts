@@ -64,12 +64,28 @@ function linhasParaVarredura(): string[] {
 /** Jobs de UMA linha (falha → lista vazia silenciosa, como o padrão de entregas). */
 async function listarJobsDaLinha(linhaId: string, estado?: EstadoJob): Promise<JobPainel[]> {
   try {
-    const q = estado ? `?estado=${encodeURIComponent(estado)}` : "";
-    const data = await chamarJobs<{ jobs?: JobPainel[] }>(linhaId, `/jobs${q}`);
-    return (data.jobs ?? []).map((j) => ({ ...j, linha: j.linha ?? linhaId }));
+    return await listarJobsDaLinhaEstrito(linhaId, estado);
   } catch {
     return [];
   }
+}
+
+/**
+ * Leitura estrita de uma linha: propaga falha de rede/coletor e rejeita corpo
+ * sem array `jobs` (não vira []). Use na retomada de follow-ups —
+ * indisponibilidade não pode virar “zero jobs” e gerar duplicatas. Os demais
+ * leitores continuam em `listarJobs` tolerante.
+ */
+export async function listarJobsDaLinhaEstrito(
+  linhaId: string,
+  estado?: EstadoJob,
+): Promise<JobPainel[]> {
+  const q = estado ? `?estado=${encodeURIComponent(estado)}` : "";
+  const data = await chamarJobs<{ jobs?: unknown }>(linhaId, `/jobs${q}`);
+  if (!data || typeof data !== "object" || !Array.isArray(data.jobs)) {
+    throw new Error("resposta de jobs inválida");
+  }
+  return (data.jobs as JobPainel[]).map((j) => ({ ...j, linha: j.linha ?? linhaId }));
 }
 
 /** Todos os jobs das linhas ativas (funde; uma linha fora do ar some da lista). */

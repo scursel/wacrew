@@ -21,10 +21,15 @@ function dataHoraGeracao(iso: string): string {
   return `${dd}/${mm}/${yyyy} às ${hh}:${min}`;
 }
 
+/** GET atrasado não sobrescreve se houve POST depois do início da leitura. */
+export function cargaHistoricoAindaValida(postsAoIniciar: number, postsAgora: number): boolean {
+  return postsAoIniciar === postsAgora;
+}
+
 /**
  * Histórico de resumos gerados para a conversa, com data e hora de geração.
- * Carrega os já salvos sem chamar a IA; gera um novo quando o operador clica
- * em "Resumir" no compositor ou em "Gerar novo resumo" aqui.
+ * Carrega os já salvos sem chamar a IA; gera um novo quando o pai entrega um
+ * `gatilhoGerar` novo (já consumido no PainelCliente com o painel visível).
  */
 export function ResumoConversa({
   slug,
@@ -32,23 +37,30 @@ export function ResumoConversa({
   onQuantidade,
 }: {
   slug: string;
-  /** Quando incrementa (botão Resumir no menu do compositor), dispara uma nova geração. */
+  /** Contador consumido pelo pai só com painel visível — cada incremento gera uma vez. */
   gatilhoGerar?: number;
   onQuantidade?: (n: number) => void;
 }) {
   const [historico, setHistorico] = useState<Resumo[] | undefined>(undefined);
   const [gerando, setGerando] = useState(false);
   const [erro, setErro] = useState("");
-  const ultimoGatilhoRef = useRef(gatilhoGerar);
+  const ultimoGatilhoRef = useRef(0);
+  const slugRef = useRef(slug);
+  slugRef.current = slug;
+  const historicoRef = useRef(historico);
+  historicoRef.current = historico;
+  const postsDesdeMount = useRef(0);
 
   useEffect(() => {
     let vivo = true;
+    const postsAoIniciar = postsDesdeMount.current;
     setHistorico(undefined);
     setErro("");
     fetch(`/api/resumo-conversa?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { resumo?: Resumo | null; historico?: Resumo[] } | null) => {
         if (!vivo) return;
+        if (!cargaHistoricoAindaValida(postsAoIniciar, postsDesdeMount.current)) return;
         const lista = Array.isArray(j?.historico)
           ? j.historico
           : j?.resumo
@@ -58,25 +70,30 @@ export function ResumoConversa({
         onQuantidade?.(lista.length);
       })
       .catch(() => {
-        if (vivo) {
-          setHistorico([]);
-          onQuantidade?.(0);
-        }
+        if (!vivo) return;
+        if (!cargaHistoricoAindaValida(postsAoIniciar, postsDesdeMount.current)) return;
+        setHistorico([]);
+        onQuantidade?.(0);
       });
     return () => {
       vivo = false;
     };
   }, [slug, onQuantidade]);
 
-  // Um resumo por vez (clique repetido ou gatilho no meio não gasta outra chamada de IA),
-  // e o que estiver em voo é cancelado quando a conversa troca ou a tela sai.
   const emCursoRef = useRef(false);
   const ctrlRef = useRef<AbortController | null>(null);
   useEffect(() => () => ctrlRef.current?.abort(), [slug]);
 
+  useEffect(() => {
+    // Troca de chat: zera o visto local; o pai só reenvia gatilho se houver pedido novo.
+    ultimoGatilhoRef.current = 0;
+    postsDesdeMount.current = 0;
+  }, [slug]);
+
   const gerar = useCallback(async () => {
     if (emCursoRef.current) return;
     emCursoRef.current = true;
+    const slugPedido = slugRef.current;
     const ctrl = new AbortController();
     ctrlRef.current = ctrl;
     setGerando(true);
@@ -85,30 +102,32 @@ export function ResumoConversa({
       const r = await fetch("/api/resumo-conversa", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug }),
+        body: JSON.stringify({ slug: slugPedido }),
         signal: ctrl.signal,
       });
       const j = (await r.json()) as { resumo?: Resumo; historico?: Resumo[]; error?: string };
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || slugRef.current !== slugPedido) return;
       if (!r.ok || (!j.resumo && !Array.isArray(j.historico))) {
         throw new Error(j.error ?? `HTTP ${r.status}`);
       }
+      postsDesdeMount.current += 1;
       const lista = Array.isArray(j.historico) && j.historico.length > 0
         ? j.historico
         : j.resumo
-          ? [j.resumo, ...(historico ?? [])]
-          : (historico ?? []);
+          ? [j.resumo, ...(historicoRef.current ?? [])]
+          : (historicoRef.current ?? []);
       setHistorico(lista);
       onQuantidade?.(lista.length);
     } catch (e) {
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || slugRef.current !== slugPedido) return;
       setErro(e instanceof Error ? e.message : "não resumiu");
     } finally {
       emCursoRef.current = false;
       if (ctrlRef.current === ctrl) setGerando(false);
     }
-  }, [slug, historico, onQuantidade]);
+  }, [onQuantidade]);
 
+  // Só reage a incrementos entregues pelo pai (já filtrados por visibilidade).
   useEffect(() => {
     if (gatilhoGerar > ultimoGatilhoRef.current) {
       ultimoGatilhoRef.current = gatilhoGerar;

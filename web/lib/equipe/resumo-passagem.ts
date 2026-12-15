@@ -162,3 +162,24 @@ export function passagemVisivelPara(
 ): boolean {
   return !eu || !evento.para || evento.para === eu;
 }
+
+export interface EventoDelegacaoPassagem {
+  ts: string;
+  tipo: string;
+  para?: string | null;
+  resumo?: string;
+  nota?: string;
+}
+
+/**
+ * Última delegação da lista (ordem cronológica). Sem texto, o card some —
+ * uma delegação nova sem resumo não reaproveita passagem antiga.
+ */
+export function ultimaPassagemComTexto(
+  eventos: ReadonlyArray<EventoDelegacaoPassagem>,
+): EventoDelegacaoPassagem | null {
+  const ultimaDelegacao = [...eventos].reverse().find((e) => e.tipo === 'delegar');
+  if (!ultimaDelegacao) return null;
+  const temTexto = Boolean(ultimaDelegacao.resumo?.trim() || ultimaDelegacao.nota?.trim());
+  return temTexto ? ultimaDelegacao : null;
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { passagemVisivelPara } from "@/lib/equipe/resumo-passagem";
+import { passagemVisivelPara, ultimaPassagemComTexto } from "@/lib/equipe/resumo-passagem";
 import { Button } from "../ui";
 import { lerJsonCompartilhado } from "./leitura-compartilhada";
 
@@ -49,10 +49,7 @@ export function CardPassagem({ slug, eu }: { slug: string; eu?: string }) {
       })
         .then((d) => {
           if (!alive || !Array.isArray(d?.eventos)) return;
-          const ultima = [...d.eventos]
-            .reverse()
-            .find((e) => e.tipo === "delegar" && (e.resumo?.trim() || e.nota?.trim()));
-          setEvento(ultima ?? null);
+          setEvento(ultimaPassagemComTexto(d.eventos));
         })
         .catch(() => {});
     void ler(false);
