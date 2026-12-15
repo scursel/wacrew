@@ -4,11 +4,13 @@ import { Caixa } from "@/app/components/caixa/Caixa";
 import { RotasPainelProvider } from "@/app/components/RotasPainel";
 import { filaDaEquipe } from "@/lib/caixa-dados";
 import { listaDaPagina, paginaDoAtendente } from "@/lib/equipe/pagina";
+import { garantirBaseline } from "@/lib/triage-baseline";
 
 export const dynamic = "force-dynamic";
 
 /** A Caixa da equipe: a mesma fila e conversa, só com os chats liberados. */
 export default async function AtendimentoLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await garantirBaseline().catch((e) => console.warn("[baseline]", e));
   const p = await paginaDoAtendente();
   // Dono (ou sessão inválida) não tem área de atendimento.
   if (!p) redirect("/");

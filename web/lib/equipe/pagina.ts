@@ -1,5 +1,6 @@
 import { cache } from 'react';
 import { type GroupSummary, listGroups } from '../data';
+import { mesclarVistos, readTriage } from '../triage';
 import { type Atendente, atendenteDaPagina, canonicoDoAtendente } from './acesso';
 import { listaDoAtendente } from './lista';
 import { lerVisto } from './visto';
@@ -21,6 +22,7 @@ export const paginaDoAtendente = cache(async (): Promise<PaginaDoAtendente | nul
 export const listaDaPagina = cache(async (): Promise<GroupSummary[] | null> => {
   const p = await paginaDoAtendente();
   if (!p) return null;
-  const grupos = await listGroups({ lastSeen: await lerVisto(p.a.usuario.login) });
+  const [triage, vistoPessoal] = await Promise.all([readTriage(), lerVisto(p.a.usuario.login)]);
+  const grupos = await listGroups({ lastSeen: mesclarVistos(triage.lastSeen, vistoPessoal) });
   return listaDoAtendente(grupos, p.a.chats, p.canonicoDe);
 });

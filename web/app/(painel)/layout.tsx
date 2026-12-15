@@ -1,5 +1,6 @@
 import { conversasDaRequisicao } from "@/lib/caixa-dados";
 import { quemNoPainel } from "@/lib/equipe/quem";
+import { garantirBaseline } from "@/lib/triage-baseline";
 import { acharUsuario } from "@/lib/equipe/usuarios";
 import { CommandPalette } from "../components/CommandPalette";
 import { ProvedorTempoReal } from "../components/TempoRealProvider";
@@ -12,6 +13,8 @@ export default async function PainelLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Garantia caso o servidor rode sem instrumentation: o corte de ativação existe antes de qualquer leitura.
+  await garantirBaseline().catch((e) => console.warn("[baseline]", e));
   const groups = await conversasDaRequisicao();
   const usuario = await nomeNoMenu();
   return (

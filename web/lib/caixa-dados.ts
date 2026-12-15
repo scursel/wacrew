@@ -25,7 +25,7 @@ import { type Departamento, departamentosDe, lerDepartamentos, lerNomeDono } fro
 import { canonicoGlobal, quemNoPainel } from '@/lib/equipe/quem';
 import type { Quem } from '@/lib/equipe/autenticar';
 import { lerUsuarios } from '@/lib/equipe/usuarios';
-import { readTriage, type TriageState } from './triage';
+import { mesclarVistos, readTriage, type TriageState } from './triage';
 import { veiculosEfetivos } from './veiculos';
 
 /**
@@ -44,8 +44,10 @@ export const resumoDaRequisicao = cache((chave: string): Promise<GroupSummary | 
 
 /** O mesmo para a área da equipe, com o visto do login (não lidas dele, como em `listaDaPagina`). */
 export const resumoDoAtendente = cache(
-  async (chave: string, login: string): Promise<GroupSummary | null> =>
-    resumoDoGrupo(chave, { lastSeen: await lerVisto(login) }),
+  async (chave: string, login: string): Promise<GroupSummary | null> => {
+    const [triage, vistoPessoal] = await Promise.all([readTriage(), lerVisto(login)]);
+    return resumoDoGrupo(chave, { lastSeen: mesclarVistos(triage.lastSeen, vistoPessoal) });
+  },
 );
 
 export function paraEspera(i: InboxItem): EsperaFila {

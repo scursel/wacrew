@@ -194,3 +194,50 @@ describe('setEtiquetasPadrao', () => {
     expect((await mod.readTriage()).etiquetasPadrao).toEqual(['pneu', 'oleo-revisao', 'freios']);
   });
 });
+
+describe('triage-baseline e helpers de visto compartilhado', () => {
+  it('garantirBaseline grava uma única vez em .triage-baseline.json e lerBaseline lê sem escrever', async () => {
+    const baselineMod = await import('./triage-baseline');
+    expect(await baselineMod.lerBaseline()).toBeNull();
+    const b1 = await baselineMod.garantirBaseline('2026-12-15T10:00:00.000Z');
+    const b2 = await baselineMod.garantirBaseline('2026-12-15T12:00:00.000Z');
+    expect(b1).toBe('2026-12-15T10:00:00.000Z');
+    expect(b2).toBe('2026-12-15T10:00:00.000Z');
+    expect(await baselineMod.lerBaseline()).toBe('2026-12-15T10:00:00.000Z');
+  });
+
+  it('maxIso compara por instante real (incluindo fuso -03:00 vs Z)', () => {
+    // 10:00-03:00 === 13:00Z > 12:00Z
+    expect(mod.maxIso('2026-12-15T12:00:00.000Z', '2026-12-15T10:00:00-03:00')).toBe('2026-12-15T10:00:00-03:00');
+    expect(mod.maxIso(null, undefined, '')).toBeNull();
+  });
+
+  it('vistoEfetivo pega o maior instante entre todos os irmãos e baseline (impede inundação no dia 1)', () => {
+    const lastSeen = { 'dm-tel': '2026-12-14T08:00:00.000Z', 'dm-lid': '2026-12-15T11:00:00.000Z' };
+    const baseline = '2026-12-15T10:00:00.000Z';
+    expect(mod.vistoEfetivo(lastSeen, ['dm-tel', 'dm-lid'], baseline)).toBe('2026-12-15T11:00:00.000Z');
+    expect(mod.vistoEfetivo(lastSeen, ['dm-tel'], baseline)).toBe('2026-12-15T10:00:00.000Z');
+    expect(mod.vistoEfetivo(lastSeen, ['dm-novo'], baseline)).toBe('2026-12-15T10:00:00.000Z');
+    expect(mod.vistoEfetivo({}, ['dm-novo'], null)).toBeNull();
+  });
+
+  it('temMensagemNova: true para msg > vistoEm ou markedUnread; false para msg <= vistoEm ou vistoEm null', () => {
+    expect(mod.temMensagemNova({ ultimaMsgEm: '2026-12-15T10:05:00.000Z', vistoEm: '2026-12-15T10:00:00.000Z' })).toBe(true);
+    expect(mod.temMensagemNova({ ultimaMsgEm: '2026-12-15T09:59:00.000Z', vistoEm: '2026-12-15T10:00:00.000Z' })).toBe(false);
+    expect(mod.temMensagemNova({ ultimaMsgEm: '2026-12-15T09:59:00.000Z', vistoEm: '2026-12-15T10:00:00.000Z', markedUnread: true })).toBe(true);
+    expect(mod.temMensagemNova({ ultimaMsgEm: '2026-12-15T10:05:00.000Z', vistoEm: null })).toBe(false);
+  });
+
+  it('mesclarVistos mantém o maior instante por chave entre mapas (incluindo visto pessoal mais novo que compartilhado)', () => {
+    expect(
+      mod.mesclarVistos(
+        { a: '2026-12-15T09:00:00.000Z', b: '2026-12-15T11:00:00.000Z' },
+        { a: '2026-12-15T10:00:00.000Z', c: '2026-12-15T08:00:00.000Z' },
+      ),
+    ).toEqual({
+      a: '2026-12-15T10:00:00.000Z',
+      b: '2026-12-15T11:00:00.000Z',
+      c: '2026-12-15T08:00:00.000Z',
+    });
+  });
+});

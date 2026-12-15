@@ -7,6 +7,7 @@ vi.mock('./triage', () => ({
   setCopilot: vi.fn(async () => {}),
   setEtiquetas: vi.fn(async () => {}),
   setLastSeen: vi.fn(async () => {}),
+  setLastSeenVarios: vi.fn(async () => {}),
   setLatenciaMaxima: vi.fn(async () => {}),
   setMarkedUnread: vi.fn(async () => {}),
   setMuted: vi.fn(async () => {}),
@@ -16,6 +17,7 @@ vi.mock('./triage', () => ({
   setStatus: vi.fn(async () => {}),
   setTypos: vi.fn(async () => {}),
 }));
+vi.mock('./dm-conversa', () => ({ resolverIrmaosDmDireto: vi.fn(async (s: string) => ({ irmaos: [s], canonico: s })) }));
 vi.mock('./equipe/resolver', () => ({ resolverConversa: vi.fn(async () => {}) }));
 vi.mock('./equipe/quem', () => ({ quemNoPainel: vi.fn(), canonicoGlobal: vi.fn() }));
 vi.mock('./equipe/atribuicoes', () => ({ DONO: '@dono', registrar: vi.fn(async () => ({})) }));
@@ -24,7 +26,8 @@ import { POST } from '../app/api/triage/route';
 import { registrar } from './equipe/atribuicoes';
 import { resolverConversa } from './equipe/resolver';
 import { canonicoGlobal, quemNoPainel } from './equipe/quem';
-import { readTriage, setStatus } from './triage';
+import { resolverIrmaosDmDireto } from './dm-conversa';
+import { readTriage, setLastSeenVarios, setStatus } from './triage';
 
 const pedido = (body: unknown) => new Request('http://localhost/api/triage', { method: 'POST', body: JSON.stringify(body) });
 const ISO = '2026-11-25T12:00:00.000Z';
@@ -104,5 +107,25 @@ describe('rota /api/triage: quem resolve/reabre assina o histórico (item 6)', (
     expect(res.status).toBe(200);
     expect(setStatus).toHaveBeenCalledWith('grupo-x', 'resolvida');
     expect(registrar).not.toHaveBeenCalled();
+  });
+});
+
+describe('rota /api/triage: lastSeen do dono vale para todos os irmãos da DM', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(canonicoGlobal).mockResolvedValue((s: string) => s);
+    vi.mocked(quemNoPainel).mockResolvedValue({ papel: 'dono', login: 'scursel' } as never);
+  });
+
+  it('lastSeen do dono grava hora do servidor em todos os irmãos da DM numa única escrita e devolve chaves com todos eles', async () => {
+    vi.mocked(resolverIrmaosDmDireto).mockResolvedValueOnce({ irmaos: ['dm-tel', 'dm-lid'], canonico: 'dm-tel' });
+    const relogioFalsoCliente = '2099-01-01T00:00:00.000Z';
+    const res = await POST(pedido({ action: 'lastSeen', slug: 'dm-tel', value: relogioFalsoCliente }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.chaves).toEqual(['dm-tel', 'dm-lid']);
+    expect(body.vistoEm).not.toBe(relogioFalsoCliente);
+    expect(typeof body.confirmadoEmMs).toBe('number');
+    expect(setLastSeenVarios).toHaveBeenCalledWith(['dm-tel', 'dm-lid'], body.vistoEm);
   });
 });

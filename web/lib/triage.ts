@@ -299,6 +299,78 @@ export async function setLastSeen(slug: string, isoTimestamp: string): Promise<v
   });
 }
 
+/**
+ * Registra a visita em vários irmãos de DM (`dm-tel` × `dm-lid`) numa ÚNICA escrita
+ * atômica, limpando o `markedUnread` de todos sem janela intermediária.
+ * `isoTimestamp` vazio limpa o `lastSeen` deles (como `setLastSeen`).
+ */
+export async function setLastSeenVarios(chaves: readonly string[], isoTimestamp: string): Promise<void> {
+  const normalizadas = [...new Set(chaves.map(chaveDe))];
+  if (normalizadas.length === 0) return;
+  await alterarTriage((state) => {
+    for (const chave of normalizadas) {
+      if (isoTimestamp) {
+        state.lastSeen[chave] = isoTimestamp;
+        delete state.markedUnread[chave];
+      } else {
+        delete state.lastSeen[chave];
+      }
+    }
+  });
+}
+
+/** Maior instante (via `Date.parse`) entre os valores válidos; devolve a string original dele. */
+export function maxIso(...valores: Array<string | null | undefined>): string | null {
+  let melhor: string | null = null;
+  let melhorMs = Number.NEGATIVE_INFINITY;
+  for (const v of valores) {
+    if (!v) continue;
+    const ms = Date.parse(v);
+    if (Number.isFinite(ms) && ms > melhorMs) {
+      melhor = v;
+      melhorMs = ms;
+    }
+  }
+  return melhor;
+}
+
+/** Visto efetivo da conversa: o maior entre o `lastSeen` de todos os irmãos e o baseline de ativação. */
+export function vistoEfetivo(
+  lastSeen: Readonly<Record<string, string>>,
+  chaves: readonly string[],
+  baseline?: string | null,
+): string | null {
+  return maxIso(baseline, ...chaves.map((k) => lastSeen[k]));
+}
+
+/** Mensagem nova = marcada como não lida, ou última mensagem do cliente depois do visto efetivo. */
+export function temMensagemNova(p: {
+  ultimaMsgEm: string | null | undefined;
+  vistoEm: string | null;
+  markedUnread?: boolean;
+}): boolean {
+  if (p.markedUnread) return true;
+  if (!p.ultimaMsgEm || !p.vistoEm) return false;
+  const msg = Date.parse(p.ultimaMsgEm);
+  const visto = Date.parse(p.vistoEm);
+  return Number.isFinite(msg) && Number.isFinite(visto) && msg > visto;
+}
+
+/** Une mapas de visto mantendo o maior instante por chave (ex.: visto pessoal × compartilhado). */
+export function mesclarVistos(
+  ...mapas: Array<Readonly<Record<string, string>> | undefined>
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const mapa of mapas) {
+    if (!mapa) continue;
+    for (const [k, v] of Object.entries(mapa)) {
+      const maior = maxIso(out[k], v);
+      if (maior) out[k] = maior;
+    }
+  }
+  return out;
+}
+
 /** Define as etiquetas de um chat (empresa/contrato). Lista vazia remove. */
 export async function setEtiquetas(slug: string, etiquetas: string[]): Promise<void> {
   const chave = chaveDe(slug);

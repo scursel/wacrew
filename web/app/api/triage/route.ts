@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setEtiquetasPadrao, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
+import { readTriage, setAlert, setAutonomo, setCopilot, setLastSeen, setLastSeenVarios, setMarkedUnread, setMuted, setNote, setSnooze, setStatus, setTypos, setEtiquetas, setEtiquetasPadrao, setLatenciaMaxima, setSinalIgnorado, type StatusConversa } from "@/lib/triage";
+import { resolverIrmaosDmDireto } from "@/lib/dm-conversa";
 import { resolverConversa } from "@/lib/equipe/resolver";
 import { DONO, registrar } from "@/lib/equipe/atribuicoes";
 import { canonicoGlobal, quemNoPainel } from "@/lib/equipe/quem";
@@ -149,14 +150,22 @@ export async function POST(req: Request) {
       }
       await setNote(slug, value);
       break;
-    case "lastSeen":
+    case "lastSeen": {
       if (typeof value !== "string") {
         return NextResponse.json({ error: "value deve ser string" }, { status: 400 });
       }
-      await setLastSeen(slug, value);
-      // Contrato O2: o visto do dono altera só a chave aberta (comportamento atual preservado).
-      extra = { slug, chaves: [slug], vistoEm: value, confirmadoEmMs: Date.now() };
+      if (value === "") {
+        await setLastSeen(slug, "");
+        extra = { slug, chaves: [slug], vistoEm: "", confirmadoEmMs: Date.now() };
+        break;
+      }
+      // Contrato O2: o visto do dono vale para todos os irmãos da DM, com a hora do servidor (o mesmo da equipe).
+      const agora = new Date().toISOString();
+      const { irmaos } = await resolverIrmaosDmDireto(slug).catch(() => ({ irmaos: [slug] }));
+      await setLastSeenVarios(irmaos, agora);
+      extra = { slug, chaves: irmaos, vistoEm: agora, confirmadoEmMs: Date.now() };
       break;
+    }
     case "autonomo":
       if (typeof value !== "boolean") {
         return NextResponse.json({ error: "value deve ser boolean" }, { status: 400 });

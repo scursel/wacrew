@@ -10,7 +10,8 @@ import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { registroDeLinhas } from "@/lib/paths";
-import { readTriage } from "@/lib/triage";
+import { readTriage, vistoEfetivo } from "@/lib/triage";
+import { lerBaseline } from "@/lib/triage-baseline";
 import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
 export const dynamic = "force-dynamic";
@@ -48,10 +49,11 @@ export default async function GroupPage({
   const g = resSlug ?? resCanonico;
   // Janela como no WhatsApp: só as últimas 150 vão no HTML, o resto pagina sob demanda. Os registros
   // fundidos (irmãos telefone × LID) alimentam o painel — e os contatos direcionados dela.
-  const [listas, triage, quem] = await Promise.all([
+  const [listas, triage, quem, baseline] = await Promise.all([
     Promise.all(irmaos.map((s) => readGroupRecords(s))),
     readTriage(),
     quemOlhaACaixa(),
+    lerBaseline(),
   ]);
   const registros = fundirMensagens(listas);
   const registro = registroDeLinhas();
@@ -93,7 +95,7 @@ export default async function GroupPage({
       atribuicao={atribuicao}
       linhaInfo={linhaInfo}
       resolvida={resolvida}
-      lastSeenInicial={triage.lastSeen[canonico] ?? triage.lastSeen[slug] ?? null}
+      lastSeenInicial={vistoEfetivo(triage.lastSeen, irmaos, baseline)}
       snoozedUntilInicial={triage.snoozedUntil[canonico] ?? triage.snoozedUntil[slug] ?? null}
       autonomoInicial={autonomoDosIrmaos(triage.autonomo, irmaos)}
     />
