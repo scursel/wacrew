@@ -345,6 +345,7 @@ describe('paraEspera e markedUnread de irmãos de DM', () => {
   it('paraEspera propaga ultimaEm do timestamp e temNova do item', () => {
     const item = {
       ...esperaFake('dm-tel', 'Carla'),
+      reason: 'client-waiting' as const,
       timestamp: '2026-12-15T11:55:00.000Z',
       waitingMs: 300_000,
       band: 'fresh' as const,
