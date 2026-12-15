@@ -9,6 +9,7 @@ import {
   iniciais,
   matizDaEtiqueta,
   matizDoNome,
+  nivelCorAnelEspera,
   nivelEspera,
   tipoPeloSlug,
 } from './aparencia';
@@ -192,5 +193,22 @@ describe('barrasDaAtividade', () => {
   });
   it('sem limite diário nenhuma barra fica acima', () => {
     expect(barrasDaAtividade([1, 999]).every((x) => !x.acima)).toBe(true);
+  });
+});
+
+describe('nivelCorAnelEspera', () => {
+  const H = 3_600_000;
+  it('quando nova=true, retorna neutro (verde) mesmo com 2d de espera e SLA estourado', () => {
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: 'estourada', nova: true })).toBe('neutro');
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: null, nova: true })).toBe('neutro');
+  });
+
+  it('quando nova=false, respeita SLA de departamento ou a régua padrão de tempo', () => {
+    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'estourada', nova: false })).toBe('urgente');
+    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'alerta80', nova: false })).toBe('atencao');
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: 'ok', nova: false })).toBe('neutro');
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: null, nova: false })).toBe('urgente');
+    expect(nivelCorAnelEspera({ ms: 2 * H, nivel: null, nova: false })).toBe('atencao');
+    expect(nivelCorAnelEspera({ ms: 5 * 60_000, nivel: null, nova: false })).toBe('neutro');
   });
 });

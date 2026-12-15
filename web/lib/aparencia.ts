@@ -68,6 +68,15 @@ export function nivelEspera(ms: number): NivelEspera {
   return ms <= LIMITE_URGENTE ? 'atencao' : 'urgente';
 }
 
+/** Cor do anel: msg nova fica verde (neutro) mesmo com espera longa; senão segue o SLA do departamento ou a régua de tempo. */
+export function nivelCorAnelEspera(p: { ms: number; nivel?: 'ok' | 'alerta80' | 'estourada' | null; nova?: boolean }): NivelEspera {
+  if (p.nova) return 'neutro';
+  if (p.nivel === 'estourada') return 'urgente';
+  if (p.nivel === 'alerta80') return 'atencao';
+  if (p.nivel === 'ok') return 'neutro';
+  return nivelEspera(p.ms);
+}
+
 /** Número e unidade separados: o número vai em mono e a unidade na fonte de texto. */
 export function formatarEspera(ms: number): { valor: string; unidade: string }[] {
   const total = Number.isFinite(ms) && ms > 0 ? Math.floor(ms / MIN) : 0;

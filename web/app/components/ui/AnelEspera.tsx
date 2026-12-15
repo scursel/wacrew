@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { formatarEspera, fracaoAnel, nivelEspera } from "@/lib/aparencia";
+import { formatarEspera, fracaoAnel, nivelCorAnelEspera } from "@/lib/aparencia";
 import { cn } from "./cn";
 
 const COR = { neutro: "text-ok", atencao: "text-warn", urgente: "text-danger" } as const;
@@ -10,23 +10,26 @@ export function AnelEspera({
   ms,
   className,
   nivel,
+  nova,
 }: {
   ms: number;
   className?: string;
   /** Nível do SLA do departamento, quando há meta: a cor segue a meta, não o tempo corrido. */
   nivel?: "ok" | "alerta80" | "estourada" | null;
+  /** Mensagem nova do cliente numa espera antiga: fica verde e o título avisa. */
+  nova?: boolean;
 }) {
   const fracao = fracaoAnel(ms);
   const partes = formatarEspera(ms);
   const extenso = partes.map((p) => `${p.valor}${p.unidade}`).join(" ");
-  const cor =
-    nivel === "estourada" ? COR.urgente : nivel === "alerta80" ? COR.atencao : nivel === "ok" ? COR.neutro : COR[nivelEspera(ms)];
+  const prefixo = nova ? "mensagem nova · " : "";
+  const cor = COR[nivelCorAnelEspera({ ms, nivel, nova })];
   return (
     <span
       title={
         nivel
-          ? `esperando há ${extenso} (${nivel === "estourada" ? "meta de primeira resposta estourada" : nivel === "alerta80" ? "80% da meta de primeira resposta" : "dentro da meta de primeira resposta"})`
-          : `esperando há ${extenso}`
+          ? `${prefixo}esperando há ${extenso} (${nivel === "estourada" ? "meta de primeira resposta estourada" : nivel === "alerta80" ? "80% da meta de primeira resposta" : "dentro da meta de primeira resposta"})`
+          : `${prefixo}esperando há ${extenso}`
       }
       className={cn(
         "inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-[12.5px] font-medium tabular-nums leading-none",
@@ -52,7 +55,7 @@ export function AnelEspera({
           </>
         )}
       </svg>
-      <span className="sr-only">esperando há {extenso}</span>
+      <span className="sr-only">{prefixo}esperando há {extenso}</span>
       <span aria-hidden>
         {partes.map((p, i) => (
           <Fragment key={p.unidade}>
