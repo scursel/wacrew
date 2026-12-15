@@ -1,8 +1,11 @@
 import { type Contacts, buildContacts, displayNameOf, numberFromJid, roleOf } from "./contacts";
 import { type GroupSummary, type MessageView, chaveDoGrupo, listGroups, readGroupRecords } from "./data";
 import { fundirMensagens } from "./dm-irmaos";
-import { readTriage } from "./triage";
+import { idDaLinhaPadrao, type RegistroLinhas } from "./linhas";
+import { registroDeLinhas } from "./paths";
 import { type SlaBand, aguardandoValido, buildSlaInfo } from "./sla";
+import { readTriage, temMensagemNova, type TriageState, vistoEfetivo } from "./triage";
+import { lerBaseline } from "./triage-baseline";
 
 /** Por que um grupo aparece na caixa de entrada. Ordem = prioridade visual. */
 export type InboxReason = "client-waiting" | "mentioned";
@@ -29,6 +32,10 @@ export interface InboxItem {
   band: SlaBand;
   /** Rótulo relativo em pt-BR: "há 3h", "há 2 dias". */
   waitingLabel: string;
+  /** true quando a última msg-gatilho é posterior ao visto efetivo (ou markedUnread). Só com priorizarNovas. */
+  temNova?: boolean;
+  /** Ms desde a última mensagem-gatilho (agora − timestamp). */
+  ultimaMsgMs?: number;
 }
 
 const TYPE_LABEL: Record<string, string> = {
@@ -199,6 +206,106 @@ export interface OpcoesInbox {
   canonicoDe?: (slug: string) => string;
   /** Lista de conversas já lida nesta requisição: evita varrer os chats de novo. */
   grupos?: GroupSummary[];
+  /**
+   * Ativa temNova/ultimaMsgMs, reativa espera > 30d pela última msg e ordena
+   * novas no topo. Default false — Escritório 2D e MCP ficam iguais.
+   */
+  priorizarNovas?: boolean;
+}
+
+/** Ordena itens: com priorizarNovas, novas no topo por instante; senão waitingMs desc + menção. */
+export function compararInboxItens(
+  a: Pick<InboxItem, "temNova" | "timestamp" | "waitingMs" | "reason">,
+  b: Pick<InboxItem, "temNova" | "timestamp" | "waitingMs" | "reason">,
+  priorizarNovas?: boolean,
+): number {
+  if (priorizarNovas && Boolean(a.temNova) !== Boolean(b.temNova)) return a.temNova ? -1 : 1;
+  if (priorizarNovas && a.temNova && b.temNova) {
+    const d = (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0);
+    if (d !== 0) return d;
+  }
+  const diff = b.waitingMs - a.waitingMs;
+  if (diff !== 0) return diff;
+  if (a.reason === "mentioned" && b.reason !== "mentioned") return -1;
+  if (b.reason === "mentioned" && a.reason !== "mentioned") return 1;
+  return 0;
+}
+
+/**
+ * Monta um InboxItem a partir do veredicto já calculado (puro).
+ * Sem priorizarNovas: mesma filtragem de 30d pela espera. Com priorizarNovas:
+ * reativa pela última msg e calcula temNova via vistoEfetivo dos irmãos.
+ */
+export function itemDaConversa(p: {
+  slug: string;
+  grupo: Pick<GroupSummary, "name" | "linha">;
+  verdict: GroupVerdict;
+  chavesVisto: readonly string[];
+  resolvedAt: string;
+  triage: Pick<TriageState, "lastSeen" | "markedUnread">;
+  baseline: string | null;
+  now: number;
+  priorizarNovas: boolean;
+}): InboxItem | null {
+  // Comparação já existente (texto): só movida para cá — ver item 7 dos ajustes pós-174e009.
+  if (p.resolvedAt && p.resolvedAt >= p.verdict.timestamp) return null;
+
+  const sla = buildSlaInfo(p.verdict.waitingSince, p.now);
+  const ultimaMsgMs = Math.max(0, p.now - new Date(p.verdict.timestamp).getTime());
+  if (!aguardandoValido(p.priorizarNovas ? ultimaMsgMs : sla.waitingMs)) return null;
+
+  let temNova: boolean | undefined;
+  if (p.priorizarNovas) {
+    const vistoEm = vistoEfetivo(p.triage.lastSeen, p.chavesVisto, p.baseline);
+    const markedUnread = p.chavesVisto.some((k) => Boolean(p.triage.markedUnread[k]));
+    temNova = temMensagemNova({ ultimaMsgEm: p.verdict.timestamp, vistoEm, markedUnread });
+  }
+
+  return {
+    slug: p.slug,
+    ...(p.grupo.linha ? { linha: p.grupo.linha } : {}),
+    groupName: p.grupo.name,
+    reason: p.verdict.reason,
+    preview: p.verdict.preview,
+    who: p.verdict.who,
+    timestamp: p.verdict.timestamp,
+    waitingSince: sla.waitingSince,
+    waitingMs: sla.waitingMs,
+    band: sla.band,
+    waitingLabel: sla.label,
+    ultimaMsgMs,
+    ...(p.priorizarNovas ? { temNova } : {}),
+  };
+}
+
+/**
+ * Índice chave-completa → irmãos de DM na mesma linha (incluindo a própria).
+ * Puro quando recebe `registro`; consulta sempre pela chave completa.
+ */
+export function indiceIrmaosDm(
+  groups: ReadonlyArray<Pick<GroupSummary, "slug" | "linha"> & { chave?: string }>,
+  contacts: Pick<Contacts, "phones" | "lids">,
+  registro: RegistroLinhas = registroDeLinhas(),
+): Map<string, string[]> {
+  const porPessoa = new Map<string, string[]>();
+  for (const g of groups) {
+    const m = /^dm-(.+)$/.exec(g.slug);
+    if (!m) continue;
+    const id = m[1]!;
+    const tel =
+      contacts.phones.get(id) ?? (contacts.lids.has(id) ? null : /^\d{8,}$/.test(id) ? id : null);
+    if (!tel) continue;
+    const chave = chaveDoGrupo(g, registro);
+    const interna = `${g.linha ?? idDaLinhaPadrao(registro)}|${tel}`;
+    const lista = porPessoa.get(interna);
+    if (lista) lista.push(chave);
+    else porPessoa.set(interna, [chave]);
+  }
+  const indice = new Map<string, string[]>();
+  for (const lista of porPessoa.values()) {
+    for (const chave of lista) indice.set(chave, lista);
+  }
+  return indice;
 }
 
 /** Junta os candidatos pela conversa (`canonicoDe`), na ordem em que aparecem. */
@@ -272,13 +379,17 @@ function veredictoDaConversa<T extends MensagemAvaliavel & { id: string }>(
 
 export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
   const now = Date.now(); // calculado uma vez, server-side
-  const [groups, contacts, triage] = await Promise.all([
+  const priorizarNovas = Boolean(opts.priorizarNovas);
+  const [groups, contacts, triage, baseline] = await Promise.all([
     opts.grupos ?? listGroups(),
     buildContacts(),
     readTriage(),
+    // Só lê baseline quando a fila do painel pede priorizarNovas (economiza stat).
+    priorizarNovas ? lerBaseline() : Promise.resolve(null),
   ]);
 
   const candidates = candidatosDoInbox(groups, triage.muted, opts);
+  const irmaosPorChave = priorizarNovas ? indiceIrmaosDm(groups, contacts) : null;
 
   const items = await Promise.all(
     agruparConversas(candidates, opts.canonicoDe).map(async ({ slug, membros }) => {
@@ -291,37 +402,26 @@ export async function buildInbox(opts: OpcoesInbox = {}): Promise<InboxItem[]> {
 
       // Resolvido até aqui? (lastResolved >= timestamp do gatilho) → some.
       const resolvedAt = membros.map((m) => triage.resolved[chaveDoGrupo(m as GroupSummary)] ?? "").reduce((a, b) => (b > a ? b : a), "");
-      if (resolvedAt && resolvedAt >= verdict.timestamp) return null;
+      const chavesMembros = membros.map((m) => chaveDoGrupo(m as GroupSummary));
+      const chavesVisto = [
+        ...new Set([...chavesMembros, ...chavesMembros.flatMap((k) => irmaosPorChave?.get(k) ?? [])]),
+      ];
 
-      const sla = buildSlaInfo(verdict.waitingSince, now);
-      // Espera antiga demais = histórico morto, não fila (SLA_MAX_IDADE_MS).
-      if (!aguardandoValido(sla.waitingMs)) return null;
-
-      return {
+      return itemDaConversa({
         slug,
-        ...(g.linha ? { linha: g.linha } : {}),
-        groupName: g.name,
-        reason: verdict.reason,
-        preview: verdict.preview,
-        who: verdict.who,
-        timestamp: verdict.timestamp,
-        waitingSince: sla.waitingSince,
-        waitingMs: sla.waitingMs,
-        band: sla.band,
-        waitingLabel: sla.label,
-      } satisfies InboxItem;
+        grupo: g,
+        verdict,
+        chavesVisto,
+        resolvedAt,
+        triage,
+        baseline,
+        now,
+        priorizarNovas,
+      });
     }),
   );
 
   return items
     .filter((it): it is InboxItem => it !== null)
-    // Ordena por urgência: maior tempo de espera primeiro.
-    // Empate de ms (raro): 'mentioned' sobe (mais urgente nominalmente).
-    .sort((a, b) => {
-      const diff = b.waitingMs - a.waitingMs;
-      if (diff !== 0) return diff;
-      if (a.reason === "mentioned" && b.reason !== "mentioned") return -1;
-      if (b.reason === "mentioned" && a.reason !== "mentioned") return 1;
-      return 0;
-    });
+    .sort((a, b) => compararInboxItens(a, b, priorizarNovas));
 }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Contacts } from './contacts';
-import { agruparConversas, avaliarConversa, candidatosDoInbox, type MensagemAvaliavel } from './inbox';
+import {
+  agruparConversas,
+  avaliarConversa,
+  candidatosDoInbox,
+  compararInboxItens,
+  indiceIrmaosDm,
+  itemDaConversa,
+  type MensagemAvaliavel,
+} from './inbox';
+import { registroSintetizado } from './linhas';
 
 const grupos = [{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }];
 const muted = { b: true };
@@ -78,5 +87,119 @@ describe('conversa partida (DM telefone × LID) no aguardando resposta', () => {
     const doLid = [msg('2', '2026-10-01T10:05:00.000Z', false), msg('3', '2026-10-01T10:10:00.000Z', false)];
     const v = avaliarConversa([doTelefone, doLid], contatos);
     expect(v).toMatchObject({ reason: 'client-waiting', waitingSince: '2026-10-01T10:05:00.000Z', timestamp: '2026-10-01T10:10:00.000Z' });
+  });
+});
+
+describe('compararInboxItens e itemDaConversa (priorizarNovas)', () => {
+  const AGORA = Date.parse('2026-12-15T12:00:00.000Z');
+  const BASE = '2026-12-15T10:00:00.000Z';
+  const H = 3_600_000;
+  const D = 24 * H;
+
+  it('compararInboxItens com priorizarNovas=true: novas no topo por timestamp desc, depois vistas por waitingMs desc e menção', () => {
+    const itens = [
+      { slug: 'visto-5d', temNova: false, timestamp: '2026-12-10T12:00:00.000Z', waitingMs: 5 * D, reason: 'client-waiting' as const },
+      { slug: 'nova-10m', temNova: true, timestamp: '2026-12-15T11:50:00.000Z', waitingMs: 3 * D, reason: 'client-waiting' as const },
+      { slug: 'nova-1m', temNova: true, timestamp: '2026-12-15T11:59:00.000Z', waitingMs: 2 * D, reason: 'client-waiting' as const },
+    ];
+    expect([...itens].sort((a, b) => compararInboxItens(a, b, true)).map((x) => x.slug)).toEqual(['nova-1m', 'nova-10m', 'visto-5d']);
+    // Com priorizarNovas=false (Escritório/MCP), mantém ordem clássica por waitingMs desc
+    expect([...itens].sort((a, b) => compararInboxItens(a, b, false)).map((x) => x.slug)).toEqual(['visto-5d', 'nova-10m', 'nova-1m']);
+  });
+
+  it('compararInboxItens compara timestamp por instante real (fuso -03:00 × Z)', () => {
+    const itens = [
+      { slug: 'z', temNova: true, timestamp: '2026-12-15T12:30:00.000Z', waitingMs: D, reason: 'client-waiting' as const },
+      // 10:00-03:00 === 13:00Z > 12:30Z
+      { slug: 'brt', temNova: true, timestamp: '2026-12-15T10:00:00-03:00', waitingMs: D, reason: 'client-waiting' as const },
+    ];
+    expect([...itens].sort((a, b) => compararInboxItens(a, b, true)).map((x) => x.slug)).toEqual(['brt', 'z']);
+  });
+
+  it('itemDaConversa: priorizarNovas=true reativa espera > 30d quando última msg é recente e preserva waitingMs total', () => {
+    const verdict = {
+      reason: 'client-waiting' as const,
+      preview: 'oi de novo',
+      who: 'Carlos',
+      waitingSince: '2026-11-01T10:00:00.000Z', // 44d atrás
+      timestamp: '2026-12-15T11:55:00.000Z',    // 5 min atrás
+    };
+    const ativo = itemDaConversa({
+      slug: 'dm-tel',
+      grupo: { name: 'Carlos' },
+      verdict,
+      chavesVisto: ['dm-tel', 'dm-lid'],
+      resolvedAt: '',
+      triage: { lastSeen: {}, markedUnread: {} },
+      baseline: BASE,
+      now: AGORA,
+      priorizarNovas: true,
+    });
+    expect(ativo).toMatchObject({ temNova: true, waitingSince: verdict.waitingSince, ultimaMsgMs: 5 * 60_000 });
+    expect(ativo!.waitingMs).toBeGreaterThan(30 * D);
+
+    // Sem priorizarNovas (Escritório/MCP), > 30d segue descartado
+    const legado = itemDaConversa({
+      slug: 'dm-tel',
+      grupo: { name: 'Carlos' },
+      verdict,
+      chavesVisto: ['dm-tel', 'dm-lid'],
+      resolvedAt: '',
+      triage: { lastSeen: {}, markedUnread: {} },
+      baseline: BASE,
+      now: AGORA,
+      priorizarNovas: false,
+    });
+    expect(legado).toBeNull();
+  });
+
+  it('itemDaConversa: DM partida — abrir dm-tel limpa temNova do lado dm-lid; markedUnread em dm-lid ativa temNova', () => {
+    const verdict = {
+      reason: 'client-waiting' as const,
+      preview: 'oi',
+      who: 'Ana',
+      waitingSince: '2026-12-13T10:00:00.000Z',
+      timestamp: '2026-12-15T10:30:00.000Z',
+    };
+    const vistoPeloTel = itemDaConversa({
+      slug: 'dm-lid',
+      grupo: { name: 'Ana' },
+      verdict,
+      chavesVisto: ['dm-lid', 'dm-tel'],
+      resolvedAt: '',
+      triage: { lastSeen: { 'dm-tel': '2026-12-15T11:00:00.000Z' }, markedUnread: {} },
+      baseline: BASE,
+      now: AGORA,
+      priorizarNovas: true,
+    });
+    expect(vistoPeloTel?.temNova).toBe(false);
+
+    const marcadoNoLid = itemDaConversa({
+      slug: 'dm-tel',
+      grupo: { name: 'Ana' },
+      verdict,
+      chavesVisto: ['dm-tel', 'dm-lid'],
+      resolvedAt: '',
+      triage: { lastSeen: { 'dm-tel': '2026-12-15T11:00:00.000Z' }, markedUnread: { 'dm-lid': true } },
+      baseline: BASE,
+      now: AGORA,
+      priorizarNovas: true,
+    });
+    expect(marcadoNoLid?.temNova).toBe(true);
+  });
+
+  it('indiceIrmaosDm: consulta pela chave completa devolve os irmãos da mesma linha, nunca de outra linha', () => {
+    const contacts = { phones: new Map([['999', '5511988887777']]), lids: new Set(['999']) };
+    const groups = [
+      { slug: 'dm-5511988887777' },
+      { slug: 'dm-999' },
+      { slug: 'dm-5511988887777', linha: 'loja2', chave: 'loja2--dm-5511988887777' },
+      { slug: 'grupo-x' },
+    ];
+    const idx = indiceIrmaosDm(groups as never, contacts as never, registroSintetizado());
+    expect(idx.get('dm-999')?.sort()).toEqual(['dm-5511988887777', 'dm-999']);
+    expect(idx.get('dm-5511988887777')?.sort()).toEqual(['dm-5511988887777', 'dm-999']);
+    expect(idx.get('loja2--dm-5511988887777')).toEqual(['loja2--dm-5511988887777']);
+    expect(idx.has('grupo-x')).toBe(false);
   });
 });
