@@ -19,7 +19,7 @@ export const ETAPAS_OS: EtapaOS[] = [...ETAPAS_OFICINA];
 export const ROTULO_ETAPA_OS: Record<EtapaOS, string> = ROTULO_ETAPA_OFICINA;
 
 export interface EventoHistoricoOS {
-  etapa: EtapaOS;
+  etapa: EtapaOS | null;
   em: string;
   por: string;
   previsaoEm?: string;
@@ -117,6 +117,45 @@ export async function definirEtapaOS(
     resultado = proximo;
   }, dataDir);
   return resultado as unknown as EstadoOS;
+}
+
+/**
+ * Remove a etapa atual da OS (e a previsão associada), preservando o histórico
+ * com o registro da remoção. Sem OS gravada, não escreve nada.
+ */
+export async function limparEtapaOS(
+  chave: string,
+  opts: { por: string; nota?: string; agora?: Date },
+  dataDir = DATA_DIR,
+): Promise<EstadoOS | null> {
+  const chaveAlvo = chaveNormalizada(chave);
+  const agoraIso = (opts.agora ?? new Date()).toISOString();
+  let resultado: EstadoOS | null = null;
+  await alterarOS((s) => {
+    const atual = s[chaveAlvo];
+    if (!atual) return;
+    const tinhaMarcacao = Boolean(atual.etapa || atual.previsaoEm);
+    const proximo: EstadoOS = {
+      ...atual,
+      atualizadoEm: agoraIso,
+      historico: tinhaMarcacao
+        ? [
+            ...atual.historico,
+            {
+              etapa: null,
+              em: agoraIso,
+              por: opts.por,
+              ...(opts.nota?.trim() ? { nota: opts.nota.trim() } : {}),
+            },
+          ]
+        : atual.historico,
+    };
+    delete proximo.etapa;
+    delete proximo.previsaoEm;
+    s[chaveAlvo] = proximo;
+    resultado = proximo;
+  }, dataDir);
+  return resultado;
 }
 
 export async function osDaConversa(
