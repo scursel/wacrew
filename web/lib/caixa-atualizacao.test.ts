@@ -333,6 +333,50 @@ describe('corte x mensagem já recebida (auditoria item 4)', () => {
   });
 });
 
+describe('msg nova no overlay O2/O3 (Task 6b)', () => {
+  const espera = (extra: Partial<DadosFila['esperando'][number]> = {}) => ({
+    slug: 'dm-5511',
+    nome: 'Cliente',
+    motivo: 'client-waiting' as const,
+    de: 'Cliente',
+    previa: 'oi',
+    desde: T('12:00:00'),
+    ultimaEm: T('12:09:00'),
+    temNova: true,
+    ...extra,
+  });
+
+  it('visto >= ultimaEm zera naoLidas, limpa markedUnread e temNova na hora', () => {
+    const alt: AlteracaoConfirmada = { chave: 'dm-5511', vistoEm: T('12:10:00'), confirmadoEmMs: Date.parse(T('12:10:00')) };
+    const d = dados([conversa({ naoLidas: 2, markedUnread: true })], { esperando: [espera()] });
+    const r = aplicarAlteracoes(d, { 'dm-5511': alt });
+    expect(r.dados.conversas[0]).toMatchObject({ naoLidas: 0, markedUnread: false });
+    expect(r.dados.esperando[0].temNova).toBe(false);
+  });
+
+  it('visto < ultimaEm (mensagem chegou depois) preserva temNova e naoLidas', () => {
+    const alt: AlteracaoConfirmada = { chave: 'dm-5511', vistoEm: T('12:05:00'), confirmadoEmMs: Date.parse(T('12:05:00')) };
+    const d = dados([conversa({ naoLidas: 2 })], { esperando: [espera()] });
+    const r = aplicarAlteracoes(d, { 'dm-5511': alt });
+    expect(r.dados.conversas[0].naoLidas).toBe(2);
+    expect(r.dados.esperando[0].temNova).toBe(true);
+  });
+
+  it('resolvidoEm não remove espera reativada (desde antes do corte, ultimaEm depois)', () => {
+    const alt: AlteracaoConfirmada = {
+      chave: 'dm-5511',
+      resolvidoEm: T('12:10:00'),
+      status: 'resolvida',
+      confirmadoEmMs: Date.parse(T('12:10:00')),
+    };
+    const d = dados([conversa({})], {
+      esperando: [espera({ desde: T('12:00:00'), ultimaEm: T('12:20:00') })],
+    });
+    const r = aplicarAlteracoes(d, { 'dm-5511': alt });
+    expect(r.dados.esperando).toHaveLength(1);
+  });
+});
+
 describe('CSAT (O9)', () => {
   it('jobCsatPendente acha só o csat aguardando aprovação da própria chave', () => {
     const jobs = [

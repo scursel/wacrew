@@ -8,6 +8,7 @@ import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoCon
 import {
   aplicarAlteracoes,
   confirmacoesDeAtribuicao,
+  confirmacoesDeVisto,
   conjuntoDePendentes,
   deveAplicarSnapshotFila,
   mesclarSnapshotFila,
@@ -360,12 +361,13 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const contagensExtras = useMemo(() => {
     let naoLidas = 0;
     let adiadas = 0;
+    const novasPorSlug = new Set(atuais.esperando.filter((e) => e.temNova).map((e) => e.slug));
     for (const c of atuais.conversas) {
-      if (c.naoLidas > 0 || c.markedUnread) naoLidas += 1;
+      if (c.naoLidas > 0 || c.markedUnread || novasPorSlug.has(c.slug)) naoLidas += 1;
       if (c.status === "adiada") adiadas += 1;
     }
     return { naoLidas, adiadas };
-  }, [atuais.conversas]);
+  }, [atuais.conversas, atuais.esperando]);
 
   const fila = useMemo(
     () =>
@@ -873,6 +875,22 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                     mostrarLinha={(atuais.linhas?.length ?? 0) > 1}
                     selecionavel={modoBulk}
                     selecionada={selecionadas.has(l.slug)}
+                    onReabrirAtual={() => {
+                      // Mesmo caminho O2 do visto no Timeline: overlay na hora, sem GET completo nem refresh global.
+                      const v = rotas.visto(l.slug, new Date().toISOString());
+                      fetch(v.url, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(v.body),
+                      })
+                        .then(async (r) => {
+                          checarSessao(r, rotas);
+                          if (!r.ok) return;
+                          const confs = confirmacoesDeVisto(await r.json().catch(() => null), l.slug);
+                          if (confs) caixaCtx?.confirmarVarias(confs);
+                        })
+                        .catch(() => {});
+                    }}
                     onToggleSelect={() =>
                       setSelecionadas((cur) => {
                         const next = new Set(cur);

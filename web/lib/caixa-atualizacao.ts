@@ -276,7 +276,7 @@ export function aplicarConfirmacaoNaConversa(c: ConversaFila, alt: AlteracaoConf
   let out = c;
 
   if (alt.vistoEm && !(c.ultimaEm && c.ultimaEm > alt.vistoEm)) {
-    out = { ...out, naoLidas: 0 };
+    out = { ...out, naoLidas: 0, markedUnread: false };
   }
 
   if (alt.resolvidoEm) {
@@ -351,10 +351,26 @@ export function aplicarAlteracoes(
   });
   // Esperando: corte posterior à espera aposenta a espera (como no servidor);
   // mensagem depois do corte volta a esperar normalmente.
-  const esperando = dados.esperando.filter((e: EsperaFila) => {
-    const alt = porChave.get(e.slug);
-    return !(alt?.resolvidoEm && e.desde <= alt.resolvidoEm);
-  });
+  // A referência é a última mensagem-gatilho: espera reativada (desde antigo,
+  // ultimaEm depois do corte) não sai. Texto só se algum lado não for data.
+  const esperando = dados.esperando
+    .filter((e: EsperaFila) => {
+      const alt = porChave.get(e.slug);
+      if (!alt?.resolvidoEm) return true;
+      const ref = e.ultimaEm ?? e.desde;
+      const refMs = msDe(ref);
+      const cortMs = msDe(alt.resolvidoEm);
+      const aposentada =
+        Number.isFinite(refMs) && Number.isFinite(cortMs) ? refMs <= cortMs : ref <= alt.resolvidoEm;
+      return !aposentada;
+    })
+    .map((e: EsperaFila) => {
+      const alt = porChave.get(e.slug);
+      if (!alt?.vistoEm || !e.temNova) return e;
+      const refMs = msDe(e.ultimaEm ?? e.desde);
+      const vistoMs = msDe(alt.vistoEm);
+      return Number.isFinite(refMs) && Number.isFinite(vistoMs) && refMs <= vistoMs ? { ...e, temNova: false } : e;
+    });
   return { dados: { ...dados, conversas, esperando }, vigentes, incorporadas };
 }
 

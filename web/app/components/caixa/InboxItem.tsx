@@ -47,6 +47,7 @@ export function InboxItem({
   selecionavel = false,
   selecionada = false,
   onToggleSelect,
+  onReabrirAtual,
   mostrarLinha = false,
 }: {
   linha: LinhaFila;
@@ -60,6 +61,8 @@ export function InboxItem({
   selecionavel?: boolean;
   selecionada?: boolean;
   onToggleSelect?: () => void;
+  /** Re-clique na conversa já aberta com msg nova: confirma o visto sem recarregar a fila. */
+  onReabrirAtual?: () => void;
 }) {
   // Pede atenção (espera, IA ou não lidas): nome forte. O resto fica mais leve.
   const lida = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
@@ -91,7 +94,7 @@ export function InboxItem({
           {linha.ia ? (
             <EstadoDaIa ia={linha.ia} />
           ) : linha.esperaDesde ? (
-            <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} />
+            <AnelEspera ms={Math.max(0, agoraMs - Date.parse(linha.esperaDesde))} nivel={linha.slaNivel ?? null} nova={linha.temMsgNova} />
           ) : (
             <>
               {linha.silenciada && <Icone nome="mute" tamanho={13} className="text-fg-mute" aria-label="Silenciada" />}
@@ -111,7 +114,7 @@ export function InboxItem({
             <span className="text-fg-faint">sem mensagens</span>
           )}
         </span>
-        <Contador n={linha.naoLidas} destaque={linha.mencao} className="shrink-0" />
+        <Contador n={linha.naoLidas} destaque={linha.mencao} tom={linha.temMsgNova ? "ok" : undefined} className="shrink-0" />
       </span>
       {/* As etiquetas usam a largura inteira abaixo da prévia, sem disputar espaço com o nome e o horário. */}
       <span
@@ -201,7 +204,13 @@ export function InboxItem({
   }
 
   return (
-    <Link href={href} data-slug={linha.slug} aria-current={atual ? "page" : undefined} className={classeLinha}>
+    <Link
+      href={href}
+      data-slug={linha.slug}
+      aria-current={atual ? "page" : undefined}
+      onClick={atual && linha.temMsgNova ? () => onReabrirAtual?.() : undefined}
+      className={classeLinha}
+    >
       {conteudo}
     </Link>
   );
