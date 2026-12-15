@@ -61,6 +61,10 @@ export interface EsperaFila {
   previa: string;
   /** ISO do começo da espera. */
   desde: string;
+  /** ISO da última mensagem-gatilho (para priorizar msg nova e reativar Paradas). */
+  ultimaEm?: string;
+  /** true quando há mensagem nova desde o visto efetivo (ou markedUnread). */
+  temNova?: boolean;
 }
 
 /** Uma conversa da lista completa: o recorte serializável do resumo do chat. */
@@ -182,6 +186,8 @@ export interface LinhaFila extends AtribuicaoFila {
   naoLidas: number;
   silenciada: boolean;
   ultimaEm: string | null;
+  /** Destaque verde: mensagem nova desde o visto (ou markedUnread). */
+  temMsgNova?: boolean;
 }
 
 export type IdSecao = 'esperando' | 'paradas' | 'ia' | 'fixadas' | 'conversas' | 'arquivadas';
@@ -248,6 +254,22 @@ export function normalizar(texto: string): string {
     .replace(/\p{M}/gu, '')
     .toLocaleLowerCase('pt-BR')
     .trim();
+}
+
+/** Ordena esperas: msg nova no topo (por ultimaEm desc), depois desde mais antigo, menção por último. */
+export function compararEspera(
+  a: { temNova?: boolean; ultimaEm?: string | null; desde: string; mencao?: boolean },
+  b: { temNova?: boolean; ultimaEm?: string | null; desde: string; mencao?: boolean },
+): number {
+  if (Boolean(a.temNova) !== Boolean(b.temNova)) return a.temNova ? -1 : 1;
+  if (a.temNova && b.temNova) {
+    const d = Date.parse(b.ultimaEm ?? b.desde) - Date.parse(a.ultimaEm ?? a.desde);
+    if (d !== 0) return d;
+  }
+  const porDesde = Date.parse(a.desde) - Date.parse(b.desde);
+  if (porDesde !== 0) return porDesde;
+  if (Boolean(a.mencao) !== Boolean(b.mencao)) return a.mencao ? -1 : 1;
+  return 0;
 }
 
 /** Mídia na prévia vem como "[áudio]": mostra só "áudio". */
@@ -359,6 +381,7 @@ export function montarFila(
       naoLidas: c?.naoLidas ?? 0,
       silenciada: c?.silenciada ?? false,
       ultimaEm: c?.ultimaEm ?? c?.capturaDesde ?? null,
+      temMsgNova: false,
       departamento: c?.departamento ?? null,
       departamentoNome: c?.departamentoNome ?? null,
       departamentoSugerido: c?.departamentoSugerido ?? false,
@@ -400,26 +423,38 @@ export function montarFila(
   // Esperando você: só a entrega viva (a resposta já está saindo) tira a conversa daqui. Com
   // pergunta da triagem pendente, a linha fica e ganha a marca do OK. Mais antigo primeiro, mas
   // só o que ainda dá para salvar: espera de mais de 7 dias vai para "Paradas", recolhida no fim.
+  // Parada pela última msg (reativa quem voltou a escrever sem zerar o tempo sem retorno).
   const comEntrega = new Set(entrada.entregas.filter((e) => estadoDaEntrega(e)).map((e) => e.slug));
   const esperaViva = entrada.esperando.filter((e) => !comEntrega.has(e.slug));
-  const parada = (e: EsperaFila) => opts.agoraMs !== undefined && opts.agoraMs - Date.parse(e.desde) > ESPERA_PARADA_MS;
-  const linhaDaEspera = (e: EsperaFila): LinhaFila => ({
-    ...base(e.slug, e.nome),
-    ...slaDaEspera(e.slug, e.desde),
-    mencao: e.motivo === 'mentioned',
-    esperaDesde: e.desde,
-    aguardaOk: okPorSlug.get(e.slug)?.n ?? null,
-    previa: { de: e.de, texto: semColchetes(e.previa) },
-  });
+  const refParada = (e: EsperaFila) => e.ultimaEm ?? e.desde;
+  const parada = (e: EsperaFila) =>
+    opts.agoraMs !== undefined && opts.agoraMs - Date.parse(refParada(e)) > ESPERA_PARADA_MS;
+  const linhaDaEspera = (e: EsperaFila): LinhaFila => {
+    const linhaBase = base(e.slug, e.nome);
+    return {
+      ...linhaBase,
+      ...slaDaEspera(e.slug, e.desde),
+      mencao: e.motivo === 'mentioned',
+      esperaDesde: e.desde,
+      aguardaOk: okPorSlug.get(e.slug)?.n ?? null,
+      previa: { de: e.de, texto: semColchetes(e.previa) },
+      temMsgNova: Boolean(e.temNova),
+      naoLidas: e.temNova ? Math.max(1, linhaBase.naoLidas) : linhaBase.naoLidas,
+    };
+  };
   const linhasEspera = esperaViva
     .filter((e) => !parada(e))
-    .sort((a, b) => a.desde.localeCompare(b.desde))
+    .sort((a, b) => compararEspera({ ...a, mencao: a.motivo === 'mentioned' }, { ...b, mencao: b.motivo === 'mentioned' }))
     .map(linhaDaEspera);
   const linhasParadas = esperaViva
     .filter(parada)
-    .sort((a, b) => b.desde.localeCompare(a.desde))
+    .sort((a, b) => {
+      if (Boolean(a.temNova) !== Boolean(b.temNova)) return a.temNova ? -1 : 1;
+      return Date.parse(b.desde) - Date.parse(a.desde);
+    })
     .map(linhaDaEspera);
   const slugsEspera = new Set(linhasEspera.map((l) => l.slug));
+  const novasPorSlug = new Set(esperaViva.filter((e) => e.temNova).map((e) => e.slug));
 
   const q = normalizar(opts.filtro ?? '');
   const tipoFiltro = opts.tipo ?? 'todos';
@@ -474,13 +509,38 @@ export function montarFila(
       return {
         ...linha,
         ...(e ? slaDaEspera(slug, e.desde) : {}),
-        ...(e ? { mencao: e.motivo === 'mentioned', esperaDesde: e.desde, aguardaOk: okPorSlug.get(slug)?.n ?? null } : {}),
+        ...(e
+          ? {
+              mencao: e.motivo === 'mentioned',
+              esperaDesde: e.desde,
+              aguardaOk: okPorSlug.get(slug)?.n ?? null,
+              temMsgNova: Boolean(e.temNova),
+              naoLidas: e.temNova ? Math.max(1, linha.naoLidas) : linha.naoLidas,
+            }
+          : {}),
         ...(doIa ? { ia: doIa.ia } : {}),
       };
     };
     const recente = (a: LinhaFila, b: LinhaFila) => (b.ultimaEm ?? '').localeCompare(a.ultimaEm ?? '');
     const porEspera = (a: LinhaFila, b: LinhaFila) => {
-      if (a.esperaDesde && b.esperaDesde) return a.esperaDesde.localeCompare(b.esperaDesde);
+      if (a.esperaDesde && b.esperaDesde) {
+        const ea = esperaPorSlugViva.get(a.slug);
+        const eb = esperaPorSlugViva.get(b.slug);
+        return compararEspera(
+          {
+            temNova: ea?.temNova ?? a.temMsgNova,
+            ultimaEm: ea?.ultimaEm ?? a.ultimaEm,
+            desde: a.esperaDesde,
+            mencao: a.mencao,
+          },
+          {
+            temNova: eb?.temNova ?? b.temMsgNova,
+            ultimaEm: eb?.ultimaEm ?? b.ultimaEm,
+            desde: b.esperaDesde,
+            mencao: b.mencao,
+          },
+        );
+      }
       if (a.esperaDesde) return -1;
       if (b.esperaDesde) return 1;
       return recente(a, b);
@@ -514,7 +574,9 @@ export function montarFila(
     } else if (opts.vista === 'adiadas') {
       linhaDoTempo((c) => c.status === 'adiada');
     } else if (opts.vista === 'nao_lidas') {
-      linhaDoTempo((c) => c.naoLidas > 0 || Boolean(c.markedUnread));
+      linhaDoTempo(
+        (c) => c.naoLidas > 0 || Boolean(c.markedUnread) || Boolean(esperaPorSlugViva.get(c.slug)?.temNova),
+      );
     } else {
       const naLista = new Set(entrada.conversas.map((c) => c.slug));
       const foraDaLista = [...new Set([...esperaViva.map((e) => e.slug), ...ia.keys()])]
@@ -522,7 +584,7 @@ export function montarFila(
         // Conversa que não veio na lista (raro): entra na linha do tempo pela espera.
         .map((slug) => {
           const e = esperaPorSlugViva.get(slug);
-          return { ...completa(slug, e?.nome), ultimaEm: e?.desde ?? null };
+          return { ...completa(slug, e?.nome), ultimaEm: e?.ultimaEm ?? e?.desde ?? null };
         });
       linhaDoTempo(() => true, foraDaLista);
     }
@@ -535,7 +597,9 @@ export function montarFila(
   }
   for (const c of entrada.conversas) {
     const id = c.linha ?? 'principal';
-    (contagensPorLinha[id] ??= { esperando: 0, naoLidas: 0 }).naoLidas += c.naoLidas;
+    (contagensPorLinha[id] ??= { esperando: 0, naoLidas: 0 }).naoLidas += novasPorSlug.has(c.slug)
+      ? Math.max(1, c.naoLidas)
+      : c.naoLidas;
   }
   return {
     secoes,

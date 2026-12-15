@@ -51,7 +51,29 @@ export const resumoDoAtendente = cache(
 );
 
 export function paraEspera(i: InboxItem): EsperaFila {
-  return { slug: i.slug, linha: i.linha, nome: i.groupName, motivo: i.reason, de: i.who, previa: i.preview, desde: i.waitingSince };
+  return {
+    slug: i.slug,
+    linha: i.linha,
+    nome: i.groupName,
+    motivo: i.reason,
+    de: i.who,
+    previa: i.preview,
+    desde: i.waitingSince,
+    ultimaEm: i.timestamp,
+    ...(i.temNova !== undefined ? { temNova: i.temNova } : {}),
+  };
+}
+
+/** Irmãos de DM pela chave canônica: uma passagem O(n), nunca filter por conversa. */
+function irmaosPorCanonico(chaves: Iterable<string>, canonicoDe: (k: string) => string): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  for (const k of new Set(chaves)) {
+    const c = canonicoDe(k);
+    const lista = m.get(c);
+    if (lista) lista.push(k);
+    else m.set(c, [k]);
+  }
+  return m;
 }
 
 /** O que a atribuição precisa para virar nome na lista. Lido uma vez por fila. */
@@ -99,6 +121,7 @@ export function paraConversa(
   triage?: TriageState,
   agoraMs: number = Date.now(),
   placas?: string[],
+  irmaosChaves?: readonly string[],
 ): ConversaFila {
   const chaveCompleta = chaveDoGrupo(g);
   const snoozedRaw = triage?.snoozedUntil[chaveCompleta] ?? null;
@@ -124,7 +147,9 @@ export function paraConversa(
             ? 'aberta'
             : 'resolvida'
           : rawStatus ?? 'aberta';
-  const markedUnread = Boolean(triage?.markedUnread[chaveCompleta]);
+  const markedUnread = Boolean(
+    triage?.markedUnread[chaveCompleta] || irmaosChaves?.some((k) => triage?.markedUnread[k]),
+  );
   const linhaRec = linhaPorId(g.linha ?? idDaLinhaPadrao(registroDeLinhas()), registroDeLinhas());
   const os = ctx.os?.[chaveCompleta] ?? ctx.os?.[chave] ?? null;
   return {
@@ -284,7 +309,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
   const inicioLeitura = Date.now();
   const grupos = await conversasDaRequisicao();
   const [inbox, ia, ctx, canonicoDe, triage, placasPorId, expediente] = await Promise.all([
-    buildInbox({ grupos }),
+    buildInbox({ grupos, priorizarNovas: true }),
     iaDaCaixa(),
     contextoAtribuicao(),
     canonicoGlobal(),
@@ -295,6 +320,10 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
   const agora = Date.now();
   const placasDe = (chave: string, slug: string, canonico: string) =>
     placasPorId.get(chave) ?? placasPorId.get(slug) ?? placasPorId.get(canonico);
+  const porCanonico = irmaosPorCanonico(
+    grupos.map((g) => chaveDoGrupo(g)),
+    canonicoDe,
+  );
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // A lista do dono não agrupa DM partida, mas a atribuição mora no slug canônico (onde as rotas gravam):
@@ -302,7 +331,8 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     conversas: comEsperasSemConversa(
       grupos.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
-        return paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico));
+        const irmaos = [...new Set([canonico, ...(porCanonico.get(canonico) ?? [])])];
+        return paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico), irmaos);
       }),
       inbox,
       ctx,
@@ -338,20 +368,33 @@ export async function filaDaEquipe(
 ): Promise<DadosFila> {
   const inicioLeitura = Date.now();
   const [inbox, ctx, triage, placasPorId, expediente] = await Promise.all([
-    buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe }),
+    buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe, priorizarNovas: true }),
     contextoAtribuicao(),
     readTriage(),
     placasDoCrm(),
     lerExpedienteWeb().catch(() => null),
   ]);
   const agora = Date.now();
+  const porCanonico = irmaosPorCanonico(
+    [...chats, ...lista.map((g) => chaveDoGrupo(g))],
+    canonicoDe,
+  );
   const dados: DadosFila = {
     esperando: inbox.map(paraEspera),
     // Atribuição no slug canônico (o mesmo da espera): DM partida (telefone × LID) é uma conversa só.
     conversas: comEsperasSemConversa(
       lista.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
-        return paraConversa(g, ctx, canonico, triage, agora, placasPorId.get(chaveDoGrupo(g)) ?? (chaveDoGrupo(g) === g.slug ? placasPorId.get(g.slug) : undefined) ?? placasPorId.get(canonico));
+        const irmaos = [...new Set([canonico, ...(porCanonico.get(canonico) ?? [])])];
+        return paraConversa(
+          g,
+          ctx,
+          canonico,
+          triage,
+          agora,
+          placasPorId.get(chaveDoGrupo(g)) ?? (chaveDoGrupo(g) === g.slug ? placasPorId.get(g.slug) : undefined) ?? placasPorId.get(canonico),
+          irmaos,
+        );
       }),
       inbox,
       ctx,
@@ -381,7 +424,7 @@ export async function filaDaEquipe(
  * propaga para quem chamou tratar (o POST a engole: a fila segue sem sugestão).
  */
 export async function classificarEsperandoDoDono(): Promise<void> {
-  const [inbox, canonicoDe] = await Promise.all([buildInbox(), canonicoGlobal()]);
+  const [inbox, canonicoDe] = await Promise.all([buildInbox({ priorizarNovas: true }), canonicoGlobal()]);
   const pendentes: PendenteDepartamento[] = inbox.map((i) => ({ slug: canonicoDe(i.slug), desde: i.waitingSince }));
   await classificarPendentes(pendentes);
 }
@@ -391,7 +434,7 @@ export async function classificarEsperandoDaEquipe(
   canonicoDe: (slug: string) => string,
 ): Promise<void> {
   // Slugs já canônicos (agruparConversas), como na espera de `filaDaEquipe`.
-  const inbox = await buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe });
+  const inbox = await buildInbox({ slugs: chats, ignorarSilenciados: true, canonicoDe, priorizarNovas: true });
   const pendentes: PendenteDepartamento[] = inbox.map((i) => ({ slug: i.slug, desde: i.waitingSince }));
   await classificarPendentes(pendentes);
 }
