@@ -43,8 +43,12 @@ import { FilaEnvio } from './humano/fila.js';
 import { logger } from './logger.js';
 import { AncorasGruposStore } from './storage/ancorasGruposStore.js';
 import { FileStore } from './storage/fileStore.js';
-import { alertarDiscoSeCheio, aplicarRetencaoNoDataDir, limparTemporariosOrfaos } from './storage/manutencao.js';
 import { adquirirLockInstancia, arquivoLockInstancia } from './storage/lock-instancia.js';
+import {
+  alertarDiscoSeCheio,
+  aplicarRetencaoNoDataDir,
+  limparTemporariosOrfaos,
+} from './storage/manutencao.js';
 import { setGroupSlugOverrides } from './storage/paths.js';
 import { PresenceStore } from './storage/presenceStore.js';
 import { StatusStore } from './storage/statusStore.js';

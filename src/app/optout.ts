@@ -46,7 +46,9 @@ function separarPrefixo(chave: string): { prefixo: string; puro: string } {
 }
 
 /** Lê o sidecar `.contacts.json` da linha; ausente/inválido = vazio. */
-async function lerSidecar(contatosArquivo: string): Promise<Record<string, { phone?: string; lid?: string }>> {
+async function lerSidecar(
+  contatosArquivo: string,
+): Promise<Record<string, { phone?: string; lid?: string }>> {
   try {
     const raw = JSON.parse(await readFile(contatosArquivo, 'utf8')) as SidecarContatos;
     return raw?.contacts && typeof raw.contacts === 'object' ? raw.contacts : {};

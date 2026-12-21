@@ -66,15 +66,27 @@ describe('opt-out de pós-venda (coletor)', () => {
     await writeFile(
       arquivo,
       JSON.stringify({
-        'oficina--dm-40000000000001': { id: 'oficina--dm-40000000000001', nome: 'Maria', veiculos: [] },
-        'oficina--dm-5511987650001': { id: 'oficina--dm-5511987650001', nome: 'Maria', veiculos: [] },
+        'oficina--dm-40000000000001': {
+          id: 'oficina--dm-40000000000001',
+          nome: 'Maria',
+          veiculos: [],
+        },
+        'oficina--dm-5511987650001': {
+          id: 'oficina--dm-5511987650001',
+          nome: 'Maria',
+          veiculos: [],
+        },
         'dm-5511987650001': { id: 'dm-5511987650001', nome: 'Maria', veiculos: [] },
         'outra--dm-5511987650001': { id: 'outra--dm-5511987650001', nome: 'Maria', veiculos: [] },
       }),
       'utf8',
     );
     expect(
-      await registrarOptOut(arquivo, chavesCrm('dm-40000000000001', 'oficina'), '2026-12-14T14:00:00.000Z'),
+      await registrarOptOut(
+        arquivo,
+        chavesCrm('dm-40000000000001', 'oficina'),
+        '2026-12-14T14:00:00.000Z',
+      ),
     ).toBe(true);
     const crm = JSON.parse(await readFile(arquivo, 'utf8')) as Record<
       string,

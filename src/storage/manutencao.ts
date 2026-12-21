@@ -73,7 +73,12 @@ export function linhasPermitidas(linhas: string[], corteMs: number): RetencaoRes
     try {
       const obj: unknown = JSON.parse(t);
       if (obj && typeof obj === 'object') {
-        const bruto = 'ts' in obj && typeof obj.ts === 'number' ? obj.ts : 'timestamp' in obj ? obj.timestamp : undefined;
+        const bruto =
+          'ts' in obj && typeof obj.ts === 'number'
+            ? obj.ts
+            : 'timestamp' in obj
+              ? obj.timestamp
+              : undefined;
         if (typeof bruto === 'number' && Number.isFinite(bruto)) ts = bruto;
         else if (typeof bruto === 'string') {
           const n = Date.parse(bruto);
@@ -174,7 +179,11 @@ export async function alertarDiscoSeCheio(
     const status = await verificarDisco(dir, opts);
     if (status.alerta) {
       log.warn(
-        { dir, pct: Number(status.pct.toFixed(1)), livreMB: Math.round(status.livreBytes / 1048576) },
+        {
+          dir,
+          pct: Number(status.pct.toFixed(1)),
+          livreMB: Math.round(status.livreBytes / 1048576),
+        },
         'Disco do DATA_DIR acima do limite de alerta',
       );
     }
