@@ -82,7 +82,10 @@ código — então NÃO burle o `confirmar`. Pra saber o modo de um chat sem env
 O operador cria contas e departamentos em `/equipe`, escolhe os membros e seu nome na assinatura.
 Toda a equipe vê todas as conversas, sem acesso a QR, notas nem copiloto. A Caixa tem
 vistas Fila, Esperando, Departamento, Minhas e Todas. Cada conversa pode ter departamento e
-responsável: assumir, delegar ou soltar; responder assume e resolver solta. A IA pré-seleciona
+responsável: assumir, delegar ou soltar; responder assume e resolver solta. Resposta do
+operador pelo próprio WhatsApp (celular ou web) resolve a conversa sozinha, igual ao botão:
+60 s depois do último balão, se o cliente não escreveu depois e o corte gravado ainda não cobre
+a resposta (`src/app/resolver-resposta-manual.ts`, que chama `POST /api/triage` do painel local). A IA pré-seleciona
 o departamento quando disponível (modelo escolhido em **Configurações › Avançado › Modelos de IA**); sem IA, fica sem
 departamento até a escolha manual. Envios pelo painel levam `*Nome:*` na primeira linha; MCP,
 plantão, sync e envios humanos não levam assinatura. O envio passa pelos bloqueios da revisão

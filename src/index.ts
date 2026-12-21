@@ -15,9 +15,9 @@
  */
 
 import { watch } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Agendador } from './app/agendador.js';
 import { AntiFlood } from './app/anti-flood.js';
@@ -31,9 +31,10 @@ import { JobsStore } from './app/jobs.js';
 import { arquivoCrm, chavesCrm, ehOptOut, estaComOptOut, registrarOptOut } from './app/optout.js';
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
+import { ResolverRespostaManual, resolverViaPainel } from './app/resolver-resposta-manual.js';
 import { SlaVigia } from './app/sla-vigia.js';
 import { obterChavesVapid } from './app/web-push.js';
-import { env, ultimos4DoJid } from './config/env.js';
+import { chaveDaConversa, env, ultimos4DoJid } from './config/env.js';
 import { GroupConfig } from './config/groups.js';
 import { startControlServer } from './control/server.js';
 import type { GroupInfo } from './core/message.js';
@@ -213,6 +214,32 @@ async function main(): Promise<void> {
     linhaId: env.WAC_LINHA_ID,
   });
   const ultimoInboundPorSlug = new Map<string, number>();
+  // Resposta pelo celular/web resolve a conversa no painel (como o botão Resolver).
+  const resolverResposta = new ResolverRespostaManual({
+    ultimoInboundMs: async (slug) =>
+      Math.max(
+        ultimoInboundPorSlug.get(slug) ?? 0,
+        Date.parse((await ausencia.ultimoInboundEm(slug)) ?? '') || 0,
+      ),
+    corteAtualMs: async (slug) => {
+      try {
+        const triage = JSON.parse(
+          await readFile(env.WAC_TRIAGE_FILE ?? join(env.DATA_DIR, '.triage.json'), 'utf8'),
+        ) as { resolved?: Record<string, string> };
+        return Date.parse(triage?.resolved?.[chaveDaConversa(slug)] ?? '') || 0;
+      } catch {
+        return 0;
+      }
+    },
+    resolver: resolverViaPainel({
+      porta: Number(process.env.PORT) || 3000,
+      usuario: process.env.PANEL_USER,
+      senha: process.env.PANEL_PASS,
+      chave: (slug) => chaveDaConversa(slug),
+    }),
+    aoFalhar: (err, slug) =>
+      logger.warn({ err, slug }, 'resolver por resposta manual: o painel não resolveu a conversa.'),
+  });
   const agendador = new Agendador({
     jobs,
     fila,
@@ -278,6 +305,9 @@ async function main(): Promise<void> {
             .aoMensagemRecebida({ slug, jid: msg.groupJid, sender: msg.sender })
             .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
         } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
+          if (msg.origem === 'celular' || msg.origem === 'web') {
+            resolverResposta.aoResponder(slug, msg.timestamp);
+          }
           void ausencia
             .aoMensagemDaEquipe(slug)
             .catch((err) =>
@@ -349,6 +379,7 @@ async function main(): Promise<void> {
     antiFlood,
     agendador,
     slaVigia,
+    resolverResposta,
   );
 
   logger.info('🚀 Coletor iniciando...');
@@ -427,6 +458,7 @@ function registerShutdown(
   antiFlood: AntiFlood,
   agendador?: Agendador,
   slaVigia?: SlaVigia,
+  resolverResposta?: ResolverRespostaManual,
 ): void {
   let closing = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -438,6 +470,7 @@ function registerShutdown(
     radar.stop();
     slaVigia?.stop();
     agendador?.stop();
+    resolverResposta?.parar();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await fila.parar();
     await gateway.stop();
