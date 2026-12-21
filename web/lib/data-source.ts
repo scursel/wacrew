@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { erroAntiFlood } from './anti-flood-feedback';
-import { ehCaminhoAbsoluto } from './caminho-midia';
 import { cloudFetch, cloudJson, cloudPost, cloudPostForm, cloudRequest, mcpRemote } from './cloud';
 import type { Contacts } from './contacts';
 import { buildContacts, readContactSidecar } from './contacts';
@@ -16,7 +15,8 @@ import type { Dashboard } from './dashboard';
 import type { CaixaEntrada, OpcoesCaixa } from './caixa-de-entrada';
 import type { EntradaEvento, EstadoAgenda, Evento, PatchEvento } from './google/evento';
 import { chaveDe, normalizarChave, registroSintetizado, type RegistroLinhas } from './linhas';
-import { registroDeLinhas, slugPuroDoPedido, urlDeControleDoPedido } from './paths';
+import { midiaDeChatRelativa } from './outbound-media';
+import { registroDeLinhas, safeDataPath, slugPuroDoPedido, urlDeControleDoPedido } from './paths';
 import { canonicalSlug, matchGrupo, type GroupRef } from './resolve-grupo';
 import { slugify } from './slug';
 
@@ -422,21 +422,28 @@ interface SendMediaArgs {
   linha?: string;
 }
 /**
- * Caminho que o `responder_midia` manda pro `dsSendMedia`. Absoluto passa como veio.
- * Relativo (mediaPath): `resolveLocal` roda sempre (é ele que recusa caminho fora do
- * DATA_DIR). Local: devolve o absoluto, como antes. Remoto: absoluto só se o arquivo
- * existir aqui; senão segue relativo, pra nuvem resolver no DATA_DIR dela (mídia
- * recebida, ainda só na nuvem).
+ * Caminho que o `responder_midia` manda pro `dsSendMedia`. Só mídia de chat passa
+ * (`midiaDeChatRelativa`): mediaPath relativo ou absoluto dentro de uma pasta de
+ * mídia do DATA_DIR. `/etc/passwd`, `api-tokens.json`, `..` e dotfile são recusados
+ * antes de qualquer leitura ou upload. Local: devolve o absoluto. Remoto: absoluto
+ * só se o arquivo existir aqui (o `dsSendMedia` sobe os bytes); senão segue o
+ * relativo, pra nuvem resolver no DATA_DIR dela (nunca o caminho do Mac).
  */
-export function caminhoEnvioMidia(
-  path: string,
-  resolveLocal: (rel: string) => string,
-  existe: (abs: string) => boolean,
-): string {
-  if (ehCaminhoAbsoluto(path)) return path;
-  const local = resolveLocal(path);
+export function caminhoEnvioMidia(path: string, existe: (abs: string) => boolean = existsSync): string {
+  const rel = midiaDeChatRelativa(path);
+  const local = safeDataPath(rel);
   if (!mcpRemote()) return local;
-  return existe(local) ? local : path;
+  return existe(local) ? local : rel;
+}
+
+/**
+ * Foto do `editar_perfil`: mesma allowlist do envio de mídia. Local: absoluto no
+ * DATA_DIR (o coletor lê do disco). Remoto: o relativo, porque `/api/profile` da
+ * nuvem não recebe bytes e o caminho do Mac não existe lá.
+ */
+export function caminhoFotoPerfil(path: string): string {
+  const rel = midiaDeChatRelativa(path);
+  return mcpRemote() ? rel : safeDataPath(rel);
 }
 
 export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): Promise<void> {

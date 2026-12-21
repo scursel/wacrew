@@ -196,14 +196,14 @@ describe('modo REMOTO (flag=1) — busca via HTTP', () => {
   });
 
   it('mediaPath relativo não baixado: caminhoEnvioMidia devolve relativo e dsSendMedia remoto o posta assim', async () => {
-    vi.stubEnv('WAC_MCP_REMOTE', '1');
-    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response('{"ok":true}', { status: 200 }));
     const { caminhoEnvioMidia, dsSendMedia } = await import('./data-source');
     const rel = 'grupo-a/image/nao-baixado.jpg';
-    const path = caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false);
+    const path = caminhoEnvioMidia(rel, () => false);
     expect(path).toBe(rel);
     await dsSendMedia({ jid: 'x@g.us', kind: 'image', path });
     const body = JSON.parse((fetchSpy.mock.calls[0]![1] as RequestInit).body as string);
@@ -212,47 +212,39 @@ describe('modo REMOTO (flag=1) — busca via HTTP', () => {
   });
 
   it('mediaPath relativo baixado localmente (remoto): caminhoEnvioMidia devolve o absoluto local', async () => {
-    vi.stubEnv('WAC_MCP_REMOTE', '1');
-    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
     const { caminhoEnvioMidia } = await import('./data-source');
     const rel = 'grupo-a/image/baixado.jpg';
-    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => true)).toBe(join('/dados', rel));
+    expect(caminhoEnvioMidia(rel, () => true)).toBe(join(dataDir, rel));
   });
 
-  it('mediaPath relativo em modo LOCAL: caminhoEnvioMidia continua devolvendo o absoluto, sem checar existência', async () => {
-    vi.stubEnv('WAC_MCP_REMOTE', '0');
-    vi.stubEnv('WAC_CLOUD_URL', '');
+  it('absoluto de mídia no DATA_DIR que não existe aqui (remoto): segue relativo, nunca o caminho local', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
     const { caminhoEnvioMidia } = await import('./data-source');
-    const rel = 'grupo-a/image/nao-baixado.jpg';
-    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false)).toBe(join('/dados', rel));
+    expect(caminhoEnvioMidia(join(dataDir, 'grupo-a', 'video', 'v.mp4'), () => false)).toBe('grupo-a/video/v.mp4');
   });
 
-  it('caminho absoluto (Windows, POSIX) não passa por resolveLocal; relativo passa', async () => {
-    vi.stubEnv('WAC_MCP_REMOTE', '0');
-    vi.stubEnv('WAC_CLOUD_URL', '');
-    const { caminhoEnvioMidia } = await import('./data-source');
-    const noDataDir = (r: string): string => {
-      throw new Error(`Caminho fora de DATA_DIR bloqueado: ${r}`);
-    };
-    const winPath = 'C:\\Users\\me\\foto.png';
-    expect(caminhoEnvioMidia(winPath, noDataDir, () => false)).toBe(winPath);
-    const posixPath = '/home/me/foto.png';
-    expect(caminhoEnvioMidia(posixPath, noDataDir, () => false)).toBe(posixPath);
-    const uncPath = '\\\\servidor\\compartilhado\\foto.png';
-    expect(() => caminhoEnvioMidia(uncPath, noDataDir, () => false)).toThrow('Caminho fora de DATA_DIR bloqueado');
-    const rel = 'grupo-a/image/foto.png';
-    expect(caminhoEnvioMidia(rel, (r) => join('/dados', r), () => false)).toBe(join('/dados', rel));
+  it('remoto: /etc/passwd, /proc/self/environ e DATA_DIR/api-tokens.json são recusados antes de qualquer upload', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    await writeFile(join(dataDir, 'api-tokens.json'), '[]');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const { caminhoEnvioMidia, caminhoFotoPerfil } = await import('./data-source');
+    for (const p of ['/etc/passwd', '/proc/self/environ', join(dataDir, 'api-tokens.json'), `${dataDir}/grupo-a/image/../../api-tokens.json`]) {
+      expect(() => caminhoEnvioMidia(p, () => true)).toThrow(/não é mídia/);
+      expect(() => caminhoFotoPerfil(p)).toThrow(/não é mídia/);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('mediaPath relativo fora do DATA_DIR: resolveLocal lança antes de qualquer envio', async () => {
-    vi.stubEnv('WAC_MCP_REMOTE', '1');
-    vi.stubEnv('WAC_CLOUD_URL', 'https://nuvem.exemplo');
-    const { caminhoEnvioMidia } = await import('./data-source');
-    const resolve = (r: string) => {
-      if (r.includes('..')) throw new Error('Caminho fora de DATA_DIR bloqueado');
-      return join('/dados', r);
-    };
-    expect(() => caminhoEnvioMidia('../fora.jpg', resolve, () => false)).toThrow('fora de DATA_DIR');
+  it('caminhoFotoPerfil remoto manda o relativo (a nuvem resolve no DATA_DIR dela), nunca o caminho do Mac', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    const { caminhoFotoPerfil } = await import('./data-source');
+    expect(caminhoFotoPerfil(join(dataDir, 'grupo-a', 'image', 'foto.jpg'))).toBe('grupo-a/image/foto.jpg');
+    expect(caminhoFotoPerfil('grupo-a/avatar.jpg')).toBe('grupo-a/avatar.jpg');
   });
 });
 
@@ -561,5 +553,51 @@ describe('dsLinhas (multi-linha)', () => {
     const { dsLinhas } = await import('./data-source');
     const reg = await dsLinhas();
     expect(reg.linhas.map((l) => l.id)).toEqual(['principal', 'oficina']);
+  });
+});
+
+describe('caminhos de mídia do MCP em modo LOCAL — allowlist de mídia de chat', () => {
+  beforeEach(() => {
+    vi.stubEnv('WAC_MCP_REMOTE', '0');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+  });
+
+  it('mediaPath relativo: devolve o absoluto no DATA_DIR, sem checar existência', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    const { caminhoEnvioMidia, caminhoFotoPerfil } = await import('./data-source');
+    const rel = 'grupo-a/image/nao-baixado.jpg';
+    expect(caminhoEnvioMidia(rel, () => false)).toBe(join(dataDir, rel));
+    expect(caminhoFotoPerfil(rel)).toBe(join(dataDir, rel));
+  });
+
+  it('absoluto de mídia dentro do DATA_DIR passa', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    const { caminhoEnvioMidia, caminhoFotoPerfil } = await import('./data-source');
+    const abs = join(dataDir, 'grupo-a', 'image', 'foto.png');
+    expect(caminhoEnvioMidia(abs, () => false)).toBe(abs);
+    expect(caminhoFotoPerfil(abs)).toBe(abs);
+  });
+
+  it('recusa absoluto fora do DATA_DIR, api-tokens.json, traversal, dotfile e UNC', async () => {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    const { caminhoEnvioMidia, caminhoFotoPerfil } = await import('./data-source');
+    const ruins = [
+      '/etc/passwd',
+      '/proc/self/environ',
+      '/home/me/foto.png',
+      join(dataDir, 'api-tokens.json'),
+      `${dataDir}/grupo-a/image/../../api-tokens.json`,
+      '../fora.jpg',
+      'grupo-a/image/../../../etc/passwd',
+      join(dataDir, '.ia', 'image', 'x.jpg'),
+      '\\\\servidor\\compartilhado\\foto.png',
+    ];
+    for (const p of ruins) {
+      expect(() => caminhoEnvioMidia(p, () => true), p).toThrow(/não é mídia/);
+      expect(() => caminhoFotoPerfil(p), p).toThrow(/não é mídia/);
+    }
   });
 });
