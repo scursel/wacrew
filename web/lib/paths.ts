@@ -204,6 +204,16 @@ export function urlDeControleDoPedido(chaveOuSlug?: string | null, linhaExplicit
   return controlUrlDaLinha(linhaIdDoPedido(chaveOuSlug, linhaExplicita));
 }
 
+/** Cabeçalho JSON + Bearer do coletor quando CONTROL_TOKEN está configurado. */
+export function cabecalhoControle(extra: Record<string, string> = {}): Record<string, string> {
+  const token = process.env.CONTROL_TOKEN?.trim();
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
 /** Slug puro (dentro da linha) de uma chave recebida num pedido. */
 export function slugPuroDoPedido(chaveOuSlug: string): string {
   const registro = registroDeLinhas();

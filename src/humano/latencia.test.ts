@@ -115,6 +115,40 @@ describe('calcularLatencia — modificadores', () => {
     expect(calcularLatencia({ ...base, decorrido_s: 10_000 }, rng).esperaAteDigitar_s).toBe(5);
   });
 
+  it('madrugada/domingo com segurarEnvios: cobre até a abertura mesmo passando do teto do chat', () => {
+    const rng = () => 0.5;
+    const segurado = calcularLatencia(
+      {
+        ...base,
+        hora: 3,
+        diaSemana: 0,
+        foraDoExpediente: true,
+        segurarPor_s: 9000,
+        latenciaMaxima_s: 120,
+      },
+      rng,
+    );
+    expect(segurado.esperaAteDigitar_s).toBe(9000);
+  });
+
+  it("urgencia 'agora' não fura o segurarEnvios de madrugada/domingo", () => {
+    const rng = () => 0.5;
+    const s = calcularLatencia(
+      {
+        ...base,
+        hora: 3,
+        diaSemana: 0,
+        foraDoExpediente: true,
+        segurarPor_s: 7200,
+        urgencia: 'agora',
+      },
+      rng,
+    );
+    expect(s.regime).toBe('agora');
+    expect(s.esperaAteDigitar_s).toBe(7200);
+    expect(s.esperaAteLer_s).toBe(0);
+  });
+
   it('clamp na latência máxima do chat', () => {
     const s = calcularLatencia(
       { ...base, gapDesdeCliente_s: 7200, latenciaMaxima_s: 120 },

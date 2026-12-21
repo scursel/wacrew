@@ -58,6 +58,30 @@ describe('proxy /api/control', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('aguardar=true usa timeout longo (não corta em 15 s) e repassa o Authorization', async () => {
+    const fetchMock = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+
+    const res = await POST(
+      new Request('http://localhost/api/control/send', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ jid: JID, text: 'oi', aguardar: true }),
+      }),
+      { params: Promise.resolve({ path: ['send'] }) },
+    );
+    expect(res.status).toBe(200);
+    const ms = timeoutSpy.mock.calls.at(-1)?.[0] ?? 0;
+    expect(ms).toBeGreaterThan(60_000);
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect((init?.headers as Record<string, string>).authorization).toBe(`Bearer ${TOKEN}`);
+    timeoutSpy.mockRestore();
+  });
+
   it('responde 502 com JSON quando o coletor está fora do ar', async () => {
     vi.stubGlobal(
       'fetch',

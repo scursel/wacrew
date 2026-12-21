@@ -18,7 +18,9 @@ function separarPrefixo(chave: string): { prefixo: string; puro: string } {
 }
 
 /** Telefone canônico de um user-part: mapeado no sidecar, ou o próprio id se não for LID. */
-function telefoneDe(c: Contacts, userPart: string): string | null {
+type MapaContatos = Pick<Contacts, 'phones' | 'lids'>;
+
+function telefoneDe(c: MapaContatos, userPart: string): string | null {
   const p = c.phones.get(userPart);
   if (p) return p;
   if (c.lids.has(userPart)) return null;
@@ -32,7 +34,7 @@ function telefoneDe(c: Contacts, userPart: string): string | null {
  */
 export function slugsIrmaosDeDm(
   slug: string,
-  c: Contacts,
+  c: MapaContatos,
   existentes: ReadonlySet<string>,
 ): string[] {
   const { prefixo, puro } = separarPrefixo(slug);
@@ -53,7 +55,7 @@ export function slugsIrmaosDeDm(
  * LID conhecido e não aponta pra outro número), senão o menor — o mesmo
  * resultado em qualquer ordem.
  */
-export function slugCanonicoDm(irmaos: string[], c: Contacts): string {
+export function slugCanonicoDm(irmaos: string[], c: MapaContatos): string {
   for (const s of irmaos) {
     const { prefixo, puro } = separarPrefixo(s);
     const id = /^dm-(\d+)$/.exec(puro)?.[1];

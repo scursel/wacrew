@@ -1,4 +1,6 @@
+import type { Contacts } from "./contacts";
 import type { ContatoCrm } from "./contatos-crm";
+import { slugsIrmaosDeDm } from "./dm-irmaos";
 import { formatarPlaca } from "./placa";
 import { veiculosEfetivos, type Veiculo } from "./veiculos";
 
@@ -50,13 +52,25 @@ export function vencendoEstaSemana(
   contatos: Record<string, ContatoCrm>,
   agoraMs: number = Date.now(),
   timezone = "America/Sao_Paulo",
+  contacts?: Pick<Contacts, "phones" | "lids">,
 ): ItemPosVenda[] {
   const hoje = dataNoFuso(agoraMs, timezone);
   const limite = dataNoFuso(agoraMs + 7 * DIA_MS, timezone);
   const out: ItemPosVenda[] = [];
+  const existentes = contacts ? new Set(Object.keys(contatos)) : null;
 
   for (const contato of Object.values(contatos)) {
     if (contato.posVendaOptOutEm) continue;
+    // Opt-out no irmão LID/telefone da MESMA linha também vale para esta ficha.
+    if (
+      contacts &&
+      existentes &&
+      slugsIrmaosDeDm(contato.id, contacts, existentes).some(
+        (s) => s !== contato.id && Boolean(contatos[s]?.posVendaOptOutEm),
+      )
+    ) {
+      continue;
+    }
     for (const v of veiculosEfetivos(contato)) {
       const base = {
         contatoId: contato.id,

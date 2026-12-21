@@ -493,9 +493,13 @@ export async function dsEditarPerfil(args: PerfilArgs): Promise<void> {
   if (mcpRemote()) { await cloudPost('/api/profile', args); return; }
   const controle = controlePara(args);
   const fwd = async (rota: string, body: unknown): Promise<void> => {
+    const token = process.env.CONTROL_TOKEN?.trim();
     const res = await fetch(`${controle}${rota}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(body),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };

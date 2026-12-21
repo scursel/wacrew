@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { buildContacts } from "@/lib/contacts";
 import { lerContatosCrm, salvarContatoCrm } from "@/lib/contatos-crm";
+import { slugsIrmaosDeDm } from "@/lib/dm-irmaos";
 import { destinoDaChave } from "@/lib/equipe/destino";
 import { lerExpedienteWeb } from "@/lib/expediente-web";
 import { aprovarJob, criarJob, dispensarJob, listarJobs } from "@/lib/jobs";
@@ -21,14 +23,19 @@ export const dynamic = "force-dynamic";
  * registra o opt-out manual. Envio é sempre 1-a-1 pela fila do coletor.
  */
 export async function GET() {
-  const [crm, cfg, jobs] = await Promise.all([lerContatosCrm(), lerExpedienteWeb(), listarJobs()]);
-  const itens = vencendoEstaSemana(crm, Date.now(), cfg.timezone).map((item) => {
+  const [crm, cfg, jobs, contacts] = await Promise.all([
+    lerContatosCrm(),
+    lerExpedienteWeb(),
+    listarJobs(),
+    buildContacts().catch(() => null),
+  ]);
+  const itens = vencendoEstaSemana(crm, Date.now(), cfg.timezone, contacts ?? undefined).map((item) => {
     const pendente = jobs.find(
       (j) =>
         j.tipo === "posvenda" &&
         (j.estado === "aguardando_aprovacao" || j.estado === "agendada") &&
         j.payload?.contatoId === item.contatoId &&
-        j.payload?.veiculoIds === item.veiculoId,
+        j.payload?.veiculoId === item.veiculoId,
     );
     return { ...item, textoSugerido: textoPosVenda(item), jobPendenteId: pendente?.id ?? null, jobPendenteEstado: pendente?.estado ?? null };
   });
@@ -43,8 +50,12 @@ export async function POST(req: Request) {
     const contatoId = typeof corpo.contatoId === "string" ? corpo.contatoId.trim() : "";
     const veiculoId = typeof corpo.veiculoId === "string" ? corpo.veiculoId.trim() : "";
     if (!contatoId) return NextResponse.json({ error: "contatoId é obrigatório" }, { status: 400 });
-    const [crm, cfg] = await Promise.all([lerContatosCrm(), lerExpedienteWeb()]);
-    const item: ItemPosVenda | undefined = vencendoEstaSemana(crm, Date.now(), cfg.timezone).find(
+    const [crm, cfg, contacts] = await Promise.all([
+      lerContatosCrm(),
+      lerExpedienteWeb(),
+      buildContacts().catch(() => null),
+    ]);
+    const item: ItemPosVenda | undefined = vencendoEstaSemana(crm, Date.now(), cfg.timezone, contacts ?? undefined).find(
       (i) => i.contatoId === contatoId && (!veiculoId || i.veiculoId === veiculoId),
     );
     if (!item) {
@@ -52,6 +63,15 @@ export async function POST(req: Request) {
     }
     const jid = await destinoDaChave(contatoId).catch(() => null);
     if (!jid) return NextResponse.json({ error: "não achei o destino deste cliente" }, { status: 409 });
+    // Já preparado (dupla execução, retry): devolve o pendente em vez de duplicar.
+    const pendente = (await listarJobs()).find(
+      (j) =>
+        j.tipo === "posvenda" &&
+        (j.estado === "aguardando_aprovacao" || j.estado === "agendada") &&
+        j.payload?.contatoId === contatoId &&
+        j.payload?.veiculoId === item.veiculoId,
+    );
+    if (pendente) return NextResponse.json({ ok: true, job: pendente });
     const texto =
       typeof corpo.texto === "string" && corpo.texto.trim() ? corpo.texto.trim() : textoPosVenda(item);
     const criado = await criarJob({
@@ -87,15 +107,27 @@ export async function POST(req: Request) {
   if (acao === "optout") {
     const contatoId = typeof corpo.contatoId === "string" ? corpo.contatoId.trim() : "";
     if (!contatoId) return NextResponse.json({ error: "contatoId é obrigatório" }, { status: 400 });
-    const crm = await lerContatosCrm();
+    const [crm, contacts] = await Promise.all([lerContatosCrm(), buildContacts().catch(() => null)]);
     const contato = crm[contatoId];
     if (!contato) return NextResponse.json({ error: "contato não encontrado" }, { status: 404 });
-    await salvarContatoCrm({ ...contato, posVendaOptOutEm: new Date().toISOString() });
+    const agora = new Date().toISOString();
+    // SAIR numa ficha vale para os irmãos LID/telefone da mesma linha.
+    const irmaos = contacts
+      ? slugsIrmaosDeDm(contatoId, contacts, new Set(Object.keys(crm))).filter((c) => c in crm)
+      : [];
+    const alvos = new Set<string>([contatoId, ...irmaos]);
+    for (const alvo of alvos) {
+      const reg = crm[alvo];
+      if (reg && !reg.posVendaOptOutEm) {
+        await salvarContatoCrm({ ...reg, posVendaOptOutEm: agora });
+      }
+    }
     const jobs = await listarJobs();
     for (const j of jobs) {
       if (
         j.tipo === "posvenda" &&
-        j.payload?.contatoId === contatoId &&
+        typeof j.payload?.contatoId === "string" &&
+        alvos.has(j.payload.contatoId) &&
         (j.estado === "aguardando_aprovacao" || j.estado === "agendada")
       ) {
         await dispensarJob(j.id).catch(() => {});

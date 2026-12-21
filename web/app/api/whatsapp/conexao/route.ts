@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { urlDeControleDoPedido } from "@/lib/paths";
+import { cabecalhoControle, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   try {
     const res = await fetch(`${controle}${rota}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: cabecalhoControle(),
       body: "{}",
       signal: AbortSignal.timeout(10_000),
     });

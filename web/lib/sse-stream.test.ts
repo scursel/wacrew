@@ -238,3 +238,67 @@ describe('abrirStreamEventos multi-linha (fontes)', () => {
     expect(dados(aoVivo.frames).find((d) => d.data.id === 'p9')!.data).toMatchObject({ slug: 'a', linha: 'principal' });
   });
 });
+
+describe('abrirStreamEventos item 32: fonte nova, remoção e presença', () => {
+  it('fonte nova começa no fim do arquivo (sem reemitir o passado)', async () => {
+    await mkdir(join(dir, 'c'));
+    await writeFile(join(dir, 'c', 'messages.jsonl'), linha(evento({ id: 'velha' })));
+    const fontes = [{ linha: 'principal', dataDir: dir, slugs: ['a'], padrao: true }];
+    const { frames, h } = abrir({
+      slugs: [],
+      fontes: [...fontes],
+      descobrirFontes: async () => [
+        ...fontes,
+        { linha: 'principal', dataDir: dir, slugs: ['a', 'c'], padrao: true },
+      ],
+    });
+    await h.drainAll();
+    expect(dados(frames).some((d) => d.data.id === 'velha')).toBe(false);
+    await appendFile(join(dir, 'c', 'messages.jsonl'), linha(evento({ id: 'nova-c' })));
+    await espera(() => dados(frames).some((d) => d.data.id === 'nova-c'));
+    // não duplica em polls seguintes
+    await h.drainAll();
+    expect(dados(frames).filter((d) => d.data.id === 'nova-c')).toHaveLength(1);
+  });
+
+  it('slug removido da descoberta para de emitir', async () => {
+    let atuais = ['a', 'b'];
+    const { frames, h } = abrir({
+      slugs: ['a'],
+      descobrirSlugs: async () => atuais,
+    });
+    await h.drainAll();
+    await appendFile(join(dir, 'b', 'messages.jsonl'), linha(evento({ id: 'b1' })));
+    await espera(() => dados(frames).some((d) => d.data.id === 'b1'));
+    atuais = ['a'];
+    await h.drainAll();
+    await appendFile(join(dir, 'b', 'messages.jsonl'), linha(evento({ id: 'b2' })));
+    await new Promise((r) => setTimeout(r, 120));
+    await h.drainAll();
+    expect(dados(frames).some((d) => d.data.id === 'b2')).toBe(false);
+    // a continua chegando
+    await appendFile(join(dir, 'a', 'messages.jsonl'), linha(evento({ id: 'a2' })));
+    await espera(() => dados(frames).some((d) => d.data.id === 'a2'));
+  });
+
+  it('emite event: presence para slugs conhecidos quando .presence.json muda', async () => {
+    const { frames, h } = abrir({ slugs: ['a'], presencas: true });
+    await h.drainAll();
+    await writeFile(
+      join(dir, '.presence.json'),
+      JSON.stringify({
+        version: 1,
+        updatedAt: '',
+        presences: {
+          a: { chatJid: '1@s.whatsapp.net', participant: '5511999999999@s.whatsapp.net', state: 'composing', lastSeen: null, updatedAt: Date.now() },
+          outro: { chatJid: '2@s.whatsapp.net', participant: '', state: 'available', lastSeen: null, updatedAt: Date.now() },
+        },
+      }),
+    );
+    await espera(() => frames.some((f) => f.startsWith('event: presence')));
+    const ev = frames.filter((f) => f.startsWith('event: presence'));
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toContain('"slug":"a"');
+    expect(ev[0]).toContain('"status":"typing"');
+  });
+});

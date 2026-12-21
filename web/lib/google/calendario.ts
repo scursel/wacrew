@@ -27,12 +27,21 @@ const LIMITE_DE_USO = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'qu
 
 const cache = new Map<string, { em: number; valor: unknown }>();
 let geracao = 0;
+/** Incrementada a cada desconexão: renovação em voo de antes não pode regravar token. */
+let sessao = 0;
 let renovando: Promise<string> | null = null;
 
 /** Toda escrita (e conectar/desconectar) limpa o cache: a leitura seguinte vai ao Google. */
 export function limparCache(): void {
   cache.clear();
   geracao++;
+}
+
+/** Marca a sessão como desconectada: nenhuma renovação em voo persiste token depois. */
+export function invalidarSessao(): void {
+  sessao++;
+  renovando = null;
+  limparCache();
 }
 
 async function comCache<T>(chave: string, carregar: () => Promise<T>): Promise<T> {
@@ -54,9 +63,12 @@ async function accessToken(forcar = false): Promise<string> {
   if (!t) throw new ErroAgenda('desconectado');
   if (!forcar && t.access_token && t.expira_em - 60_000 > Date.now()) return t.access_token;
   if (renovando) return renovando;
-  renovando = (async () => {
+  const minhaSessao = sessao;
+  const promessa = (async () => {
     try {
       const novo = await renovar(cfg, t.refresh_token);
+      // Desconectou durante a renovação: o token novo não volta para o volume.
+      if (minhaSessao !== sessao) throw new ErroAgenda('desconectado');
       await gravarToken({
         ...t,
         access_token: novo.access_token,
@@ -66,13 +78,22 @@ async function accessToken(forcar = false): Promise<string> {
       return novo.access_token;
     } catch (e) {
       // Permissão revogada no Google: o token guardado não serve mais.
-      if (e instanceof ErroAgenda && e.codigo === 'desconectado') await apagarToken();
+      if (minhaSessao === sessao && e instanceof ErroAgenda && e.codigo === 'desconectado') await apagarToken();
       throw e;
-    } finally {
-      renovando = null;
     }
   })();
-  return renovando;
+  const marcada = promessa.then(
+    (v) => {
+      if (renovando === marcada) renovando = null;
+      return v;
+    },
+    (e) => {
+      if (renovando === marcada) renovando = null;
+      throw e;
+    },
+  );
+  renovando = marcada;
+  return marcada;
 }
 
 async function erroDoGoogle(res: Response): Promise<ErroAgenda> {

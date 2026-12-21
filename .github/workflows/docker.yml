@@ -32,9 +32,30 @@ env:
   IMAGEM: ghcr.io/${{ github.repository }}
 
 jobs:
+  # Gate de qualidade: impede publicar imagem com teste/tipo/lint quebrado.
+  qualidade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - run: npm ci
+      - run: npm --prefix web ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: ./node_modules/.bin/tsc --noEmit
+        working-directory: web
+      - run: npm run check
+
   # Cada arquitetura compila na sua própria máquina (ARM nativo, sem emulação, que deixaria o
   # build do painel lento demais) e sobe só por digest; o job seguinte junta as duas sob as tags.
   build:
+    needs: qualidade
     strategy:
       fail-fast: true
       matrix:
@@ -81,7 +102,7 @@ jobs:
           retention-days: 1
 
   publicar:
-    needs: build
+    needs: [qualidade, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

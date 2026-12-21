@@ -251,7 +251,7 @@ function coletorPadraoDoAmbiente(env, dataDirPainel) {
       AUTH_DIR: env.AUTH_DIR || resolve(RAIZ_REPO, 'auth'),
       DATA_DIR: env.DATA_DIR || dataDirPainel,
       GROUPS_CONFIG: env.GROUPS_CONFIG || env.WAC_GROUPS_CONFIG || resolve(RAIZ_REPO, 'groups.config.json'),
-      CONTROL_PORT: String(env.CONTROL_PORT || env.WAC_CONTROL_PORT || 4310),
+      CONTROL_PORT: String(env.WAC_CONTROL_PORT || env.CONTROL_PORT || 4310),
       WAC_LINHA_ID: 'principal',
       WAC_LINHA_PADRAO_ID: 'principal',
       ...envsGlobaisDoPainel(dataDirPainel),
@@ -499,7 +499,9 @@ if (!spec.padrao && key.startsWith('linha:')) delete envFilho.PAIR_NUMBER;
     // WAC_CONTROL_PORT do ambiente (4310 no compose) tem precedência sobre
     // CONTROL_PORT na resolução do coletor — sem espelhar, toda linha herdaria
     // a porta da principal e colidiria (EADDRINUSE em loop no smoke).
-    if (spec.env.CONTROL_PORT) envFilho.WAC_CONTROL_PORT = spec.env.CONTROL_PORT;
+    if (spec.env.WAC_CONTROL_PORT || spec.env.CONTROL_PORT) {
+      envFilho.WAC_CONTROL_PORT = spec.env.WAC_CONTROL_PORT || spec.env.CONTROL_PORT;
+    }
     const child = spawn(bin, args, {
       cwd: RAIZ_REPO,
       env: envFilho,

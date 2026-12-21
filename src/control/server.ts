@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -303,6 +303,23 @@ export function startControlServer(
     });
   }
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
+  /** Rotas mutantes sensíveis: `/reset-session`, `/reconnect`, `/pair-code`, `/profile/*`.
+   * Com `CONTROL_TOKEN` definido, exigem Bearer válido (fail closed: sem token, 401). */
+  const rotaMutanteComToken = (req: IncomingMessage): boolean => {
+    if (req.method !== 'POST') return false;
+    const url = req.url?.split('?')[0] ?? '';
+    return (
+      url === '/reset-session' ||
+      url === '/reconnect' ||
+      url === '/pair-code' ||
+      url.startsWith('/profile/')
+    );
+  };
+  const tokenConfere = (recebido: string, esperado: string): boolean => {
+    const a = createHash('sha256').update(recebido).digest();
+    const b = createHash('sha256').update(`Bearer ${esperado}`).digest();
+    return timingSafeEqual(a, b) && recebido === `Bearer ${esperado}`;
+  };
   const atender = (req: IncomingMessage, res: ServerResponse) => {
     const json = (code: number, body: unknown) => {
       res.writeHead(code, {
@@ -311,6 +328,14 @@ export function startControlServer(
       });
       res.end(JSON.stringify(body));
     };
+
+    const tokenEsperado = process.env.CONTROL_TOKEN?.trim();
+    if (tokenEsperado && rotaMutanteComToken(req)) {
+      if (!tokenConfere(req.headers.authorization ?? '', tokenEsperado)) {
+        json(401, { error: 'não autorizado' });
+        return;
+      }
+    }
 
     /** Anti-flood: true = pode enviar; false = já respondeu 429 com o motivo. */
     const passaAntiFlood = (p: {

@@ -29,6 +29,20 @@ describe('web-push collector', () => {
     expect(b.privateKey).toBe(a.privateKey);
   });
 
+  it('arquivo VAPID corrompido NÃO é sobrescrito nem regenera as chaves', async () => {
+    const arquivo = join(dir, '.vapid-keys.json');
+    await writeFile(arquivo, '{isto não é json', 'utf8');
+    await expect(obterChavesVapid(dir)).rejects.toThrow();
+    expect(await readFile(arquivo, 'utf8')).toBe('{isto não é json');
+  });
+
+  it('arquivo VAPID com JSON válido mas sem chaves também não regenera', async () => {
+    const arquivo = join(dir, '.vapid-keys.json');
+    await writeFile(arquivo, JSON.stringify({ subject: 'mailto:x@y' }), 'utf8');
+    await expect(obterChavesVapid(dir)).rejects.toThrow();
+    expect(JSON.parse(await readFile(arquivo, 'utf8'))).toEqual({ subject: 'mailto:x@y' });
+  });
+
   it('envia notificação para inscritos e remove endpoints expirados (410)', async () => {
     await writeFile(
       join(dir, '.push-subscriptions.json'),

@@ -19,10 +19,10 @@ import {
   zonaDeAtribuicao,
 } from './escritorio-zonas';
 import { writeJsonAtomic } from './json-store';
-import { safeDataPath } from './paths';
+import { presenceFileDaLinha, safeDataPath } from './paths';
 
 type LinksMap = Record<string, { repoPath?: string; github?: string; cliente?: string }>;
-import type { PresenceView } from './presence';
+import { lerPresencasArquivo, type PresenceView } from './presence';
 import type { SlaBand } from './sla';
 import { readTriage, type TriageState } from './triage';
 
@@ -138,6 +138,16 @@ export interface ClienteEscritorio extends ClienteLinha {
 }
 
 const ASSENTOS_FILE = () => safeDataPath('.escritorio-assentos.json');
+const LINKS_FILE = () => safeDataPath('links.json');
+
+async function lerLinks(): Promise<LinksMap> {
+  try {
+    const parsed = JSON.parse(await readFile(LINKS_FILE(), 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as LinksMap) : {};
+  } catch {
+    return {};
+  }
+}
 
 export async function lerConfigAssentos(): Promise<ClienteAssentosConfig> {
   try {
@@ -636,6 +646,7 @@ function montarCardsEscritorio(
   agora: number,
   catalogo: CatalogoEscritorio = CATALOGO_VAZIO,
   autocenter?: MontarEscritorioAutocenter,
+  presencas: Record<string, PresenceView> = {},
 ): EstadoEscritorioPayload {
   const ignorar = new Set(catalogo.ignorar);
   const fixadosSet = new Set(assentos.fixados ?? []);
@@ -736,7 +747,7 @@ function montarCardsEscritorio(
   return {
     clientes: ordenarCards(cards),
     clientesAutocenter,
-    presencas: {},
+    presencas,
     autonomo: triage.autonomo ?? {},
     notas: triage.notes ?? {},
     assentos,
@@ -751,9 +762,11 @@ async function computarEstadoEscritorio(
   ensureRootCloudEnv();
   const agora = Date.now();
   const desde30d = new Date(agora - 30 * 24 * 60 * 60_000).toISOString();
-  const [assentos, catalogo] = await Promise.all([
+  const [assentos, catalogo, links, presencas] = await Promise.all([
     lerConfigAssentos(),
     lerCatalogoEscritorio(),
+    lerLinks(),
+    lerPresencasArquivo(presenceFileDaLinha(idDaLinhaPadrao(registroDeLinhas()))),
   ]);
   const autocenter = incluirAutocenter
     ? await Promise.all([
@@ -787,7 +800,7 @@ async function computarEstadoEscritorio(
         cloudJson<TriageState>('/api/triage'),
       ]);
       const payload = montarCardsEscritorio(
-        {},
+        links,
         { ...dash, linhas: soPadrao(dash.linhas) },
         caixaSoPadrao(caixa),
         soPadrao(groupsSummary),
@@ -796,6 +809,7 @@ async function computarEstadoEscritorio(
         agora,
         catalogo,
         autocenter,
+        presencas,
       );
       estadoCache = { atualizadoEm: agora, payload, temAutocenter: incluirAutocenter };
       return payload;
@@ -813,7 +827,7 @@ async function computarEstadoEscritorio(
   ]);
 
   const payload = montarCardsEscritorio(
-    {},
+    links,
     { ...dash, linhas: soPadrao(dash.linhas) },
     caixaSoPadrao(caixa),
     soPadrao(groupsSummary),
@@ -822,6 +836,7 @@ async function computarEstadoEscritorio(
     agora,
     catalogo,
     autocenter,
+    presencas,
   );
   estadoCache = { atualizadoEm: agora, payload, temAutocenter: incluirAutocenter };
   return payload;
@@ -850,13 +865,7 @@ export async function carregarEstadoEscritorio(
     }
   }
 
-  if (forceFresh || precisaAutocenter) {
-    refreshInFlight = computarEstadoEscritorio(incluirAutocenter).finally(() => {
-      refreshInFlight = null;
-    });
-    return refreshInFlight;
-  }
-
+  // Duas abas/eventos concorrentes compartilham a mesma recarga: não sobrescreve.
   if (!refreshInFlight) {
     refreshInFlight = computarEstadoEscritorio(incluirAutocenter).finally(() => {
       refreshInFlight = null;

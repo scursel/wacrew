@@ -46,19 +46,8 @@ export interface PresenceView {
  * Tolera ausência do arquivo (coletor antigo/offline) e aplica TTL para não
  * mostrar "digitando…" preso. Retorna null quando não há nada útil a mostrar.
  */
-export async function readPresence(chaveOuSlug: string): Promise<PresenceView | null> {
-  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
-  let entry: PresenceEntry | undefined;
-  try {
-    const raw = await readFile(presenceFileDaLinha(linha), 'utf8');
-    const data = JSON.parse(raw) as PresenceSidecar;
-    entry = data?.presences?.[slug];
-  } catch {
-    return null; // sem sidecar ou JSON inválido → sem presença
-  }
-  if (!entry) return null;
-
-  const age = Date.now() - (entry.updatedAt ?? 0);
+export function resolverPresenca(entry: PresenceEntry, agora = Date.now()): PresenceView | null {
+  const age = agora - (entry.updatedAt ?? 0);
   const lastSeen = typeof entry.lastSeen === 'number' ? entry.lastSeen : null;
   const participante = (entry.participant ?? '').split('@')[0]?.split(':')[0] || null;
 
@@ -71,4 +60,35 @@ export async function readPresence(chaveOuSlug: string): Promise<PresenceView | 
   // Offline / paused / estados expirados: só vale a pena se soubermos o lastSeen.
   if (lastSeen) return { status: 'offline', lastSeen, participante };
   return null;
+}
+
+/** Lê um sidecar `.presence.json` pelos slugs puros e resolve a presença atual de cada um. */
+export async function lerPresencasArquivo(arquivo: string): Promise<Record<string, PresenceView>> {
+  const out: Record<string, PresenceView> = {};
+  let data: PresenceSidecar;
+  try {
+    data = JSON.parse(await readFile(arquivo, 'utf8')) as PresenceSidecar;
+  } catch {
+    return out;
+  }
+  const agora = Date.now();
+  for (const [slug, entry] of Object.entries(data?.presences ?? {})) {
+    const view = resolverPresenca(entry, agora);
+    if (view) out[slug] = view;
+  }
+  return out;
+}
+
+export async function readPresence(chaveOuSlug: string): Promise<PresenceView | null> {
+  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
+  let entry: PresenceEntry | undefined;
+  try {
+    const raw = await readFile(presenceFileDaLinha(linha), 'utf8');
+    const data = JSON.parse(raw) as PresenceSidecar;
+    entry = data?.presences?.[slug];
+  } catch {
+    return null; // sem sidecar ou JSON inválido → sem presença
+  }
+  if (!entry) return null;
+  return resolverPresenca(entry);
 }

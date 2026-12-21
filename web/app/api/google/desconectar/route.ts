@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { limparCache } from "@/lib/google/calendario";
+import { invalidarSessao } from "@/lib/google/calendario";
 import { revogar } from "@/lib/google/oauth";
 import { apagarToken, lerToken } from "@/lib/google/token-store";
 
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export async function POST() {
   const t = await lerToken();
   if (t) await revogar(t.refresh_token);
+  invalidarSessao();
   await apagarToken();
-  limparCache();
   return NextResponse.json({ ok: true });
 }

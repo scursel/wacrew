@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { AtendimentoSidebar, AvisoDesconectado } from "@/app/components/AtendimentoSidebar";
 import { Caixa } from "@/app/components/caixa/Caixa";
 import { RotasPainelProvider } from "@/app/components/RotasPainel";
+import { ProvedorTempoReal } from "@/app/components/TempoRealProvider";
 import { filaDaEquipe } from "@/lib/caixa-dados";
 import { listaDaPagina, paginaDoAtendente } from "@/lib/equipe/pagina";
 import { garantirBaseline } from "@/lib/triage-baseline";
@@ -16,7 +17,8 @@ export default async function AtendimentoLayout({ children }: Readonly<{ childre
   if (!p) redirect("/");
   const dados = await filaDaEquipe(p.a.chats, p.canonicoDe, (await listaDaPagina()) ?? [], p.a.usuario.login);
   return (
-    <RotasPainelProvider modo="atendimento">
+    <ProvedorTempoReal>
+      <RotasPainelProvider modo="atendimento">
       <div className="relative flex h-dvh overflow-hidden max-[860px]:flex-col-reverse">
         <AtendimentoSidebar nome={p.a.usuario.nome} naoLidas={dados.conversas.filter((c) => c.naoLidas > 0).length} />
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -25,6 +27,7 @@ export default async function AtendimentoLayout({ children }: Readonly<{ childre
           </Caixa>
         </main>
       </div>
-    </RotasPainelProvider>
+      </RotasPainelProvider>
+    </ProvedorTempoReal>
   );
 }

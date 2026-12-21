@@ -18,6 +18,8 @@ export interface KanbanState {
   cartoes: Record<string, string>;
   /** Modelo do quadro: livre (colunas do operador) ou oficina (etapas da OS). */
   modelo?: 'livre' | 'oficina';
+  /** Quadro livre preservado enquanto o modelo oficina está ativo. */
+  livre?: { colunas: KanbanColuna[]; cartoes: Record<string, string> };
 }
 
 /** Etapas da OS-lite (Feature 5): ids estáveis das colunas do modelo oficina. */
@@ -47,15 +49,36 @@ export const ROTULO_ETAPA_OFICINA: Record<EtapaOficina, string> = {
  * Cartões existentes sem coluna oficina voltam para a primeira (recebido).
  */
 export function estadoOficina(atual: KanbanState): KanbanState {
+  // Guarda o quadro livre uma única vez para que voltar ao modelo livre
+  // restaure colunas e posições dos cartões.
+  const livre =
+    atual.livre ??
+    (atual.modelo === 'oficina'
+      ? undefined
+      : { colunas: atual.colunas, cartoes: atual.cartoes });
   return {
     modelo: 'oficina',
-    colunas: ETAPAS_OFICINA.map((id) => ({ id, nome: ROTULO_ETAPA_OFICINA[id] })),
+    colunas: ETAPAS_OFICINA.map((id) => ({
+      id,
+      nome: ROTULO_ETAPA_OFICINA[id],
+      ...(atual.colunas.find((c) => c.id === id)?.recolhida !== undefined
+        ? { recolhida: atual.colunas.find((c) => c.id === id)!.recolhida }
+        : {}),
+    })),
     cartoes: Object.fromEntries(
       Object.entries(atual.cartoes).filter(([, col]) =>
         (ETAPAS_OFICINA as readonly string[]).includes(col),
       ),
     ),
+    ...(livre ? { livre } : {}),
   };
+}
+
+/** Volta ao modelo livre restaurando as colunas/posições preservadas. */
+export function estadoLivre(atual: KanbanState): KanbanState {
+  if (!atual.livre) return { ...atual, modelo: 'livre' };
+  const { livre, ...resto } = atual;
+  return { ...resto, modelo: 'livre', colunas: livre.colunas, cartoes: livre.cartoes };
 }
 
 /** Coluna do quadro oficina para uma etapa da OS (só faz sentido no modelo oficina). */

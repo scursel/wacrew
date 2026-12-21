@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   ClienteEscritorio,
   ContatoProjetoEscritorio,
@@ -35,6 +35,18 @@ interface PainelClienteEscritorioProps {
   onWalkTo: () => void;
   onRefreshEstado: () => void;
   onToggleMesa?: (slug: string, acao: 'ocupar_mesa' | 'liberar_mesa') => Promise<void>;
+}
+
+/** Decisão de sincronização da nota: monta nova nota, base e se deve gravar estado. */
+export function sincronizarNota(
+  atual: string,
+  baseAnterior: string,
+  novaBase: string,
+  trocouCliente: boolean,
+): { nota: string } {
+  if (trocouCliente) return { nota: novaBase };
+  // Mesmo cliente: atualização do servidor só entra se o operador não estiver editando.
+  return { nota: atual === baseAnterior ? novaBase : atual };
 }
 
 const BRL = new Intl.NumberFormat('pt-BR', {
@@ -99,8 +111,13 @@ export function PainelClienteEscritorio({
 
   const linkConversaAtiva = contatoCanalAtivo?.dmSlug ?? canalInterno ?? cliente.slug;
 
+  const slugNotaRef = useRef(cliente.slug);
+  const notaBaseRef = useRef(notaInicial);
   useEffect(() => {
-    setNota(notaInicial);
+    const trocouCliente = slugNotaRef.current !== cliente.slug;
+    slugNotaRef.current = cliente.slug;
+    setNota((atual) => sincronizarNota(atual, notaBaseRef.current, notaInicial, trocouCliente).nota);
+    notaBaseRef.current = notaInicial;
   }, [notaInicial, cliente.slug]);
 
   useEffect(() => {

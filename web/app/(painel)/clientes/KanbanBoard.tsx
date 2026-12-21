@@ -5,7 +5,7 @@ import { corDoPonto } from "@/app/components/Etiqueta";
 import { cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
 import { ordenarCards } from "@/lib/clientes-ordem";
-import { colunaDoCartao, estadoOficina, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
+import { colunaDoCartao, estadoLivre, estadoOficina, moverCartao, type KanbanState, salvarComRollback } from "@/lib/kanban";
 import { CartaoCliente } from "./CartaoCliente";
 import { IcFechar, IcMais, IcSetaBaixo } from "./icones";
 import { MenuMoverColuna } from "./MenuMoverColuna";
@@ -105,7 +105,7 @@ setErroKanban(null);
         <span className="mr-1 text-[12px] text-fg-faint">Quadro</span>
         <button
           type="button"
-          onClick={() => void aplicar({ ...kanban, modelo: "livre" }, { acao: "modelo-livre" })}
+          onClick={() => void aplicar(estadoLivre(kanban), { acao: "modelo-livre" })}
           aria-pressed={kanban.modelo !== "oficina"}
           className={cn(
             "min-h-[32px] rounded-full border px-2.5 text-[12px] font-medium",

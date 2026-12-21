@@ -99,13 +99,29 @@ async function proxy(req: Request, path: string[]): Promise<NextResponse> {
     return NextResponse.json({ error: "linha desconhecida" }, { status: 400 });
   }
 
+  // `aguardar: true` segura a conexão até o envio (latência humana: minutos).
+  // O timeout curto só vale para as demais chamadas.
+  let aguardar = false;
+  if (corpo) {
+    try {
+      const parsed = JSON.parse(corpo) as Record<string, unknown>;
+      aguardar = parsed.aguardar === true;
+    } catch {
+      /* corpo não-JSON: trata como chamada curta */
+    }
+  }
+  const timeoutMs = aguardar ? 15 * 60_000 : 15_000;
+  const auth = req.headers.get("authorization");
   let upstream: Response;
   try {
     upstream = await fetch(`${controlUrlDaLinha(linhaId)}/${upstreamRoute}${search ? `?${search}` : ""}`, {
       method: req.method,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(auth ? { authorization: auth } : {}),
+      },
       body: corpo,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     return NextResponse.json({ error: "collector unreachable" }, { status: 502 });

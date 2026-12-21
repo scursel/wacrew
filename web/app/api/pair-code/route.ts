@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { urlDeControleDoPedido } from "@/lib/paths";
+import { cabecalhoControle, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   try {
     const res = await fetch(`${controle}/pair-code`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: cabecalhoControle(),
       body: JSON.stringify({ number }),
       signal: AbortSignal.timeout(15_000),
     });

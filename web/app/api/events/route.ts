@@ -152,6 +152,7 @@ export async function GET(req: Request) {
           papelDe,
           entregas: true,
           incluirEventos: modoTodos,
+          presencas: true,
           descobrirFontes,
         },
         (frame) => {

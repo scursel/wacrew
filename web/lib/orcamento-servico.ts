@@ -138,12 +138,22 @@ async function reconciliar(store: Awaited<ReturnType<typeof lerOrcamentos>>, cha
   const h48Enviada = jobsDoRegistro(jobs, reg.id).some(
     (j) => j.payload?.etapa === "h48" && j.estado === "enviada",
   );
-  const reconciliado = reconciliarSemRetorno(reg, h48Enviada, new Date().toISOString());
-  if (!reconciliado) return reg;
+  const status = reconciliarSemRetorno;
+  const rascunho = status(reg, h48Enviada, new Date().toISOString());
+  if (!rascunho) return reg;
+  // A reconciliação é automática: só aplica se o registro ainda estiver
+  // `enviado` no momento da escrita. Decisão manual (aprovado/recusado) vence.
+  let resultado: OrcamentoRegistro | null = null;
   await alterarOrcamentos((s) => {
-    s.registros[reg.id] = reconciliado;
+    const atual = s.registros[reg.id];
+    if (!atual || atual.status !== "enviado") {
+      resultado = atual ?? null;
+      return;
+    }
+    resultado = status(atual, h48Enviada, new Date().toISOString());
+    if (resultado) s.registros[reg.id] = resultado;
   });
-  return reconciliado;
+  return resultado;
 }
 
 export async function resumoCompletoOrcamento(slug: string): Promise<ResumoOrcamentoCompleto> {
@@ -206,6 +216,7 @@ export async function registrarOrcamentoEnviado(opts: {
     throw new Error(`não foi possível listar lembretes do orçamento: ${motivo}`);
   }
 
+  const vaiCriarNovo = !reusando;
   const registro =
     reusando ??
     (await criarRegistroOrcamento(chave, {
@@ -287,11 +298,16 @@ export async function registrarOrcamentoEnviado(opts: {
       s.registros[registro.id] = r;
     }
   });
+  // Orçamento novo substitui o anterior da conversa: seus follow-ups pendentes
+  // não podem mais sair depois de um orçamento mais recente.
+  if (vaiCriarNovo && ativo && ativo.id !== registro.id) {
+    await cancelarFollowupsDoRegistro(ativo.id);
+  }
   return { registro: { ...registro, followups: { h24Em, h48Em } }, followups };
 }
 
 export async function cancelarFollowupsDoRegistro(registroId: string): Promise<void> {
-  const jobs = await listarJobs();
+  const jobs = (await Promise.resolve(listarJobs()).catch(() => [])) ?? [];
   for (const job of jobsDoRegistro(jobs, registroId)) {
     if (job.estado === "agendada" || job.estado === "aguardando_aprovacao") {
       await dispensarJob(job.id).catch(() => {});

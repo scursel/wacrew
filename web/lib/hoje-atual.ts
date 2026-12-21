@@ -19,6 +19,7 @@ import { buildInbox } from './inbox';
 import { idDaLinhaPadrao, linhasAtivas } from './linhas';
 import { listarJobs } from './jobs';
 import { proximosAgendamentos } from './agendamento';
+import { buildContacts } from './contacts';
 import { lerContatosCrm } from './contatos-crm';
 import { lerExpedienteWeb } from './expediente-web';
 import { lerOrcamentos } from './orcamentos';
@@ -164,7 +165,8 @@ lerContatosCrm().catch(() => ({})),
     lerCsat().catch(() => []),
     lerConfigDono().catch(() => null),
   ]);
-  const posVenda: PosVendaHoje[] = vencendoEstaSemana(crm, agoraMs, expediente.timezone).map(
+  const contacts = await buildContacts().catch(() => null);
+  const posVenda: PosVendaHoje[] = vencendoEstaSemana(crm, agoraMs, expediente.timezone, contacts ?? undefined).map(
     (item) => {
       const pendente = jobsColetor.find(
         (j) =>

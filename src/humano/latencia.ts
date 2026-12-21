@@ -163,13 +163,20 @@ export function calcularLatencia(
   // Consumo começa quando a mensagem chega: o que já passou desde ela não espera de novo.
   const pisoConsumo = Math.max(0, (e.consumo_s ?? 0) - Math.max(0, e.gapDesdeCliente_s ?? 0));
   const tetoChat = Math.max(LATENCIA.janelaCancelamento_s, e.latenciaMaxima_s);
+  /** Expediente fechado com `segurarEnvios`: a espera cobre até a abertura, sem teto de chat. */
+  const segurando = e.foraDoExpediente && !!e.segurarPor_s && e.segurarPor_s > 0;
+  const tetoEspera = segurando ? Math.max(tetoChat, e.segurarPor_s as number) : tetoChat;
 
   if (e.urgencia === 'agora') {
-    // "Cliente esperando um ok" não pula o tempo de assistir o vídeo que ele mandou.
+    // "Cliente esperando um ok" não pula o tempo de assistir o vídeo que ele mandou,
+    // nem a janela de expediente (segurarEnvios): de madrugada/domingo espera abrir.
     const piso = Math.min(pisoConsumo, LATENCIA.pisoTeto_s, tetoChat);
+    const espera = segurando
+      ? Math.max(LATENCIA.janelaCancelamento_s, e.segurarPor_s as number)
+      : Math.max(LATENCIA.janelaCancelamento_s, piso);
     return {
       esperaAteLer_s: 0,
-      esperaAteDigitar_s: round1(Math.max(LATENCIA.janelaCancelamento_s, piso)),
+      esperaAteDigitar_s: round1(espera),
       regime: 'agora',
     };
   }
@@ -194,7 +201,6 @@ export function calcularLatencia(
   alvo = Math.max(LATENCIA.ativaMin_s, mediaGeometrica(fatores));
 
   alvo *= fatorHora(e.hora, e.diaSemana);
-  const segurando = e.foraDoExpediente && !!e.segurarPor_s && e.segurarPor_s > 0;
   if (e.foraDoExpediente) {
     if (segurando) alvo = Math.max(alvo, e.segurarPor_s as number);
     else alvo *= LATENCIA.foraExpedienteFator;
@@ -208,7 +214,8 @@ export function calcularLatencia(
       : 0;
   const piso = Math.min(Math.max(pisoConsumo, pisoHumano), LATENCIA.pisoTeto_s);
   espera = Math.max(espera, piso);
-  espera = Math.min(espera, tetoChat);
+  // Segurar o expediente vale até a abertura (pode passar do teto do chat).
+  espera = Math.min(espera, tetoEspera);
 
   let ler = Math.min(espera, lognormal(LATENCIA.lerFracao * espera, LATENCIA.lerSigma, rng));
   // O visto sai antes de assistir/ler: o consumo fica entre o visto e o digitando.

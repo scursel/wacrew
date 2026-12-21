@@ -2,6 +2,7 @@ import { chmod, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as webpushMod from 'web-push';
 import { chaveDaConversa, env } from '../config/env.js';
+import { logger } from '../logger.js';
 import { serializarArquivo, writeJsonAtomicNode } from '../storage/atomic.js';
 
 const webpush = (webpushMod as unknown as { default?: typeof webpushMod }).default ?? webpushMod;
@@ -54,8 +55,18 @@ export function obterChavesVapid(dataDir: string, vapidFile?: string): Promise<C
   if (existente) return existente;
 
   const tarefa = (async (): Promise<ChavesVapid> => {
+    let raw: Partial<ChavesVapid> | undefined;
     try {
-      const raw = JSON.parse(await readFile(caminho, 'utf8')) as Partial<ChavesVapid>;
+      raw = JSON.parse(await readFile(caminho, 'utf8')) as Partial<ChavesVapid>;
+    } catch (err) {
+      // Só a ausência do arquivo gera um par novo. Arquivo corrompido/ilegível é
+      // erro logado: sobrescrever invalidaria todas as inscrições existentes.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        logger.error({ err, caminho }, 'Arquivo VAPID inválido: não regenerando as chaves.');
+        throw err;
+      }
+    }
+    if (raw) {
       if (
         typeof raw.publicKey === 'string' &&
         raw.publicKey &&
@@ -68,8 +79,9 @@ export function obterChavesVapid(dataDir: string, vapidFile?: string): Promise<C
           subject: typeof raw.subject === 'string' && raw.subject ? raw.subject : subjectPadrao(),
         };
       }
-    } catch {
-      /* arquivo ainda não existe ou inválido: gera abaixo */
+      const err = new Error(`Arquivo VAPID sem chaves válidas: ${caminho}`);
+      logger.error({ caminho }, 'Arquivo VAPID sem chaves válidas: não regenerando.');
+      throw err;
     }
     const geradas = webpush.generateVAPIDKeys();
     const chaves: ChavesVapid = {

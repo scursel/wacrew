@@ -1,9 +1,10 @@
 import { type FSWatcher, watch } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Role } from './contacts';
 import { type FiltroEventos, passaFiltro } from './sse-filtro';
 import { formatCursor, tailJsonl } from './sse-tail';
+import { resolverPresenca, type PresenceView } from './presence';
 
 /**
  * Núcleo do stream SSE de mensagens novas: acompanha o `messages.jsonl` de uma
@@ -51,6 +52,8 @@ export interface StreamOpts {
   descobrirFontes?: () => Promise<FonteStream[]>;
   /** Emite eventos de reaction, receipt, edit, delete e atribuicao a partir do EOF. */
   incluirEventos?: boolean;
+  /** Acompanha `.presence.json` e emite `event: presence` quando a presença muda. */
+  presencas?: boolean;
 }
 
 export interface StreamHandle {
@@ -69,12 +72,14 @@ interface Conversa {
   file: string;
   /** Nome do arquivo vigiado dentro do diretório (fs.watch no diretório). */
   arquivo: string;
-  tipo: 'mensagem' | 'entrega' | 'reaction' | 'receipt' | 'edit' | 'delete' | 'atribuicao';
+  tipo: 'mensagem' | 'entrega' | 'reaction' | 'receipt' | 'edit' | 'delete' | 'atribuicao' | 'presence';
   /** Offset do primeiro byte ainda não consumido como linha completa. */
   base: number;
   carry: Buffer;
   draining: boolean;
   replayPendente: boolean;
+  /** Último conteúdo bruto lido (só para o arquivo de presença). */
+  ultimoBruto?: string;
 }
 
 const ENTREGAS_FILE = '.entregas.jsonl';
@@ -133,21 +138,23 @@ export function abrirStreamEventos(
     }
   };
 
-  const adicionarSlug = (puro: string, fonte: FonteStream, comCursor: boolean) => {
+  const adicionarSlug = (puro: string, fonte: FonteStream, comCursor: boolean): Conversa[] => {
     const slug = chaveDeFonte(fonte, puro);
     const linha = fontesMode ? fonte.linha : undefined;
-    conversas.push({
-      slug,
-      puro,
-      linha,
-      file: join(fonte.dataDir, puro, 'messages.jsonl'),
-      arquivo: 'messages.jsonl',
-      tipo: 'mensagem',
-      base: 0,
-      carry: Buffer.alloc(0),
-      draining: false,
-      replayPendente: comCursor && (opts.cursor.has(slug) || opts.cursor.has(puro)),
-    });
+    const novas: Conversa[] = [
+      {
+        slug,
+        puro,
+        linha,
+        file: join(fonte.dataDir, puro, 'messages.jsonl'),
+        arquivo: 'messages.jsonl',
+        tipo: 'mensagem',
+        base: 0,
+        carry: Buffer.alloc(0),
+        draining: false,
+        replayPendente: comCursor && (opts.cursor.has(slug) || opts.cursor.has(puro)),
+      },
+    ];
     if (opts.incluirEventos) {
       const sidecars: Array<[Conversa['tipo'], string]> = [
         ['reaction', 'reactions.jsonl'],
@@ -156,7 +163,7 @@ export function abrirStreamEventos(
         ['delete', 'deletes.jsonl'],
       ];
       for (const [tipo, arquivo] of sidecars) {
-        conversas.push({
+        novas.push({
           slug,
           puro,
           linha,
@@ -170,10 +177,12 @@ export function abrirStreamEventos(
         });
       }
     }
+    conversas.push(...novas);
+    return novas;
   };
 
-  const adicionarEntrega = (fonte: FonteStream) => {
-    conversas.push({
+  const adicionarEntrega = (fonte: FonteStream): Conversa => {
+    const c: Conversa = {
       slug: '',
       linha: fontesMode ? fonte.linha : undefined,
       file: join(fonte.dataDir, ENTREGAS_FILE),
@@ -183,12 +192,61 @@ export function abrirStreamEventos(
       carry: Buffer.alloc(0),
       draining: false,
       replayPendente: false,
-    });
+    };
+    conversas.push(c);
+    return c;
+  };
+
+  const adicionarPresenca = (fonte: FonteStream): Conversa => {
+    const c: Conversa = {
+      slug: '',
+      linha: fontesMode ? fonte.linha : undefined,
+      file: join(fonte.dataDir, '.presence.json'),
+      arquivo: '.presence.json',
+      tipo: 'presence',
+      base: 0,
+      carry: Buffer.alloc(0),
+      draining: false,
+      replayPendente: false,
+    };
+    conversas.push(c);
+    return c;
   };
 
   const adicionarFonte = (fonte: FonteStream, comCursor: boolean) => {
     for (const puro of fonte.slugs) adicionarSlug(puro, fonte, comCursor);
     if (opts.entregas) adicionarEntrega(fonte);
+    if (opts.presencas) adicionarPresenca(fonte);
+  };
+
+  /** Remove conversas (mensagem + sidecars) cuja chave saiu do conjunto atual. */
+  const removerChave = (chave: string) => {
+    knownSlugs.delete(chave);
+    for (let i = conversas.length - 1; i >= 0; i--) {
+      const c = conversas[i]!;
+      if (c.slug !== chave || c.tipo === 'entrega' || c.tipo === 'presence' || c.tipo === 'atribuicao') continue;
+      conversas.splice(i, 1);
+      const mapa = conversasPorDir.get(dirname(c.file));
+      if (mapa?.get(c.arquivo) === c) mapa.delete(c.arquivo);
+    }
+    for (const [dir, mapa] of [...conversasPorDir.entries()]) {
+      if (mapa.size === 0) {
+        watchersPorDir.get(dir)?.close();
+        watchersPorDir.delete(dir);
+        conversasPorDir.delete(dir);
+      }
+    }
+  };
+
+  /** Posiciona conversas recém-descobertas no fim do arquivo (sem replay). */
+  const posicionarNoFim = async (novas: Conversa[]) => {
+    for (const c of novas) {
+      if (c.tipo === 'presence') continue;
+      c.base = await tamanho(c);
+      c.carry = Buffer.alloc(0);
+      c.replayPendente = false;
+      if (c.tipo === 'mensagem') offsets.set(c.slug, c.base);
+    }
   };
 
   for (const fonte of fontesAtivas) adicionarFonte(fonte, true);
@@ -213,6 +271,34 @@ export function abrirStreamEventos(
     if (c.draining || closed) return;
     c.draining = true;
     try {
+      if (c.tipo === 'presence') {
+        let bruto: string;
+        try {
+          bruto = await readFile(c.file, 'utf8');
+        } catch {
+          return;
+        }
+        if (closed || bruto === c.ultimoBruto) return;
+        c.ultimoBruto = bruto;
+        let data: { presences?: Record<string, Parameters<typeof resolverPresenca>[0]> };
+        try {
+          data = JSON.parse(bruto) as { presences?: Record<string, Parameters<typeof resolverPresenca>[0]> };
+        } catch {
+          return;
+        }
+        const agora = Date.now();
+        for (const [puro, entry] of Object.entries(data?.presences ?? {})) {
+          const linha = c.linha;
+          const chave = !linha || linha === padraoId ? puro : `${linha}--${puro}`;
+          if (!knownSlugs.has(chave)) continue;
+          const view: PresenceView | null = resolverPresenca(entry, agora);
+          if (!view) continue;
+          emit(
+            `event: presence\ndata: ${JSON.stringify({ groupSlug: chave, slug: chave, ...view })}\n\n`,
+          );
+        }
+        return;
+      }
       const size = await tamanho(c);
       if (closed) return;
       if (size < c.base) {
@@ -302,15 +388,20 @@ export function abrirStreamEventos(
           const encontrados = await opts.descobrirSlugs();
           if (closed) return;
           const fonte0 = fontesAtivas[0] ?? { linha: "principal", dataDir: opts.dataDir, slugs: [], padrao: true };
+          const desejadas = new Set(encontrados.map((puro) => chaveDeFonte(fonte0, puro)));
+          for (const chave of [...knownSlugs]) {
+            if (!desejadas.has(chave)) removerChave(chave);
+          }
+          const novas: Conversa[] = [];
           for (const puro of encontrados) {
             const chave = chaveDeFonte(fonte0, puro);
-            if (knownSlugs.has(chave)) continue;
             knownSlugs.add(chave);
-            const antes = conversas.length;
-            adicionarSlug(puro, fonte0, false);
-            for (const novo of conversas.slice(antes)) {
-              registrarWatch(novo);
-            }
+            if (conversas.some((c) => c.slug === chave && c.tipo === 'mensagem')) continue;
+            novas.push(...adicionarSlug(puro, fonte0, false));
+          }
+          if (novas.length) {
+            await posicionarNoFim(novas);
+            for (const novo of novas) registrarWatch(novo);
           }
         } catch {
           /* falha pontual na descoberta */
@@ -320,24 +411,33 @@ export function abrirStreamEventos(
         try {
           const encontradas = await opts.descobrirFontes();
           if (closed) return;
+          const desejadas = new Set<string>();
           for (const fonte of encontradas) {
-            const nova = !fontesAtivas.some((f) => f.linha === fonte.linha);
-            if (nova) {
-              fontesAtivas.push(fonte);
-              const antesEntrega = conversas.length;
-              if (opts.entregas) adicionarEntrega(fonte);
-              for (const novo of conversas.slice(antesEntrega)) registrarWatch(novo);
-            }
+            for (const puro of fonte.slugs) desejadas.add(chaveDeFonte(fonte, puro));
+          }
+          // Reconciliação: slug que saiu do conjunto atual perde conversa e watch.
+          for (const chave of [...knownSlugs]) {
+            if (!desejadas.has(chave)) removerChave(chave);
+          }
+          knownSlugs.clear();
+          for (const chave of desejadas) knownSlugs.add(chave);
+          const novas: Conversa[] = [];
+          for (const fonte of encontradas) {
+            const novaFonte = !fontesAtivas.some((f) => f.linha === fonte.linha);
+            if (novaFonte) fontesAtivas.push(fonte);
             for (const puro of fonte.slugs) {
               const chave = chaveDeFonte(fonte, puro);
-              if (knownSlugs.has(chave)) continue;
-              knownSlugs.add(chave);
-              const antes = conversas.length;
-              adicionarSlug(puro, fonte, false);
-              for (const novo of conversas.slice(antes)) {
-                registrarWatch(novo);
-              }
+              if (conversas.some((c) => c.slug === chave && c.tipo === 'mensagem')) continue;
+              novas.push(...adicionarSlug(puro, fonte, false));
             }
+            if (novaFonte) {
+              if (opts.entregas) novas.push(adicionarEntrega(fonte));
+              if (opts.presencas) novas.push(adicionarPresenca(fonte));
+            }
+          }
+          if (novas.length) {
+            await posicionarNoFim(novas);
+            for (const novo of novas) registrarWatch(novo);
           }
         } catch {
           /* falha pontual na descoberta */

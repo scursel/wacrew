@@ -4,7 +4,7 @@
 FROM node:24-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl tini \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl tini gosu \
   && rm -rf /var/lib/apt/lists/*
 
 # Tailscale (acesso privado ao painel — sem exposição pública). Ignora o
@@ -26,6 +26,13 @@ RUN npm --prefix web ci
 # 3) código + build: coletor (tsc -> dist/) e painel (next build -> web/.next)
 COPY . .
 RUN npm run build && npm --prefix web run build
+
+# Usuário dedicado (não-root) para o supervisor, coletor e painel. O entrypoint
+# continua como root só para preparar o volume /data e o tailscaled (userspace)
+# e então entrega o processo via gosu.
+RUN useradd --system --no-create-home --home-dir /app --shell /usr/sbin/nologin wacrew \
+  && mkdir -p /data \
+  && chown -R wacrew:wacrew /app /data
 
 ENV NODE_ENV=production
 

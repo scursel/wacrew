@@ -70,6 +70,44 @@ describe("vencendoEstaSemana", () => {
     expect(vencendoEstaSemana(mapa, AGORA)).toEqual([]);
   });
 
+  it("opt-out no irmão LID/telefone da mesma linha tira da lista; outra linha não", () => {
+    const contacts = {
+      phones: new Map([
+        ["40000000000001", "5511987650001"],
+        ["5511987650001", "5511987650001"],
+      ]),
+      lids: new Set(["40000000000001"]),
+    };
+    const mapa = {
+      "oficina--dm-40000000000001": contato({
+        id: "oficina--dm-40000000000001",
+        nome: "Maria LID",
+        posVendaOptOutEm: "2026-12-01T00:00:00.000Z",
+        veiculos: [veiculo({ proximo: { servico: "revisão", data: "2026-12-20" } })],
+      }),
+      "oficina--dm-5511987650001": contato({
+        id: "oficina--dm-5511987650001",
+        nome: "Maria Tel",
+        veiculos: [veiculo({ proximo: { servico: "revisão", data: "2026-12-20" } })],
+      }),
+      "dm-5511987650001": contato({
+        id: "dm-5511987650001",
+        nome: "Maria Principal",
+        veiculos: [veiculo({ proximo: { servico: "revisão", data: "2026-12-20" } })],
+      }),
+      "outra--dm-5511987650001": contato({
+        id: "outra--dm-5511987650001",
+        nome: "Maria Outra",
+        veiculos: [veiculo({ proximo: { servico: "revisão", data: "2026-12-20" } })],
+      }),
+    };
+    const itens = vencendoEstaSemana(mapa, AGORA, "America/Sao_Paulo", contacts);
+    expect(itens.map((i) => i.contatoId).sort()).toEqual([
+      "dm-5511987650001",
+      "outra--dm-5511987650001",
+    ]);
+  });
+
   it("texto curto personalizado usa primeiro nome, veículo e serviço", () => {
     const item = vencendoEstaSemana(
       { "dm-5511": contato({ veiculos: [veiculo({ proximo: { servico: "revisão", data: "2026-12-20" } })] }) },

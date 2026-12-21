@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseJsonObjectBody } from "@/lib/json-body";
-import { urlDeControleDoPedido } from "@/lib/paths";
+import { cabecalhoControle, urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 
@@ -14,7 +14,7 @@ interface ProfileBody {
 async function fwd(controle: string, rota: string, body: unknown): Promise<void> {
   const res = await fetch(`${controle}${rota}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: cabecalhoControle(),
     body: JSON.stringify(body),
   });
   const data = (await res.json()) as { ok?: boolean; error?: string };

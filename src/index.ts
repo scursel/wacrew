@@ -254,7 +254,8 @@ async function main(): Promise<void> {
           ...(typeof payload.contatoId === 'string' ? [payload.contatoId] : []),
           ...chavesCrm(job.slug, env.WAC_LINHA_ID),
         ];
-        return (await estaComOptOut(arquivo, candidatos)) ? 'optout' : null;
+        const contatosArquivo = join(env.DATA_DIR, '.contacts.json');
+        return (await estaComOptOut(arquivo, candidatos, contatosArquivo)) ? 'optout' : null;
       }
       if (job.tipo === 'csat') return csat.rechecar(job);
       if (job.tipo === 'followup-orcamento' || job.tipo === 'agendamento') {
@@ -311,6 +312,7 @@ async function main(): Promise<void> {
                 arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE),
                 chavesCrm(slug, env.WAC_LINHA_ID),
                 msg.timestamp.toISOString(),
+                join(env.DATA_DIR, '.contacts.json'),
               ).catch((err) => logger.warn({ err }, 'pós-venda: falha ao registrar opt-out.')),
             );
           }
