@@ -83,3 +83,22 @@ Escopo: auditoria paralela de todo o programa (coletor/WhatsApp, envio humanizad
 ## Veredito
 
 Não pronto para go-live irrestrito. Obrigatório: (1) fechar leitura de arquivo arbitrário no MCP; (2) rate-limit/lockout no login e teto global/IP no código por e-mail; (3) se multi-linha estiver ativo, corrigir disciplina de chave em todos os pontos + teste de colisão; (4) CSAT após enfileirar, Radar/SlaVigia rearmando em `finally`; (5) lock entre processos nos JSONs compartilhados; (6) POST do Escritório. O restante segue em ritmo normal conforme o plano.
+
+---
+
+## Execução do plano (2026-12-21)
+
+Os 42 itens do plano foram implementados em commits sequenciais na `main` (baseline `7bcb3792` → `6b88665b`). Gate final: `npm test` 305 arquivos / 2520 testes verdes; `npm run typecheck` e `tsc --noEmit` do `web/` verdes; `npm run check` (biome) verde; `git diff --check` limpo.
+
+Revisão independente final apontou e foi corrigido na rodada final:
+- control server mutante agora fail-closed sem `CONTROL_TOKEN` (e o compose exige a env);
+- PATCH v1 valida `resolvedAt` como data ISO antes de mutar;
+- `sync-pull` usa o mesmo lock do coletor ao anexar `messages.jsonl`;
+- `salvarConfigAssentos` do Escritório serializado entre processos (lock de JSON).
+
+Pendências conhecidas para o go-live (não bloqueiam o gate de código, exigem ação operacional):
+- validar boot da imagem Docker não-root em staging (item 40) — `gosu`/permissão do volume `/data`, tailscaled;
+- exercitar callback OAuth Google de sucesso em staging (item 41);
+- definir `WAC_RETENCAO_DIAS > 0` e agendar backup do volume (item 28 — retenção desligada por padrão; alerta de disco é no boot);
+- uploads de mídia até 64 MB ainda bufferizados em RAM (item 42 parcial);
+- validar `CONTROL_TOKEN` no `.env` de produção (o compose agora exige).
