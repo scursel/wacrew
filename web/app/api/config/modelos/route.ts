@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { configPublica, type FuncaoIA, FUNCOES_IA, lerConfigIA, salvarConfigIA } from "@/lib/ia/config";
+import { configPublica, type FuncaoIA, FUNCOES_IA, lerConfigIA, mesmaOrigem, salvarConfigIA } from "@/lib/ia/config";
 import { invalidarCacheModelos9router, listarModelos9router } from "@/lib/ia/provedor";
 import { validarUrl9router } from "@/lib/ia/url";
 
@@ -80,6 +80,20 @@ export async function POST(req: Request) {
   }
   const parsed = lerCorpo(body ?? {});
   if ("erro" in parsed) return NextResponse.json({ error: parsed.erro }, { status: 400 });
+  // A chave salva é do servidor salvo: trocar de servidor sem mandar chave seria
+  // usá-la (listar, testar, chamar) num host que ninguém autorizou. Pede a nova.
+  if (parsed.baseUrl !== undefined && parsed.chave === undefined) {
+    const atual = await lerConfigIA();
+    if (atual.chave && !mesmaOrigem(atual.baseUrl, parsed.baseUrl)) {
+      return NextResponse.json(
+        {
+          error: "a URL aponta para outro servidor: informe a chave do 9router desse servidor para salvar",
+          exigeChave: true,
+        },
+        { status: 409 },
+      );
+    }
+  }
   const salvo = await salvarConfigIA(parsed);
   invalidarCacheModelos9router();
   return NextResponse.json(configPublica(salvo));

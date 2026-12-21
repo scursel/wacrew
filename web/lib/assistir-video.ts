@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { AVISO_SEM_MODELO } from './ia/aviso';
 import { semChave, textoDoDelta } from './ia/texto';
 import { resolverIA } from './ia/provedor';
+import { conferirLinkDeVideo } from './link-video';
 
 const pexec = promisify(execFile);
 
@@ -103,7 +104,15 @@ async function duracaoPorFfprobe(arquivo: string): Promise<number | null> {
   }
 }
 
+/**
+ * Extratores do yt-dlp liberados (regex sobre o nome, sem diferenciar caixa): só os
+ * dos sites de `DOMINIOS_DE_VIDEO`. Fora o `generic`, que seguiria qualquer
+ * redirect ou embed da página para onde ela apontasse.
+ */
+export const EXTRATORES_YT_DLP = 'youtube.*,instagram.*,tiktok.*,vm\\.tiktok';
+
 async function baixarComYtDlp(url: string, dir: string): Promise<string> {
+  // O link já passou por `conferirLinkDeVideo` em `assistirVideo`. Aqui ainda:
   // yt-dlp recebe a URL como último argumento, depois de `--` para impedir que
   // uma URL iniciada por "-" (ou `file://`) vire flag CLI ou leia arquivo local.
   let u: URL;
@@ -116,7 +125,10 @@ async function baixarComYtDlp(url: string, dir: string): Promise<string> {
     throw new Error('só aceito link http(s) para baixar o vídeo');
   }
   try {
-    await pexec('yt-dlp', ['-q', '--no-playlist', '-f', 'best[height<=720]/best', '-o', join(dir, 'video.%(ext)s'), '--', url], {
+    await pexec('yt-dlp', [
+      '-q', '--no-playlist', '--use-extractors', EXTRATORES_YT_DLP,
+      '-f', 'best[height<=720]/best', '-o', join(dir, 'video.%(ext)s'), '--', url,
+    ], {
       timeout: 300_000,
     });
   } catch (e) {
@@ -157,6 +169,8 @@ export interface AssistirOpcoes {
   timeoutMs?: number;
   fetchFn?: typeof fetch;
   baixar?: (url: string, dir: string) => Promise<string>;
+  /** Confere o link (host permitido, IP público, redirects) antes de baixar. Lança se recusar. */
+  conferirLink?: (url: string) => Promise<string>;
   medirDuracao?: (arquivo: string) => Promise<number | null>;
 }
 
@@ -196,11 +210,13 @@ export async function assistirVideo(o: AssistirOpcoes): Promise<AssistirResultad
       videoUrl = o.url;
       fonte = 'youtube';
     } else {
+      // Link que o yt-dlp vai buscar: conferido antes de criar pasta ou baixar nada.
+      const link = !o.arquivo && o.url ? await (o.conferirLink ?? conferirLinkDeVideo)(o.url) : null;
       dir = await mkdtemp(join(tmpdir(), 'wac-assistir-'));
       let arquivo = o.arquivo;
       fonte = 'arquivo';
-      if (!arquivo && o.url) {
-        arquivo = await (o.baixar ?? baixarComYtDlp)(o.url, dir);
+      if (!arquivo && link) {
+        arquivo = await (o.baixar ?? baixarComYtDlp)(link, dir);
         fonte = 'link';
       }
       const caminho = arquivo as string;

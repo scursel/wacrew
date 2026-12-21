@@ -2,6 +2,9 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeJsonAtomic } from '../json-store';
 import { DATA_DIR } from '../paths';
+import { mesmaOrigem } from './origem';
+
+export { mesmaOrigem };
 
 /** Cada IA do painel que pode ser apontada para um modelo do 9router. */
 export type FuncaoIA = 'copiloto' | 'rascunho' | 'postura' | 'departamento' | 'video' | 'transcricao' | 'orcamento';
@@ -80,7 +83,9 @@ let fila: Promise<unknown> = Promise.resolve();
 
 /**
  * Grava a config (0600, escrita atômica). `chave` undefined mantém a atual; ''
- * apaga. Em `funcoes`, null/'' devolve aquela função ao padrão. Uma escrita por vez.
+ * apaga. Trocar a URL para outro servidor (origem) sem mandar chave apaga a salva:
+ * a chave de um 9router nunca segue para outro host. Em `funcoes`, null/'' devolve
+ * aquela função ao padrão. Uma escrita por vez.
  */
 export function salvarConfigIA(p: {
   baseUrl?: string;
@@ -95,6 +100,7 @@ export function salvarConfigIA(p: {
       if (url) next.baseUrl = url;
     }
     if (p.chave !== undefined) next.chave = p.chave.trim();
+    else if (!mesmaOrigem(atual.baseUrl, next.baseUrl)) next.chave = '';
     for (const [k, v] of Object.entries(p.funcoes ?? {})) {
       if (!ehFuncao(k)) continue;
       const id = typeof v === 'string' ? v.trim() : '';

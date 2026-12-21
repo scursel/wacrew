@@ -80,6 +80,46 @@ describe('salvarConfigIA', () => {
     expect((await mod.lerConfigIA()).chave).toBe('');
   });
 
+  it('troca de servidor (origem) sem chave nova limpa a chave: a antiga nunca segue para o host novo', async () => {
+    await mod.salvarConfigIA({ baseUrl: 'http://9r.test/v1', chave: 'chave-antiga-1111' });
+
+    const r = await mod.salvarConfigIA({ baseUrl: 'https://outro-host.test/v1' });
+
+    expect(r.baseUrl).toBe('https://outro-host.test/v1');
+    expect(r.chave).toBe('');
+    expect((await mod.lerConfigIA()).chave).toBe('');
+  });
+
+  it('troca de porta ou de protocolo também conta como servidor novo', async () => {
+    await mod.salvarConfigIA({ baseUrl: 'http://9r.test/v1', chave: 'chave-antiga-1111' });
+    expect((await mod.salvarConfigIA({ baseUrl: 'http://9r.test:8080/v1' })).chave).toBe('');
+
+    await mod.salvarConfigIA({ baseUrl: 'http://9r.test/v1', chave: 'chave-antiga-1111' });
+    expect((await mod.salvarConfigIA({ baseUrl: 'https://9r.test/v1' })).chave).toBe('');
+  });
+
+  it('troca de servidor com chave nova grava a nova', async () => {
+    await mod.salvarConfigIA({ baseUrl: 'http://9r.test/v1', chave: 'chave-antiga-1111' });
+
+    const r = await mod.salvarConfigIA({ baseUrl: 'https://outro-host.test/v1', chave: 'chave-nova-2222' });
+
+    expect(r).toMatchObject({ baseUrl: 'https://outro-host.test/v1', chave: 'chave-nova-2222' });
+  });
+
+  it('mesmo servidor com outro caminho (ou só barra final) mantém a chave', async () => {
+    await mod.salvarConfigIA({ baseUrl: 'http://9r.test/v1', chave: 'chave-antiga-1111' });
+
+    expect((await mod.salvarConfigIA({ baseUrl: 'http://9R.test/api/v2/' })).chave).toBe('chave-antiga-1111');
+    expect((await mod.salvarConfigIA({ baseUrl: 'http://9r.test/api/v2' })).chave).toBe('chave-antiga-1111');
+  });
+
+  it('mesmaOrigem compara protocolo, host e porta; URL ilegível nunca é a mesma', () => {
+    expect(mod.mesmaOrigem('http://9r.test/v1', 'http://9r.test:80/outra')).toBe(true);
+    expect(mod.mesmaOrigem('http://9r.test/v1', 'http://9r.test.evil/v1')).toBe(false);
+    expect(mod.mesmaOrigem('http://9r.test/v1', 'https://9r.test/v1')).toBe(false);
+    expect(mod.mesmaOrigem('http://9r.test/v1', 'não é url')).toBe(false);
+  });
+
   it('função null ou "" volta ao padrão', async () => {
     await mod.salvarConfigIA({ funcoes: { copiloto: 'leve', postura: 'forte' } });
     const r = await mod.salvarConfigIA({ funcoes: { copiloto: null, postura: '' } });
