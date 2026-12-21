@@ -41,6 +41,8 @@ const EnvSchema = z.object({
   WAC_CRM_FILE: z.string().trim().optional(),
   /** `expediente.json` global do painel (F7: vale para todas as linhas); default o do DATA_DIR. */
   WAC_EXPEDIENTE_FILE: z.string().trim().optional(),
+  /** `.webhooks.json` global do painel (webhooks por linha: o arquivo é do painel, não de cada DATA_DIR). */
+  WAC_WEBHOOKS_FILE: z.string().trim().optional(),
   /** Pastas extras aceitas como origem de mídia pela API de controle (separadas por
    * `:` ou `;`), além do DATA_DIR da linha e do tmpdir de sempre. */
   CONTROL_ALLOWED_DIRS: z.string().trim().optional(),

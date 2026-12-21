@@ -62,10 +62,12 @@ describe('planoAtual — arquivos globais nos filhos (F6/F7)', () => {
     expect(oficina?.env.WAC_VAPID_FILE).toBe(join(painel, '.vapid-keys.json'));
     expect(oficina?.env.WAC_CRM_FILE).toBe(join(painel, '.contatos-crm.json'));
     expect(oficina?.env.WAC_EXPEDIENTE_FILE).toBe(join(painel, 'expediente.json'));
+    expect(oficina?.env.WAC_WEBHOOKS_FILE).toBe(join(painel, '.webhooks.json'));
     expect(oficina?.env.CONTROL_ALLOWED_DIRS).toBe(painel);
     expect(oficina?.env.WAC_LINHA_PADRAO_ID).toBe('principal');
     const principal = p.coletores.find((c) => c.id === 'principal');
     expect(principal?.env.WAC_TRIAGE_FILE).toBe(join(painel, '.triage.json'));
+    expect(principal?.env.WAC_WEBHOOKS_FILE).toBe(join(painel, '.webhooks.json'));
   });
 
   it('1 linha sem registro: principal do ambiente com os globais do DATA_DIR', async () => {

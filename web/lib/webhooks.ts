@@ -21,7 +21,8 @@ export interface WebhookConfig {
   criadoEm: string;
 }
 
-const arquivoWebhooks = (dataDir = DATA_DIR) => join(dataDir, '.webhooks.json');
+const arquivoWebhooks = (dataDir = DATA_DIR) =>
+  process.env.WAC_WEBHOOKS_FILE?.trim() || join(dataDir, '.webhooks.json');
 
 export function assinarPayloadWebhook(payload: string, secret: string): string {
   return `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;

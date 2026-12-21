@@ -68,6 +68,7 @@ function envsGlobaisDoPainel(dataDirPainel) {
     WAC_VAPID_FILE: join(dataDirPainel, '.vapid-keys.json'),
     WAC_CRM_FILE: join(dataDirPainel, '.contatos-crm.json'),
     WAC_EXPEDIENTE_FILE: join(dataDirPainel, 'expediente.json'),
+    WAC_WEBHOOKS_FILE: join(dataDirPainel, '.webhooks.json'),
     CONTROL_ALLOWED_DIRS: dataDirPainel,
   };
 }

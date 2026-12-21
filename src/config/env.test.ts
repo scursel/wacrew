@@ -61,6 +61,7 @@ describe('env multi-linha (fatia 4)', () => {
       WAC_TEAM_FILE: undefined,
       WAC_PUSH_SUBS_FILE: undefined,
       WAC_VAPID_FILE: undefined,
+      WAC_WEBHOOKS_FILE: undefined,
     });
     expect(e.WAC_LINHA_ID).toBe('principal');
     expect(e.CONTROL_ALLOWED_DIRS).toEqual([]);
@@ -68,6 +69,7 @@ describe('env multi-linha (fatia 4)', () => {
     expect(e.WAC_TEAM_FILE).toBeUndefined();
     expect(e.WAC_PUSH_SUBS_FILE).toBeUndefined();
     expect(e.WAC_VAPID_FILE).toBeUndefined();
+    expect(e.WAC_WEBHOOKS_FILE).toBeUndefined();
   });
 
   it('lê linha, arquivos globais e pastas extras separadas por : ou ;', async () => {
@@ -78,11 +80,13 @@ describe('env multi-linha (fatia 4)', () => {
       WAC_TEAM_FILE: '/data/data/.team.json',
       WAC_PUSH_SUBS_FILE: '/data/data/.push-subscriptions.json',
       WAC_VAPID_FILE: '/data/data/.vapid-keys.json',
+      WAC_WEBHOOKS_FILE: '/data/data/.webhooks.json',
     });
     expect(e.WAC_LINHA_ID).toBe('oficina');
     expect(e.CONTROL_ALLOWED_DIRS).toEqual(['/data/data', '/mnt/painel', '/tmp/extra']);
     expect(e.WAC_TRIAGE_FILE).toBe('/data/data/.triage.json');
     expect(e.WAC_VAPID_FILE).toBe('/data/data/.vapid-keys.json');
+    expect(e.WAC_WEBHOOKS_FILE).toBe('/data/data/.webhooks.json');
   });
 
   it('chaveDaConversa: principal é o slug puro; demais prefixam a linha', async () => {

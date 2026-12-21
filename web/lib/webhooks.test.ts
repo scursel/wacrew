@@ -51,3 +51,39 @@ describe("webhooks", () => {
     expect(await removerWebhook(wh.id, dir)).toBe(true);
   });
 });
+
+describe("webhooks — WAC_WEBHOOKS_FILE", () => {
+  let panel = "";
+  let linha = "";
+
+  beforeEach(async () => {
+    panel = await mkdtemp(join(tmpdir(), "wac-wh-panel-"));
+    linha = join(panel, "linhas", "oficina");
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    if (panel) await rm(panel, { recursive: true, force: true });
+  });
+
+  it("grava e lê no arquivo de WAC_WEBHOOKS_FILE da raiz do painel", async () => {
+    const arquivo = join(panel, ".webhooks.json");
+    vi.stubEnv("WAC_WEBHOOKS_FILE", arquivo);
+    const wh = await salvarWebhook(
+      { nome: "n8n", url: "https://n8n.exemplo.com/hook", secret: "abc", eventos: ["message.received"], ativo: true },
+      linha,
+    );
+    expect(await lerWebhooks(linha)).toEqual([wh]);
+    expect(await lerWebhooks()).toEqual([wh]);
+  });
+
+  it("sem WAC_WEBHOOKS_FILE usa data/.webhooks.json do dataDir", async () => {
+    vi.stubEnv("WAC_WEBHOOKS_FILE", "");
+    await salvarWebhook(
+      { nome: "n8n", url: "https://n8n.exemplo.com/hook", secret: "abc", eventos: ["message.received"], ativo: true },
+      linha,
+    );
+    expect(await lerWebhooks(linha)).toHaveLength(1);
+    expect(await lerWebhooks(panel)).toHaveLength(0);
+  });
+});
