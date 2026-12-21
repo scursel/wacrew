@@ -601,3 +601,42 @@ describe('caminhos de mídia do MCP em modo LOCAL — allowlist de mídia de cha
     }
   });
 });
+
+describe('timeout nas chamadas locais ao control server e teto de mídia', () => {
+  it('dsSend local usa AbortSignal com timeout (não deixa a chamada sem prazo)', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('{"ok":true,"jid":"x@g.us"}', { status: 200 }));
+    const { dsSend } = await import('./data-source');
+    await dsSend('x@g.us', 'oi', { slug: 'grupo-a' });
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(String(url)).toContain('/send');
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+    const body = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>;
+    expect(body).toMatchObject({ jid: 'x@g.us', text: 'oi', slug: 'grupo-a' });
+  });
+
+  it('dsSend local propaga erro claro quando o timeout dispara', async () => {
+    vi.stubEnv('WAC_MCP_REMOTE', '');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(Object.assign(new Error('timed out'), { name: 'TimeoutError' }));
+    vi.spyOn(AbortSignal, 'timeout');
+    const { dsSend } = await import('./data-source');
+    await expect(dsSend('x@g.us', 'oi')).rejects.toBeInstanceOf(Error);
+  });
+
+  it('validarTamanhoMidia recusa arquivo acima do teto antes do upload', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wac-teto-'));
+    const grande = join(dir, 'grande.bin');
+    const pequeno = join(dir, 'pequeno.bin');
+    await writeFile(grande, Buffer.alloc(128));
+    await writeFile(pequeno, Buffer.alloc(16));
+    const { validarTamanhoMidia } = await import('./data-source');
+    expect(() => validarTamanhoMidia(grande, 64)).toThrow(/maior que o teto/);
+    expect(() => validarTamanhoMidia(pequeno, 64)).not.toThrow();
+    // Caminho inexistente local (remoto resolve no DATA_DIR da nuvem) não recusa.
+    expect(() => validarTamanhoMidia(join(dir, 'nao-existe.bin'), 64)).not.toThrow();
+  });
+});

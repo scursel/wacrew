@@ -124,8 +124,10 @@ export const GET = rota("read", async ({ req }) => {
                       data: {
                         type: "object",
                         properties: {
-                          slug: { type: "string" },
-                          jid: { type: "string" },
+                          slug: { type: "string", description: "slug dentro da linha" },
+                          linha: { type: "string", description: "id da linha de WhatsApp" },
+                          jid: { type: "string", description: "JID de destino (após correção do WhatsApp, se houver)" },
+                          jidCorrigidoDe: { type: "string", description: "JID enviado quando o WhatsApp corrigiu o destino" },
                           mode: { type: "string", enum: ["confirm", "autonomous"] },
                           sent: { type: "string", enum: ["text", "media"] },
                           ticket: { type: "string", description: "id da entrega agendada (status_envio / cancelar_envio)" },

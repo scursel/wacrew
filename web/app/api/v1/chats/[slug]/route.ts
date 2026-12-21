@@ -81,19 +81,29 @@ export const PATCH = rota("write", async ({ req }) => {
   const { linha, slug, chave } = conversaDaUrl(req);
   const corpo = await corpoJson<CorpoTriagem>(req);
 
-  if (corpo.mode !== undefined) {
-    if (corpo.mode !== "confirm" && corpo.mode !== "autonomous") {
-      throw new ErroApi("invalid_request", 'mode deve ser "confirm" ou "autonomous"');
-    }
-    await dsSetAutonomo(chave, corpo.mode === "autonomous");
+  // Valida o corpo inteiro antes de qualquer mutação: um campo inválido não
+  // deixa a triagem meio aplicada.
+  if (corpo.mode !== undefined && corpo.mode !== "confirm" && corpo.mode !== "autonomous") {
+    throw new ErroApi("invalid_request", 'mode deve ser "confirm" ou "autonomous"');
   }
-  if (corpo.muted !== undefined) await dsSetMuted(chave, corpo.muted === true);
+  if (corpo.muted !== undefined && typeof corpo.muted !== "boolean") {
+    throw new ErroApi("invalid_request", "muted deve ser booleano");
+  }
+  if (corpo.resolvedAt !== undefined && typeof corpo.resolvedAt !== "string") {
+    throw new ErroApi("invalid_request", "resolvedAt deve ser string");
+  }
+  if (corpo.note !== undefined && typeof corpo.note !== "string") {
+    throw new ErroApi("invalid_request", "note deve ser string");
+  }
+  if (corpo.tags !== undefined && !Array.isArray(corpo.tags)) {
+    throw new ErroApi("invalid_request", "tags deve ser lista");
+  }
+
+  if (corpo.mode !== undefined) await dsSetAutonomo(chave, corpo.mode === "autonomous");
+  if (corpo.muted !== undefined) await dsSetMuted(chave, corpo.muted);
   if (corpo.resolvedAt !== undefined) await dsSetResolved(chave, corpo.resolvedAt);
   if (corpo.note !== undefined) await dsSetNote(chave, corpo.note);
-  if (corpo.tags !== undefined) {
-    if (!Array.isArray(corpo.tags)) throw new ErroApi("invalid_request", "tags deve ser lista");
-    await dsSetEtiquetas(chave, corpo.tags.map(String));
-  }
+  if (corpo.tags !== undefined) await dsSetEtiquetas(chave, corpo.tags!.map(String));
 
   return respostaOk({ slug, linha, chave, ...(await triagemDoChat(chave)) });
 });

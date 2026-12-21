@@ -43,6 +43,7 @@ import { FilaEnvio } from './humano/fila.js';
 import { logger } from './logger.js';
 import { AncorasGruposStore } from './storage/ancorasGruposStore.js';
 import { FileStore } from './storage/fileStore.js';
+import { alertarDiscoSeCheio, aplicarRetencaoNoDataDir, limparTemporariosOrfaos } from './storage/manutencao.js';
 import { adquirirLockInstancia, arquivoLockInstancia } from './storage/lock-instancia.js';
 import { setGroupSlugOverrides } from './storage/paths.js';
 import { PresenceStore } from './storage/presenceStore.js';
@@ -67,6 +68,15 @@ async function main(): Promise<void> {
   await groupConfig.load();
   setGroupSlugOverrides(groupConfig.slugMap());
 
+  void limparTemporariosOrfaos(env.DATA_DIR).catch(() => {});
+  void alertarDiscoSeCheio(env.DATA_DIR, logger).catch(() => {});
+  if (env.WAC_RETENCAO_DIAS > 0) {
+    void aplicarRetencaoNoDataDir(env.DATA_DIR, Date.now() - env.WAC_RETENCAO_DIAS * 86_400_000)
+      .then((r) => {
+        if (r.descartadas > 0) logger.info(r, 'Retenção aplicou descarte de mensagens antigas');
+      })
+      .catch((err) => logger.warn({ err }, 'Falha ao aplicar retenção.'));
+  }
   const store = new FileStore(env.DATA_DIR);
   const status = new StatusStore(env.DATA_DIR);
   const presence = new PresenceStore(env.DATA_DIR);

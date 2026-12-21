@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { corpoJson, ErroApi, jidDoSlug, preflight, respostaOk, rota, slugValido } from "@/lib/api-v1";
+import { corpoJson, ErroApi, jidDoSlug, preflight, respostaOk, resolverConversa, rota, slugValido } from "@/lib/api-v1";
+import { readGroupMessages } from "@/lib/data";
 import { dsReact } from "@/lib/data-source";
-import { linhaDeChave } from "@/lib/linhas";
-import { registroDeLinhas } from "@/lib/paths";
+import { alvoDaReacao } from "@/lib/reagir-alvo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,6 +23,25 @@ interface CorpoReacao {
   fromMe?: boolean;
 }
 
+/**
+ * Key da reação (fromMe/participant) no histórico quando o chamador não manda
+ * override; sem a key completa o WhatsApp descarta a reação em silêncio.
+ */
+async function chaveDaReacao(
+  chave: string,
+  id: string,
+  corpo: CorpoReacao,
+): Promise<{ participant: string | undefined; fromMe: boolean | undefined }> {
+  if (corpo.participant !== undefined || corpo.fromMe !== undefined) {
+    return { participant: corpo.participant, fromMe: corpo.fromMe };
+  }
+  const alvo = alvoDaReacao(await readGroupMessages(chave), id);
+  if (!alvo.found) {
+    throw new ErroApi("not_found", `mensagem "${id}" não encontrada em "${corpo.chat}"`);
+  }
+  return { participant: alvo.participant, fromMe: alvo.fromMe };
+}
+
 /** PUT porque reagir é idempotente: define a reação, não acumula. Emoji vazio remove. */
 export const PUT = rota("write", async ({ req }) => {
   const id = idDaUrl(req);
@@ -30,9 +49,11 @@ export const PUT = rota("write", async ({ req }) => {
   if (!corpo.chat || !slugValido(corpo.chat)) {
     throw new ErroApi("invalid_request", "chat (slug) é obrigatório");
   }
-  const jid = await jidDoSlug(corpo.chat);
+  const { linha, chave } = resolverConversa(corpo.chat, new URL(req.url).searchParams.get("linha"));
+  const jid = await jidDoSlug(chave);
   if (!jid) throw new ErroApi("not_found", `chat "${corpo.chat}" não encontrado`);
-  await dsReact(jid, id, corpo.emoji ?? "", corpo.participant, corpo.fromMe, linhaDeChave(corpo.chat, registroDeLinhas()));
+  const { participant, fromMe } = await chaveDaReacao(chave, id, corpo);
+  await dsReact(jid, id, corpo.emoji ?? "", participant, fromMe, linha);
   return respostaOk({ id, chat: corpo.chat, emoji: corpo.emoji ?? "" });
 });
 
@@ -42,9 +63,11 @@ export const DELETE = rota("write", async ({ req }) => {
   if (!corpo.chat || !slugValido(corpo.chat)) {
     throw new ErroApi("invalid_request", "chat (slug) é obrigatório");
   }
-  const jid = await jidDoSlug(corpo.chat);
+  const { linha, chave } = resolverConversa(corpo.chat, new URL(req.url).searchParams.get("linha"));
+  const jid = await jidDoSlug(chave);
   if (!jid) throw new ErroApi("not_found", `chat "${corpo.chat}" não encontrado`);
-  await dsReact(jid, id, "", corpo.participant, corpo.fromMe, linhaDeChave(corpo.chat, registroDeLinhas()));
+  const { participant, fromMe } = await chaveDaReacao(chave, id, corpo);
+  await dsReact(jid, id, "", participant, fromMe, linha);
   return respostaOk({ id, chat: corpo.chat, emoji: "" });
 });
 

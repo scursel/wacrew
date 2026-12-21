@@ -5,14 +5,14 @@ import {
   jidDoSlug,
   preflight,
   respostaOk,
+  resolverConversa,
   rota,
   slugValido,
 } from "@/lib/api-v1";
 import { erroAntiFlood } from "@/lib/anti-flood-feedback";
 import { readGroupMessages } from "@/lib/data";
 import { dsSend, dsTriage, ErroColetor } from "@/lib/data-source";
-import { normalizarChave } from "@/lib/linhas";
-import { registroDeLinhas, urlDeControleDoPedido } from "@/lib/paths";
+import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,13 +28,18 @@ function slugDaUrl(req: Request): string {
   return slug;
 }
 
+/** Chave/slug do path + `?linha=` resolvidos para a chave canônica da conversa. */
+function conversaDaUrl(req: Request): { linha: string; slug: string; chave: string } {
+  return resolverConversa(slugDaUrl(req), new URL(req.url).searchParams.get("linha"));
+}
+
 /**
  * Histórico do chat, do mais antigo para o mais recente dentro da janela.
  * Pagina para trás: `page.next` traz o id a passar em `before` para buscar o
  * bloco anterior.
  */
 export const GET = rota("read", async ({ req }) => {
-  const slug = slugDaUrl(req);
+  const { chave } = conversaDaUrl(req);
   const url = new URL(req.url);
   const cru = Number(url.searchParams.get("limit"));
   const limit = Number.isFinite(cru) && cru > 0 ? Math.min(cru, LIMITE_MAX) : LIMITE_PADRAO;
@@ -43,7 +48,7 @@ export const GET = rota("read", async ({ req }) => {
     throw new ErroApi("invalid_request", "before inválido");
   }
 
-  const mensagens = await readGroupMessages(slug, { limit, before });
+  const mensagens = await readGroupMessages(chave, { limit, before });
   const primeira = mensagens[0]?.id ?? null;
   return respostaOk(
     mensagens.map((m) => ({
@@ -82,24 +87,28 @@ interface CorpoEnvio {
  * mandar; a API não bloqueia, mas informa para o integrador decidir.
  */
 export const POST = rota("write", async ({ req }) => {
-  const slug = slugDaUrl(req);
-  const jid = await jidDoSlug(slug);
-  if (!jid) throw new ErroApi("not_found", `não consegui resolver o destino de "${slug}"`);
+  const { linha, slug, chave } = conversaDaUrl(req);
+  const jid = await jidDoSlug(chave);
+  if (!jid) throw new ErroApi("not_found", `não consegui resolver o destino de "${chave}"`);
   const corpo = await corpoJson<CorpoEnvio>(req);
   const triagem = await dsTriage();
-  const chave = normalizarChave(slug, registroDeLinhas());
   const mode = triagem.autonomo?.[chave] === true ? "autonomous" : "confirm";
 
   if (corpo.media) {
     const { url, kind, fileName, caption } = corpo.media;
     if (!url || !kind) throw new ErroApi("invalid_request", "media.url e media.kind são obrigatórios");
-    const res = await fetch(`${urlDeControleDoPedido(slug)}/send-media-url`, {
+    const res = await fetch(`${urlDeControleDoPedido(chave)}/send-media-url`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jid, url, kind, fileName, caption }),
       signal: AbortSignal.timeout(30_000),
     });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+      jid?: string;
+      jid_corrigido_de?: string;
+    };
     if (!res.ok || !data.ok) {
       const message = data.error ?? "falha ao enviar mídia";
       throw (
@@ -109,7 +118,15 @@ export const POST = rota("write", async ({ req }) => {
           : new ErroApi("internal", message))
       );
     }
-    return respostaOk({ slug, jid, mode, sent: "media" });
+    const entregue = typeof data.jid === "string" ? data.jid : jid;
+    return respostaOk({
+      slug,
+      linha,
+      jid: entregue,
+      ...(typeof data.jid_corrigido_de === "string" ? { jidCorrigidoDe: data.jid_corrigido_de } : {}),
+      mode,
+      sent: "media",
+    });
   }
 
   const text = corpo.text?.trim();
@@ -118,7 +135,7 @@ export const POST = rota("write", async ({ req }) => {
   try {
     envio = await dsSend(jid, text, {
       humano: corpo.human !== false,
-      slug,
+      slug: chave,
       typos: triagem.typos?.[chave] === true,
       umBalao: corpo.oneBalloon === true,
     });
@@ -132,7 +149,9 @@ export const POST = rota("write", async ({ req }) => {
   // para acompanhar ou cancelar via status_envio/cancelar_envio.
   return respostaOk({
     slug,
-    jid,
+    linha,
+    jid: envio.jid ?? jid,
+    ...(envio.jid_corrigido_de !== undefined ? { jidCorrigidoDe: envio.jid_corrigido_de } : {}),
     mode,
     sent: "text",
     ...(envio.ticket !== undefined ? { ticket: envio.ticket } : {}),

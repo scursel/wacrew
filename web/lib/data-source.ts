@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { erroAntiFlood } from './anti-flood-feedback';
 import { cloudFetch, cloudJson, cloudPost, cloudPostForm, cloudRequest, mcpRemote } from './cloud';
@@ -262,6 +262,45 @@ export class ErroColetor extends Error {
   }
 }
 
+/** Teto de arquivo aceito pelo envio de mídia do MCP (mesmo teto do painel / send-media). */
+export const TETO_MIDIA_BYTES = 64 * 1024 * 1024;
+
+/** Recusa arquivo acima do teto antes de qualquer leitura/upload. Não existente local = remoto resolve. */
+export function validarTamanhoMidia(path: string, teto: number = TETO_MIDIA_BYTES): void {
+  if (!existsSync(path)) return;
+  const tamanho = statSync(path).size;
+  if (tamanho > teto) {
+    const mb = (tamanho / (1024 * 1024)).toFixed(1);
+    throw new Error(`arquivo maior que o teto de ${Math.round(teto / (1024 * 1024))} MB (${mb} MB)`);
+  }
+}
+
+const TIMEOUT_CONTROLE_MS = 15_000;
+const TIMEOUT_CONTROLE_AGUARDAR_MS = 15 * 60_000;
+
+/**
+ * fetch ao control server local com timeout (o proxy /api/control usa os mesmos
+ * 15s; envio com `aguardar` pode segurar até 15min). Timeout vira erro claro.
+ */
+async function fetchControle(
+  url: string,
+  init: RequestInit,
+  opts: { timeoutMs?: number; sinal?: AbortSignal; acao: string },
+): Promise<Response> {
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_CONTROLE_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = opts.sinal ? AbortSignal.any([opts.sinal, timeout]) : timeout;
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (e) {
+    if (opts.sinal?.aborted) throw e;
+    if (timeout.aborted) {
+      throw new Error(`coletor não respondeu em ${Math.round(timeoutMs / 1000)}s (${opts.acao})`);
+    }
+    throw e;
+  }
+}
+
 export async function dsSend(
   jid: string,
   text: string,
@@ -273,13 +312,26 @@ export async function dsSend(
     // No remoto quem resolve a linha é o painel (a chave viaja no slug).
     res = await cloudPost('/api/send', { jid, text, ...opts }, { signal: extra.signal });
   } else {
-    const body = { ...opts, slug: opts.slug ? slugPuroDoPedido(opts.slug) : opts.slug, linha: undefined };
-    res = await fetch(`${controlePara(opts)}/send`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: extra.signal,
-    });
+    const body = {
+      ...opts,
+      jid,
+      text,
+      slug: opts.slug ? slugPuroDoPedido(opts.slug) : opts.slug,
+      linha: undefined,
+    };
+    res = await fetchControle(
+      `${controlePara(opts)}/send`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      {
+        timeoutMs: opts.aguardar ? TIMEOUT_CONTROLE_AGUARDAR_MS : TIMEOUT_CONTROLE_MS,
+        sinal: extra.signal,
+        acao: 'enviar',
+      },
+    );
   }
   const data = (await res.json()) as Record<string, unknown> & { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
@@ -325,10 +377,12 @@ export async function dsStatusEntrega(ref: { jid?: string; ticket?: string; slug
     }
   } else {
     const controle = controlePara(ref);
-    res = await fetch(
+    res = await fetchControle(
       ref.ticket
         ? `${controle}/entregas/${encodeURIComponent(ref.ticket)}`
         : `${controle}/entregas?jid=${encodeURIComponent(ref.jid ?? '')}`,
+      {},
+      { acao: 'consultar entrega' },
     );
   }
   if (res.status === 404) return null;
@@ -343,11 +397,15 @@ export async function dsCancelarEnvio(
 ): Promise<{ cancelado: boolean; ticket?: string; enviados?: number }> {
   const res = mcpRemote()
     ? await cloudPost('/api/cancelar-envio', ref)
-    : await fetch(`${controlePara(ref)}/cancelar-envio`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(ref),
-      });
+    : await fetchControle(
+        `${controlePara(ref)}/cancelar-envio`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(ref),
+        },
+        { acao: 'cancelar envio' },
+      );
   const data = (await res.json()) as { ok?: boolean; error?: string; cancelado?: boolean; ticket?: string; enviados?: number };
   if (!res.ok || !data.ok) throw new Error(data.error ?? 'falha ao cancelar');
   return {
@@ -364,11 +422,15 @@ export async function dsLiberarAntiFlood(
 ): Promise<{ liberados: string[]; bloqueados: Array<{ jid: string; slug?: string; desde: number }> }> {
   const res = mcpRemote()
     ? await cloudPost('/api/anti-flood', { alvo, ...(linha ? { linha } : {}) })
-    : await fetch(`${urlDeControleDoPedido(alvo.includes('--') ? alvo : undefined, linha)}/anti-flood/liberar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ alvo }),
-      });
+    : await fetchControle(
+        `${urlDeControleDoPedido(alvo.includes('--') ? alvo : undefined, linha)}/anti-flood/liberar`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ alvo }),
+        },
+        { acao: 'liberar anti-flood' },
+      );
   const data = (await res.json()) as {
     ok?: boolean;
     error?: string;
@@ -382,11 +444,15 @@ export async function dsLiberarAntiFlood(
 /** Edita mensagem PRÓPRIA já enviada. */
 export async function dsEditMessage(jid: string, msgId: string, texto: string, linha?: string): Promise<void> {
   if (mcpRemote()) { await cloudPost('/api/edit-message', { jid, msgId, text: texto, ...(linha ? { linha } : {}) }); return; }
-  const res = await fetch(`${urlDeControleDoPedido(null, linha)}/edit`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jid, msgId, text: texto }),
-  });
+  const res = await fetchControle(
+    `${urlDeControleDoPedido(null, linha)}/edit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jid, msgId, text: texto }),
+    },
+    { acao: 'editar' },
+  );
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) throw new Error(data.error ?? 'falha na edição');
 }
@@ -402,11 +468,15 @@ export async function dsReact(
 ): Promise<void> {
   const body = { jid, msgId, emoji, participant, fromMe, ...(linha ? { linha } : {}) };
   if (mcpRemote()) { await cloudPost('/api/react', body); return; }
-  const res = await fetch(`${urlDeControleDoPedido(null, linha)}/react`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  const res = await fetchControle(
+    `${urlDeControleDoPedido(null, linha)}/react`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+    { acao: 'reagir' },
+  );
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) throw new Error(data.error ?? 'falha na reação');
 }
@@ -470,12 +540,15 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
     await cloudPost('/api/send-media-json', args, { signal: extra.signal });
     return;
   }
-  const res = await fetch(`${controlePara(args)}/send-media`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...args, slug: args.slug ? slugPuroDoPedido(args.slug) : undefined, linha: undefined }),
-    signal: extra.signal,
-  });
+  const res = await fetchControle(
+    `${controlePara(args)}/send-media`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...args, slug: args.slug ? slugPuroDoPedido(args.slug) : undefined, linha: undefined }),
+    },
+    { sinal: extra.signal, acao: 'enviar mídia' },
+  );
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';
@@ -494,14 +567,18 @@ export async function dsEditarPerfil(args: PerfilArgs): Promise<void> {
   const controle = controlePara(args);
   const fwd = async (rota: string, body: unknown): Promise<void> => {
     const token = process.env.CONTROL_TOKEN?.trim();
-    const res = await fetch(`${controle}${rota}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const res = await fetchControle(
+      `${controle}${rota}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    });
+      { acao: 'editar perfil' },
+    );
     const data = (await res.json()) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) throw new Error(data.error ?? `falha em ${rota}`);
   };

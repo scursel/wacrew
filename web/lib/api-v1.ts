@@ -391,7 +391,21 @@ const RESERVADOS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProp
 export async function jidDoSlug(chaveOuSlug: string, linhaExplicita?: string | null): Promise<string | null> {
   const { linha, slug } = resolverConversa(chaveOuSlug, linhaExplicita);
   const dm = /^dm-(\d+)$/.exec(slug);
-  if (dm?.[1]) return `${dm[1]}@s.whatsapp.net`;
+  if (dm?.[1]) {
+    // Sidecar de contatos da linha decide entre telefone e LID (mesma regra do
+    // MCP): `dm-<lid>` não pode virar `@s.whatsapp.net` por engano.
+    const { sendableDmJid } = await import("@/lib/contacts");
+    const { readContactSidecar } = await import("@/lib/contacts");
+    const contatos = await readContactSidecar(linha).catch(() => null);
+    if (contatos) {
+      const jid = sendableDmJid(
+        { names: contatos.names, ownIds: new Set(), teamIds: new Set(), phones: contatos.phones, lids: contatos.lids, hasSidecar: contatos.hasSidecar },
+        dm[1],
+      );
+      if (jid) return jid;
+    }
+    return `${dm[1]}@s.whatsapp.net`;
+  }
   const { readGroupsConfig } = await import("@/lib/config");
   const { slugify } = await import("@/lib/slug");
   const config = await readGroupsConfig(linha).catch(() => []);

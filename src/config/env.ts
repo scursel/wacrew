@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   AUTH_DIR: z.string().min(1).default('auth'),
   /** Pasta raiz do conteúdo coletado. */
   DATA_DIR: z.string().min(1).default('data'),
+  /** Retenção de mensagens em dias (0/ausente = desligada; boot aplica). */
+  WAC_RETENCAO_DIAS: z.coerce.number().int().min(0).default(0),
   /** Arquivo de configuração de grupos. */
   GROUPS_CONFIG: z.string().min(1).default('groups.config.json'),
   LOG_LEVEL: z.string().default('info'),

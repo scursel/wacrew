@@ -99,6 +99,7 @@ import {
   dsAgendaEventos,
   caminhoEnvioMidia,
   caminhoFotoPerfil,
+  validarTamanhoMidia,
   dsLinhas,
   dsContactsDaLinha,
   resolverChaveDoGrupo } from "../lib/data-source";
@@ -1735,6 +1736,7 @@ registrarTool(
       // /etc/passwd, api-tokens.json, `..` e dotfile nunca chegam ao upload.
       // Remoto: absoluto só se o arquivo existe aqui (sobe os bytes); senão o relativo.
       const abs = caminhoEnvioMidia(path);
+      validarTamanhoMidia(abs);
       const { ctx, modo, trava, slug, linha } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "enviado", operador_pediu === true);
       if (travado) return travado;

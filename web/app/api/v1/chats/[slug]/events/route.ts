@@ -1,4 +1,4 @@
-import { ErroApi, preflight, respostaErro, rota, slugValido } from "@/lib/api-v1";
+import { ErroApi, preflight, respostaErro, resolverConversa, rota, slugValido } from "@/lib/api-v1";
 import { NextResponse } from "next/server";
 import { GET as eventosDoPainel } from "@/app/api/events/route";
 
@@ -15,10 +15,11 @@ export const GET = rota("read", async ({ req }) => {
   const partes = new URL(req.url).pathname.split("/").filter(Boolean);
   const slug = decodeURIComponent(partes[partes.length - 2] ?? "");
   if (!slugValido(slug)) throw new ErroApi("invalid_request", "slug inválido");
+  const { chave } = resolverConversa(slug, new URL(req.url).searchParams.get("linha"));
 
   const interna = new URL(req.url);
   interna.pathname = "/api/events";
-  interna.search = `?slug=${encodeURIComponent(slug)}`;
+  interna.search = `?slug=${encodeURIComponent(chave)}`;
   const res = await eventosDoPainel(new Request(interna, { headers: req.headers }));
   if (!(res instanceof Response)) return respostaErro("internal", "stream indisponível");
   return res as NextResponse;
