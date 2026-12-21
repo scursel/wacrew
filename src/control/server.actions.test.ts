@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { startControlServer } from './server.js';
 
@@ -54,6 +54,7 @@ async function subir(gw: WhatsAppGateway): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()));
 });
 
@@ -105,16 +106,29 @@ describe('control /message e /send com citar/mentions', () => {
     ]);
   });
 
-  it('POST /reconnect e POST /reset-session delegam ao gateway', async () => {
+  it('POST /reconnect e POST /reset-session delegam ao gateway com CONTROL_TOKEN', async () => {
+    vi.stubEnv('CONTROL_TOKEN', 'tok-acoes');
     const { gw, getReconnectCalls, getResetCalls } = gatewayMock();
     const base = await subir(gw);
+    const auth = { authorization: 'Bearer tok-acoes' };
 
-    const r1 = await fetch(`${base}/reconnect`, { method: 'POST' });
+    const r1 = await fetch(`${base}/reconnect`, { method: 'POST', headers: auth });
     expect(r1.status).toBe(200);
     expect(getReconnectCalls()).toBe(1);
 
-    const r2 = await fetch(`${base}/reset-session`, { method: 'POST' });
+    const r2 = await fetch(`${base}/reset-session`, { method: 'POST', headers: auth });
     expect(r2.status).toBe(200);
     expect(getResetCalls()).toBe(1);
+  });
+
+  it('rotas mutantes sem CONTROL_TOKEN configurado negam (fail closed)', async () => {
+    const { gw, getReconnectCalls, getResetCalls } = gatewayMock();
+    const base = await subir(gw);
+    const r1 = await fetch(`${base}/reconnect`, { method: 'POST' });
+    expect(r1.status).toBe(401);
+    const r2 = await fetch(`${base}/reset-session`, { method: 'POST' });
+    expect(r2.status).toBe(401);
+    expect(getReconnectCalls()).toBe(0);
+    expect(getResetCalls()).toBe(0);
   });
 });

@@ -18,7 +18,7 @@ import {
   lerConfigZonasAutocenter,
   zonaDeAtribuicao,
 } from './escritorio-zonas';
-import { writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico } from './json-store';
 import { presenceFileDaLinha, safeDataPath } from './paths';
 
 type LinksMap = Record<string, { repoPath?: string; github?: string; cliente?: string }>;
@@ -162,20 +162,24 @@ export async function lerConfigAssentos(): Promise<ClienteAssentosConfig> {
 export async function salvarConfigAssentos(
   patch: Partial<ClienteAssentosConfig>,
 ): Promise<ClienteAssentosConfig> {
-  const atual = await lerConfigAssentos();
-  const proximo: ClienteAssentosConfig = {
-    ...atual,
-    ...patch,
-    fixados: patch.fixados ?? atual.fixados ?? [],
-    ocultos: patch.ocultos ?? atual.ocultos ?? [],
-    assentosPorSlug: {
-      ...(atual.assentosPorSlug ?? {}),
-      ...(patch.assentosPorSlug ?? {}),
-    },
-    contatosExtrasPorProjeto:
-      patch.contatosExtrasPorProjeto ?? atual.contatosExtrasPorProjeto ?? {},
-  };
-  await writeJsonAtomic(ASSENTOS_FILE(), proximo);
+  // Read-modify-write sob lock entre processos (duas abas do Escritório não
+  // podem perder fixados/ocultos por last-writer-wins).
+  const proximo = await alterarJsonAtomico<ClienteAssentosConfig>(
+    ASSENTOS_FILE(),
+    {},
+    (atual) => ({
+      ...atual,
+      ...patch,
+      fixados: patch.fixados ?? atual.fixados ?? [],
+      ocultos: patch.ocultos ?? atual.ocultos ?? [],
+      assentosPorSlug: {
+        ...(atual.assentosPorSlug ?? {}),
+        ...(patch.assentosPorSlug ?? {}),
+      },
+      contatosExtrasPorProjeto:
+        patch.contatosExtrasPorProjeto ?? atual.contatosExtrasPorProjeto ?? {},
+    }),
+  );
   estadoCache = null;
   return proximo;
 }

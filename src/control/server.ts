@@ -304,7 +304,7 @@ export function startControlServer(
   }
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
   /** Rotas mutantes sensíveis: `/reset-session`, `/reconnect`, `/pair-code`, `/profile/*`.
-   * Com `CONTROL_TOKEN` definido, exigem Bearer válido (fail closed: sem token, 401). */
+   * Exigem Bearer válido (fail closed: sem token configurado ou token errado, 401). */
   const rotaMutanteComToken = (req: IncomingMessage): boolean => {
     if (req.method !== 'POST') return false;
     const url = req.url?.split('?')[0] ?? '';
@@ -330,8 +330,11 @@ export function startControlServer(
     };
 
     const tokenEsperado = process.env.CONTROL_TOKEN?.trim();
-    if (tokenEsperado && rotaMutanteComToken(req)) {
-      if (!tokenConfere(req.headers.authorization ?? '', tokenEsperado)) {
+    if (rotaMutanteComToken(req)) {
+      // Fail closed: sem CONTROL_TOKEN configurado (nem fallback para env do coletor)
+      // a rota nega — o bind local é atenuante, não autorização.
+      const esperado = tokenEsperado || process.env.COLLECTOR_CONTROL_TOKEN?.trim() || '';
+      if (!esperado || !tokenConfere(req.headers.authorization ?? '', esperado)) {
         json(401, { error: 'não autorizado' });
         return;
       }

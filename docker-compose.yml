@@ -37,6 +37,9 @@ services:
       # Sem login o painel fica aberto para qualquer um: defina os dois no .env.
       PANEL_USER: ${PANEL_USER:?defina PANEL_USER no .env}
       PANEL_PASS: ${PANEL_PASS:?defina PANEL_PASS no .env}
+      # Bearer exigido nas rotas mutantes do coletor (reset/pair/profile) e no proxy /api/control.
+      # Obrigatório em produção: gere com `openssl rand -hex 32`.
+      CONTROL_TOKEN: ${CONTROL_TOKEN:?defina CONTROL_TOKEN no .env}
     ports:
       - "${WACREW_PORT:-3000}:3000"
     volumes:

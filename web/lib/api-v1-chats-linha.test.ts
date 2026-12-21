@@ -137,6 +137,21 @@ describe("GET/PATCH /chats/{slug} com chave composta e ?linha=", () => {
     const { data } = (await get.json()) as { data: { triage: { note: string | null } } };
     expect(data.triage.note).toBe("nota oficina");
   });
+
+  it("PATCH rejeita resolvedAt que não é data ISO válida sem mutar nada", async () => {
+    const patch = await PATCH_CHAT(
+      req(`/chats/${SLUG}`, {
+        method: "PATCH",
+        body: JSON.stringify({ note: "não deve gravar", resolvedAt: "não-é-data" }),
+      }),
+    );
+    expect(patch.status).toBe(400);
+    const { data } = (await (await GET_CHAT(req(`/chats/${SLUG}`))).json()) as {
+      data: { triage: { note: string | null; resolvedAt: string | null } };
+    };
+    expect(data.triage.note).toBeNull();
+    expect(data.triage.resolvedAt).toBeNull();
+  });
 });
 
 describe("jidDoSlug propaga a linha explícita", () => {

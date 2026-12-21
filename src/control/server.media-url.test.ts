@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OutboundMedia } from '../core/message.js';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { startControlServer } from './server.js';
@@ -39,7 +39,12 @@ async function subir(gw: WhatsAppGateway): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
+beforeEach(() => {
+  vi.stubEnv('CONTROL_TOKEN', 'tok-media-url');
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()));
 });
@@ -52,7 +57,7 @@ describe('control /send-media-url e /pair-code', () => {
     for (const kind of ['video', 'gif', 'audio'] as const) {
       const res = await fetch(`${base}/send-media-url`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tok-media-url' },
         body: JSON.stringify({
           jid: '5544991111111@s.whatsapp.net',
           url: `https://cdn.example.com/media.${kind}`,
@@ -79,7 +84,7 @@ describe('control /send-media-url e /pair-code', () => {
 
     const res = await fetch(`${base}/send-media-url`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-media-url' },
       body: JSON.stringify({
         jid: '5511000000000@s.whatsapp.net',
         url: 'https://cdn.example.com/video.mp4',
@@ -96,14 +101,14 @@ describe('control /send-media-url e /pair-code', () => {
 
     const bad = await fetch(`${base}/pair-code`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-media-url' },
       body: JSON.stringify({ number: 'abc' }),
     });
     expect(bad.status).toBe(400);
 
     const ok = await fetch(`${base}/pair-code`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-media-url' },
       body: JSON.stringify({ number: '+55 (11) 99999-9999' }),
     });
     expect(ok.status).toBe(200);

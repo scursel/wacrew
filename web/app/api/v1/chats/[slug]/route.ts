@@ -89,8 +89,11 @@ export const PATCH = rota("write", async ({ req }) => {
   if (corpo.muted !== undefined && typeof corpo.muted !== "boolean") {
     throw new ErroApi("invalid_request", "muted deve ser booleano");
   }
-  if (corpo.resolvedAt !== undefined && typeof corpo.resolvedAt !== "string") {
-    throw new ErroApi("invalid_request", "resolvedAt deve ser string");
+  if (
+    corpo.resolvedAt !== undefined &&
+    (typeof corpo.resolvedAt !== "string" || Number.isNaN(Date.parse(corpo.resolvedAt)))
+  ) {
+    throw new ErroApi("invalid_request", "resolvedAt deve ser data ISO válida");
   }
   if (corpo.note !== undefined && typeof corpo.note !== "string") {
     throw new ErroApi("invalid_request", "note deve ser string");

@@ -91,7 +91,11 @@ async function main(): Promise<void> {
       const localPath = join(DATA_DIR, rel);
       // Item 42: nunca reescreve o arquivo inteiro (o coletor faz append durante o
       // sync). Sob o lock por arquivo, lê o local e só ANEXA as linhas que faltam.
-      const anexou = await serializarArquivo(localPath, async () => {
+      // O coletor serializa por diretório do grupo (`FileStore.saveRecord` usa
+      // `serializarArquivo(groupDir)`). Para messages.jsonl, use o mesmo lock:
+      // o caminho do lock é derivado do path passado, então tem que bater.
+      const alvoLock = rel.endsWith('messages.jsonl') ? dirname(localPath) : localPath;
+      const anexou = await serializarArquivo(alvoLock, async () => {
         const local = await readOrEmpty(localPath);
         const faltantes = linhasFaltantes(local, remote, rel.endsWith('messages.jsonl'));
         if (!faltantes) return false;

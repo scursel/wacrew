@@ -1,11 +1,16 @@
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { startControlServer } from './server.js';
 
 const servers: import('node:http').Server[] = [];
 
+beforeEach(() => {
+  vi.stubEnv('CONTROL_TOKEN', 'tok-json');
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const s of servers.splice(0)) await new Promise<void>((r) => s.close(() => r()));
 });
 
@@ -21,7 +26,7 @@ describe('control: corpo JSON inválido', () => {
     const base = await subir();
     const res = await fetch(`${base}/send`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: '{nope',
     });
     expect(res.status).toBe(400);
@@ -34,7 +39,7 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     const base = await subir();
     const res = await fetch(`${base}/react`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: '{nope',
     });
     expect(res.status).toBe(400);
@@ -45,7 +50,7 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     const base = await subir();
     const res = await fetch(`${base}/pair-code`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: '{nope',
     });
     expect(res.status).toBe(400);
@@ -56,7 +61,7 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     const base = await subir();
     const res = await fetch(`${base}/message`, {
       method: 'DELETE',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: '{nope',
     });
     expect(res.status).toBe(400);
@@ -67,7 +72,7 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     const base = await subir();
     const res = await fetch(`${base}/pair-code`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: JSON.stringify({ number: '9'.repeat(1_100_000) }),
     });
     expect(res.status).toBe(413);
@@ -78,7 +83,7 @@ describe('control: corpo JSON inválido ou grande demais', () => {
     const base = await subir();
     const res = await fetch(`${base}/send`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tok-json' },
       body: JSON.stringify({ text: 'x'.repeat(1_100_000) }),
     });
     expect(res.status).toBe(413);
