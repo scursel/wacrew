@@ -48,23 +48,37 @@ export class GroupConfig {
    * no arquivo — assim uma renomeação nunca troca o diretório de dados.
    */
   async sync(groups: GroupInfo[]): Promise<void> {
-    for (const g of groups) {
-      const existing = this.entries.get(g.id);
-      const slug = existing?.slug ?? slugify(existing?.name ?? g.name);
-      if (existing && existing.name !== g.name) {
-        logger.info(
-          { de: existing.name, para: g.name, slug },
-          '✏️  Grupo renomeado — slug/diretório mantidos.',
-        );
+    // Relaxa na versão em disco dentro do lock: o painel pode ter alterado `watch`
+    // depois do último load deste processo, e o sync não pode sobrescrever isso.
+    const merged = await serializarArquivo(this.path, async () => {
+      const emDisco = new Map<string, GroupEntry>();
+      try {
+        const parsed = GroupsConfigSchema.parse(JSON.parse(await readFile(this.path, 'utf8')));
+        for (const e of parsed) emDisco.set(e.id, e);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
-      this.entries.set(g.id, {
-        id: g.id,
-        name: g.name,
-        watch: existing?.watch ?? false,
-        slug,
-      });
-    }
-    await this.persist();
+      for (const g of groups) {
+        const existing = emDisco.get(g.id) ?? this.entries.get(g.id);
+        const slug = existing?.slug ?? slugify(existing?.name ?? g.name);
+        if (existing && existing.name !== g.name) {
+          logger.info(
+            { de: existing.name, para: g.name, slug },
+            '✏️  Grupo renomeado — slug/diretório mantidos.',
+          );
+        }
+        this.entries.set(g.id, {
+          id: g.id,
+          name: g.name,
+          watch: existing?.watch ?? false,
+          slug,
+        });
+      }
+      const ordered = [...this.entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+      await writeJsonAtomicNode(this.path, ordered);
+      return ordered;
+    });
+    this.entries = new Map(merged.map((e) => [e.id, e]));
   }
 
   isWatched(jid: string): boolean {
@@ -100,10 +114,5 @@ export class GroupConfig {
       if (entry.watch) count++;
     }
     return count;
-  }
-
-  private async persist(): Promise<void> {
-    const ordered = [...this.entries.values()].sort((a, b) => a.name.localeCompare(b.name));
-    await serializarArquivo(this.path, () => writeJsonAtomicNode(this.path, ordered));
   }
 }

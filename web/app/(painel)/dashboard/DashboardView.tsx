@@ -10,6 +10,7 @@ import type { SinalDoDia, TomSinal } from "@/lib/hoje";
 import type { LinhaSlaDepartamento } from "@/lib/painel";
 import { rotasPainel } from "@/lib/rotas-painel";
 import { FOCO } from "../_hoje/pecas";
+import { removerSinal, restaurarSinal } from "@/lib/robustez-painel";
 
 async function postarTriagem(action: "resolved" | "muted" | "ignorarSinal", slug: string, value: string | boolean) {
   const res = await fetch("/api/triage", {
@@ -83,8 +84,9 @@ export function DashboardView({
   }, []);
 
   async function ignorarSinal(s: SinalDoDia) {
-    const anterior = listaSinais;
-    setListaSinais((prev) => prev.filter((item) => item.chave !== s.chave));
+    const r = removerSinal(listaSinais, s.chave);
+    if (!r.removido) return;
+    setListaSinais(r.lista);
     setErroSinal("");
     try {
       if (s.chave.endsWith("|espera")) {
@@ -92,8 +94,8 @@ export function DashboardView({
       }
       await postarTriagem("ignorarSinal", s.chave, true);
     } catch {
-      // Falha nunca silenciosa: o item volta à lista e o aviso fica visível.
-      setListaSinais(anterior);
+      // Falha nunca silenciosa: devolve só este item (não sobrescreve o que já foi resolvido).
+      setListaSinais((prev) => restaurarSinal(prev, s));
       setErroSinal("Não foi possível ignorar o sinal. Tente de novo.");
     }
   }

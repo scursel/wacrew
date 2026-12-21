@@ -2,7 +2,7 @@ import { chmod, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as webpushMod from 'web-push';
 import { chaveDaConversa, env } from '../config/env.js';
-import { writeJsonAtomicNode } from '../storage/atomic.js';
+import { serializarArquivo, writeJsonAtomicNode } from '../storage/atomic.js';
 
 const webpush = (webpushMod as unknown as { default?: typeof webpushMod }).default ?? webpushMod;
 
@@ -114,11 +114,14 @@ async function lerSubscriptions(arquivo: string): Promise<PushSubscriptionRecord
 async function removerExpiradas(arquivo: string, endpoints: Set<string>): Promise<void> {
   if (endpoints.size === 0) return;
   try {
-    const atuais = await lerSubscriptions(arquivo);
-    const restantes = atuais.filter((s) => !endpoints.has(s.endpoint));
-    if (restantes.length < atuais.length) {
-      await writeJsonAtomicNode(arquivo, restantes);
-    }
+    // Releia e filtre dentro do lock: o painel pode ter inscrito endpoints novos nesse meio-tempo.
+    await serializarArquivo(arquivo, async () => {
+      const atuais = await lerSubscriptions(arquivo);
+      const restantes = atuais.filter((s) => !endpoints.has(s.endpoint));
+      if (restantes.length < atuais.length) {
+        await writeJsonAtomicNode(arquivo, restantes);
+      }
+    });
   } catch {
     /* melhor esforço */
   }

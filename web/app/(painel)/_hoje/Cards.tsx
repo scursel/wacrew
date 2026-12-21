@@ -9,6 +9,7 @@ import type { DadosHoje } from "@/lib/hoje-atual";
 import type { TomSinal } from "@/lib/hoje";
 import { rotasPainel } from "@/lib/rotas-painel";
 import { LinkRodape } from "./LinkBotao";
+import { removerSinal, restaurarSinal } from "@/lib/robustez-painel";
 import { FOCO, Linha, Texto, Vazio } from "./pecas";
 
 const rotas = rotasPainel("dono");
@@ -106,8 +107,9 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
   }, [sinais.itens]);
 
   async function ignorarSinal(s: DadosHoje["sinais"]["itens"][number]) {
-    const anterior = itens;
-    setItens((prev) => prev.filter((item) => item.chave !== s.chave));
+    const r = removerSinal(itens, s.chave);
+    if (!r.removido) return;
+    setItens(r.lista);
     setRemovidos((n) => n + 1);
     setErro("");
     try {
@@ -116,8 +118,8 @@ export function CardSinais({ sinais }: { sinais: DadosHoje["sinais"] }) {
       }
       await postarTriagem("ignorarSinal", s.chave, true);
     } catch {
-      // Falha nunca silenciosa: o item volta à lista e o aviso fica visível.
-      setItens(anterior);
+      // Falha nunca silenciosa: devolve só este item (sem atropelar outros resolvidos no meio).
+      setItens((prev) => restaurarSinal(prev, s));
       setRemovidos((n) => Math.max(0, n - 1));
       setErro("Não foi possível ignorar o sinal. Tente de novo.");
     }

@@ -226,3 +226,24 @@ describe("veículos no contato", () => {
     expect((await obterContatoCrm("dm-1", dir))?.posVendaOptOutEm).toBe(optOut);
   });
 });
+
+describe('item 31 — salvar contato sem nome/telefone não sobrescreve', () => {
+  it('conserva nome e telefone existentes quando o body só traz veículos', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = await mkdtemp(join(tmpdir(), 'wac-crm-parcial-'));
+    try {
+      await salvarContatoCrm({ id: 'dm-551199', nome: 'Maria Real', telefone: '551199', atualizadoEm: '2026-12-21T10:00:00.000Z' }, dir);
+      const salvo = await salvarContatoCrm(
+        { id: 'dm-551199', veiculos: [{ id: 'v1', placaNormalizada: 'ABC1D23', modelo: 'Civic', principal: true, atualizadoEm: '2026-12-21T10:00:00.000Z' }] },
+        dir,
+      );
+      expect(salvo.nome).toBe('Maria Real');
+      expect(salvo.telefone).toBe('551199');
+      expect(salvo.veiculos?.[0]?.modelo).toBe('Civic');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

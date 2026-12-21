@@ -12,11 +12,7 @@ import {
   syncAutocenterOccupancy,
 } from '@/lib/escritorio-occupancy-autocenter';
 import type { PresenceView } from '@/lib/presence';
-import {
-  corpoSalvarLayout,
-  type EscritorioTema,
-  urlLayoutEscritorio,
-} from '@/lib/escritorio-tema-cliente';
+import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
 import { AMBIENT_STATIONS, type AmbientStation, getAmbientMusic } from './ambientMusic';
 import { AgentLabels, type AgentLabelMeta } from './components/AgentLabels';
 import { AreaLabelsOverlay, type ZoneOccupancyBadge } from './components/AreaLabelsOverlay';
@@ -30,6 +26,7 @@ import { ZoneQuickNav, type ZoneCameraTarget } from './components/ZoneQuickNav';
 import { ZoomControls } from './components/ZoomControls';
 import { PALETTE_COUNT, ZOOM_MIN } from './constants';
 import { useEditorActions } from './hooks/useEditorActions';
+import { restaurarMapaPadrao } from './lib/editorSaveController';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard';
 import { useLeaderKeyboard } from './hooks/useLeaderKeyboard';
 import { useOfficeAssets } from './hooks/useOfficeAssets';
@@ -238,32 +235,29 @@ export function EscritorioView({
     }
   }, []);
 
+  const [erroMesa, setErroMesa] = useState<string | null>(null);
+
   const handleToggleMesa = useCallback(
     async (slug: string, acao: 'ocupar_mesa' | 'liberar_mesa') => {
+      setErroMesa(null);
       try {
         const res = await fetch('/api/escritorio/estado', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ slug, acao }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          clientesAutocenter?: ClienteEscritorio[];
-          presencas?: Record<string, PresenceView>;
-          autonomo?: Record<string, boolean>;
-          notas?: Record<string, string>;
-          dmsDisponiveis?: DmDisponivelEscritorio[];
-        };
-        if (Array.isArray(data.clientesAutocenter)) setClientesAutocenter(data.clientesAutocenter);
-        if (data.presencas) setPresencas(data.presencas);
-        if (data.autonomo) setAutonomo(data.autonomo);
-        if (data.notas) setNotas(data.notas);
-        if (Array.isArray(data.dmsDisponiveis)) setDmsDisponiveis(data.dmsDisponiveis);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        // O POST persiste o config; o estado montado vem do refresh forçado.
+        await refreshEstado(true);
       } catch {
-        // ignore
+        setErroMesa(
+          acao === 'ocupar_mesa'
+            ? 'Não deu para ocupar a mesa deste cliente. Tente de novo.'
+            : 'Não deu para liberar a mesa deste cliente. Tente de novo.',
+        );
       }
     },
-    [],
+    [refreshEstado],
   );
 
   useEffect(() => {
@@ -847,21 +841,15 @@ export function EscritorioView({
   }, [somAtivo]);
 
   const handleResetDefaultMap = useCallback(async () => {
-    const temaPedido = temaRef.current;
-    try {
-      const res = await fetch(urlLayoutEscritorio(temaPedido), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(corpoSalvarLayout(temaPedido, { reset: true })),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { layout?: OfficeLayout; tema?: string };
-      if (temaRef.current !== temaPedido) return;
-      if (data.layout) await reloadLayout(data.layout);
-    } catch {
-      // ignore
-    }
-  }, [reloadLayout]);
+    // Descarta o debounce/sessão do editor antes do reset: senão o timer de 500 ms
+    // regravaria o layout antigo por cima do mapa padrão recém-restaurado.
+    await restaurarMapaPadrao({
+      tema: temaRef.current,
+      descartarSessao: editor.discardEditorSession,
+      temaAtual: () => temaRef.current,
+      reloadLayout,
+    });
+  }, [reloadLayout, editor.discardEditorSession]);
 
   const officeState = getOfficeState();
   const editorState = getEditorState();
@@ -1932,6 +1920,15 @@ export function EscritorioView({
             </>
           )}
         </div>
+
+        {erroMesa && (
+          <p
+            role="alert"
+            className="pointer-events-auto fixed top-16 left-1/2 z-[60] -translate-x-1/2 rounded-md border border-danger/40 bg-danger-bg px-3 py-1.5 text-[12px] font-semibold text-danger shadow-lg"
+          >
+            {erroMesa}
+          </p>
+        )}
 
         {/* Gaveta Lateral do Cliente Selecionado */}
         {selectedEntry && selectedAgentId !== null && (

@@ -6,7 +6,9 @@ export const runtime = "nodejs";
 const CHAT = {
   type: "object",
   properties: {
-    slug: { type: "string" },
+    slug: { type: "string", description: "slug dentro da linha" },
+    linha: { type: "string", description: "id da linha de WhatsApp (ex.: principal, oficina)" },
+    chave: { type: "string", description: "chave completa da conversa: `<slug>` na padrão, `<linha>--<slug>` nas demais" },
     name: { type: "string" },
     jid: { type: "string", nullable: true },
     messageCount: { type: "integer" },
@@ -15,6 +17,15 @@ const CHAT = {
     unread: { type: "integer" },
     muted: { type: "boolean" },
   },
+} as const;
+
+const PARAM_LINHA = {
+  name: "linha",
+  in: "query",
+  schema: { type: "string" },
+  description:
+    "id da linha (multi-linha). Em /chats filtra pela linha; em /chats/{slug} resolve o slug puro naquela linha " +
+    "quando o path não traz a chave composta. Ignorado quando o path já é `<linha>--<slug>`.",
 } as const;
 
 const MENSAGEM = {
@@ -70,6 +81,7 @@ export const GET = rota("read", async ({ req }) => {
           summary: "Lista os chats",
           parameters: [
             { name: "q", in: "query", schema: { type: "string" } },
+            PARAM_LINHA,
             { name: "limit", in: "query", schema: { type: "integer", default: 100, maximum: 500 } },
             { name: "offset", in: "query", schema: { type: "integer" } },
           ],
@@ -77,9 +89,14 @@ export const GET = rota("read", async ({ req }) => {
         },
       },
       "/chats/{slug}": {
-        get: { summary: "Detalhe do chat e triagem", responses: { 200: { description: "ok" }, 404: respostaErroRef } },
+        get: {
+          summary: "Detalhe do chat e triagem (aceita slug puro com ?linha= ou chave `<linha>--<slug>` no path)",
+          parameters: [PARAM_LINHA],
+          responses: { 200: { description: "ok" }, 404: respostaErroRef },
+        },
         patch: {
           summary: "Atualiza triagem (mode, muted, note, tags, resolvedAt)",
+          parameters: [PARAM_LINHA],
           responses: { 200: { description: "ok" }, 403: respostaErroRef },
         },
       },

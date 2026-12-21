@@ -92,7 +92,12 @@ export class AncorasGruposStore {
     this.flushTimer.unref?.();
   }
 
+  /** Cancela o debounce pendente e grava agora (usado no shutdown). */
   async flush(): Promise<void> {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     if (!this.dirty) return;
     this.dirty = false;
     const ancoras: Record<string, AncoraGrupo> = {};

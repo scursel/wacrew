@@ -32,6 +32,7 @@ import { arquivoCrm, chavesCrm, ehOptOut, estaComOptOut, registrarOptOut } from 
 import { Radar } from './app/radar.js';
 import { Reconciler } from './app/reconciler.js';
 import { ResolverRespostaManual, resolverViaPainel } from './app/resolver-resposta-manual.js';
+import { criarRastreador, criarShutdown, fecharServidorComPrazo } from './app/shutdown.js';
 import { SlaVigia } from './app/sla-vigia.js';
 import { obterChavesVapid } from './app/web-push.js';
 import { chaveDaConversa, env, ultimos4DoJid } from './config/env.js';
@@ -271,20 +272,33 @@ async function main(): Promise<void> {
   });
   agendador.start();
 
+  // Promessas em voo (handlers do gateway) rastreadas para o shutdown drenar.
+  const rastreador = criarRastreador();
+
   // Cada mensagem nova é entregue ao collector (fire-and-forget seguro).
   gateway.onMessage((msg) => {
     if (!msg.fromMe) {
-      void status.recordInbound(msg.timestamp.toISOString());
+      rastreador.rastrear(
+        status
+          .recordInbound(msg.timestamp.toISOString())
+          .catch((err) => logger.warn({ err }, 'status: falha ao registrar inbound.')),
+      );
     }
     if (!msg.historico) {
       antiFlood.observar(msg);
-      void antiFlood.onMensagem(msg);
+      rastreador.rastrear(
+        antiFlood
+          .onMensagem(msg)
+          .catch((err) => logger.warn({ err }, 'anti-flood: falha ao avaliar a mensagem.')),
+      );
       fila.aoMensagem(msg);
       // CSAT (F7): resposta do cliente à pergunta aberta, só em DM.
       if (!msg.fromMe && msg.isDirect) {
-        void csat
-          .aoMensagemRecebida({ slug: msg.conversationSlug, texto: msg.text })
-          .catch((err) => logger.warn({ err }, 'csat: falha ao registrar a resposta.'));
+        rastreador.rastrear(
+          csat
+            .aoMensagemRecebida({ slug: msg.conversationSlug, texto: msg.text })
+            .catch((err) => logger.warn({ err }, 'csat: falha ao registrar a resposta.')),
+        );
       }
       // Ausência/boas-vindas: DM sempre; grupo só com watch (mesmo filtro do collector).
       if (msg.isDirect || groupConfig.isWatched(msg.groupJid)) {
@@ -292,41 +306,61 @@ async function main(): Promise<void> {
         if (!msg.fromMe) {
           ultimoInboundPorSlug.set(slug, msg.timestamp.getTime());
           if (ehOptOut(msg.text ?? '')) {
-            void registrarOptOut(
-              arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE),
-              chavesCrm(slug, env.WAC_LINHA_ID),
-              msg.timestamp.toISOString(),
-            ).catch((err) => logger.warn({ err }, 'pós-venda: falha ao registrar opt-out.'));
+            rastreador.rastrear(
+              registrarOptOut(
+                arquivoCrm(env.DATA_DIR, env.WAC_CRM_FILE),
+                chavesCrm(slug, env.WAC_LINHA_ID),
+                msg.timestamp.toISOString(),
+              ).catch((err) => logger.warn({ err }, 'pós-venda: falha ao registrar opt-out.')),
+            );
           }
-          void ausencia
-            .registrarInbound(slug)
-            .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.'));
-          void ausencia
-            .aoMensagemRecebida({ slug, jid: msg.groupJid, sender: msg.sender })
-            .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.'));
+          rastreador.rastrear(
+            ausencia
+              .registrarInbound(slug)
+              .catch((err) => logger.warn({ err }, 'ausência: falha ao registrar inbound.')),
+          );
+          rastreador.rastrear(
+            ausencia
+              .aoMensagemRecebida({ slug, jid: msg.groupJid, sender: msg.sender })
+              .catch((err) => logger.warn({ err }, 'ausência: falha ao avaliar a mensagem.')),
+          );
         } else if (msg.origem === 'celular' || msg.origem === 'web' || msg.ator === 'painel') {
           if (msg.origem === 'celular' || msg.origem === 'web') {
             resolverResposta.aoResponder(slug, msg.timestamp);
           }
-          void ausencia
-            .aoMensagemDaEquipe(slug)
-            .catch((err) =>
-              logger.warn({ err }, 'ausência: falha ao registrar resposta da equipe.'),
-            );
+          rastreador.rastrear(
+            ausencia
+              .aoMensagemDaEquipe(slug)
+              .catch((err) =>
+                logger.warn({ err }, 'ausência: falha ao registrar resposta da equipe.'),
+              ),
+          );
         }
       }
     }
-    void collector.handle(msg);
+    rastreador.rastrear(
+      collector
+        .handle(msg)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar mensagem.')),
+    );
   });
 
   // Reações (emoji) também.
   gateway.onReaction((reaction) => {
-    void collector.handleReaction(reaction);
+    rastreador.rastrear(
+      collector
+        .handleReaction(reaction)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar reação.')),
+    );
   });
 
   // Confirmações de entrega/leitura das minhas mensagens.
   gateway.onReceipt((receipt) => {
-    void collector.handleReceipt(receipt);
+    rastreador.rastrear(
+      collector
+        .handleReceipt(receipt)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar recibo.')),
+    );
   });
 
   // Presença (digitando/online/visto por último) — estado efêmero, sidecar volátil.
@@ -337,23 +371,43 @@ async function main(): Promise<void> {
 
   // Enquetes: definição (opções) e votos decifrados.
   gateway.onPoll((poll) => {
-    void collector.handlePoll(poll);
+    rastreador.rastrear(
+      collector
+        .handlePoll(poll)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar enquete.')),
+    );
   });
   gateway.onPollVote((vote) => {
-    void collector.handlePollVote(vote);
+    rastreador.rastrear(
+      collector
+        .handlePollVote(vote)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar voto.')),
+    );
   });
 
   // Chamadas (offer/accept/reject/timeout) — linha de sistema no timeline.
   gateway.onCall((call) => {
-    void collector.handleCall(call);
+    rastreador.rastrear(
+      collector
+        .handleCall(call)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar chamada.')),
+    );
   });
 
   // Edição/remoção de mensagem recebida — sidecar aplicado na leitura.
   gateway.onEdit((edit) => {
-    void collector.handleEdit(edit);
+    rastreador.rastrear(
+      collector
+        .handleEdit(edit)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar edição.')),
+    );
   });
   gateway.onDelete((del) => {
-    void collector.handleDelete(del);
+    rastreador.rastrear(
+      collector
+        .handleDelete(del)
+        .catch((err) => logger.warn({ err }, 'collector: falha ao tratar remoção.')),
+    );
   });
 
   watchGroupsConfig(env.GROUPS_CONFIG, groupConfig, status, backfillGrupos);
@@ -368,10 +422,10 @@ async function main(): Promise<void> {
     antiFlood,
     { store: jobs, aoDispensar: (job) => ausencia.aoJobDispensar(job) },
   );
-  registerShutdown(
+  registerShutdown({
     gateway,
     fila,
-    backfillGrupos,
+    backfill: backfillGrupos,
     reconciler,
     radar,
     presence,
@@ -380,7 +434,10 @@ async function main(): Promise<void> {
     agendador,
     slaVigia,
     resolverResposta,
-  );
+    ancorasGrupos,
+    status,
+    rastreador,
+  });
 
   logger.info('🚀 Coletor iniciando...');
   await gateway.start();
@@ -447,37 +504,46 @@ function watchGroupsConfig(
 }
 
 /** Encerramento limpo em SIGINT/SIGTERM. */
-function registerShutdown(
-  gateway: BaileysGateway,
-  fila: FilaEnvio,
-  backfill: BackfillGrupos,
-  reconciler: Reconciler,
-  radar: Radar,
-  presence: PresenceStore,
-  server: import('node:http').Server,
-  antiFlood: AntiFlood,
-  agendador?: Agendador,
-  slaVigia?: SlaVigia,
-  resolverResposta?: ResolverRespostaManual,
-): void {
-  let closing = false;
-  const shutdown = async (signal: string): Promise<void> => {
-    if (closing) return;
-    closing = true;
-    logger.info({ signal }, '🛑 Encerrando...');
-    backfill.stop();
-    reconciler.stop();
-    radar.stop();
-    slaVigia?.stop();
-    agendador?.stop();
-    resolverResposta?.parar();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await fila.parar();
-    await gateway.stop();
-    await presence.flush();
-    await antiFlood.flush();
-    process.exit(0);
-  };
+function registerShutdown(deps: {
+  gateway: BaileysGateway;
+  fila: FilaEnvio;
+  backfill: BackfillGrupos;
+  reconciler: Reconciler;
+  radar: Radar;
+  presence: PresenceStore;
+  server: import('node:http').Server;
+  antiFlood: AntiFlood;
+  agendador?: Agendador;
+  slaVigia?: SlaVigia;
+  resolverResposta?: ResolverRespostaManual;
+  ancorasGrupos: AncorasGruposStore;
+  status: StatusStore;
+  rastreador: ReturnType<typeof criarRastreador>;
+}): void {
+  const shutdown = criarShutdown({
+    parar: [
+      () => deps.backfill.stop(),
+      () => deps.reconciler.stop(),
+      () => deps.radar.stop(),
+      () => deps.slaVigia?.stop(),
+      () => deps.agendador?.stop(),
+      () => deps.resolverResposta?.parar(),
+    ],
+    fecharServidor: () => fecharServidorComPrazo(deps.server),
+    aguardarEmVoo: () => deps.rastreador.aguardar(),
+    flush: [
+      () => deps.fila.parar(),
+      () => deps.gateway.stop(),
+      () => deps.presence.flush(),
+      () => deps.antiFlood.flush(),
+      () => deps.ancorasGrupos.flush(),
+      () => deps.status.flushPendente(),
+    ],
+    log: (info, err) => {
+      if (err) logger.error({ err }, info);
+      else logger.info(info);
+    },
+  });
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }

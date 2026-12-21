@@ -5,6 +5,7 @@ import {
   jidDoSlug,
   preflight,
   respostaOk,
+  resolverConversa,
   rota,
   slugValido,
 } from "@/lib/api-v1";
@@ -28,32 +29,39 @@ function slugDaUrl(req: Request): string {
   return slug;
 }
 
+/** Chave/slug do path + `?linha=` resolvidos para a chave canônica da conversa. */
+function conversaDaUrl(req: Request): { linha: string; slug: string; chave: string } {
+  return resolverConversa(slugDaUrl(req), new URL(req.url).searchParams.get("linha"));
+}
+
 /** Estado de triagem do chat, na forma exposta pela API v1. */
-async function triagemDoChat(slug: string) {
+async function triagemDoChat(chave: string) {
   const triagem = await dsTriage();
   return {
     triage: {
-      mode: triagem.autonomo?.[slug] === true ? "autonomous" : "confirm",
-      muted: triagem.muted?.[slug] === true,
-      resolvedAt: triagem.resolved?.[slug] ?? null,
-      note: triagem.notes?.[slug] ?? null,
-      tags: triagem.etiquetas?.[slug] ?? [],
+      mode: triagem.autonomo?.[chave] === true ? "autonomous" : "confirm",
+      muted: triagem.muted?.[chave] === true,
+      resolvedAt: triagem.resolved?.[chave] ?? null,
+      note: triagem.notes?.[chave] ?? null,
+      tags: triagem.etiquetas?.[chave] ?? [],
     },
   };
 }
 
 /** Detalhe do chat: identidade, contagem e o estado de triagem atual. */
 export const GET = rota("read", async ({ req }) => {
-  const slug = slugDaUrl(req);
-  const grupo = (await listGroups()).find((g) => g.slug === slug);
-  if (!grupo) throw new ErroApi("not_found", `chat "${slug}" não encontrado`);
+  const { linha, slug, chave } = conversaDaUrl(req);
+  const grupo = (await listGroups()).find((g) => (g.linha ?? linha) === linha && g.slug === slug);
+  if (!grupo) throw new ErroApi("not_found", `chat "${chave}" não encontrado`);
   return respostaOk({
     slug: grupo.slug,
+    linha,
+    chave,
     name: grupo.name,
-    jid: await jidDoSlug(slug),
-    messageCount: await countGroupMessages(slug),
+    jid: await jidDoSlug(chave),
+    messageCount: await countGroupMessages(chave),
     lastTimestamp: grupo.lastTimestamp,
-    ...(await triagemDoChat(slug)),
+    ...(await triagemDoChat(chave)),
   });
 });
 
@@ -70,24 +78,24 @@ interface CorpoTriagem {
  * não substituição.
  */
 export const PATCH = rota("write", async ({ req }) => {
-  const slug = slugDaUrl(req);
+  const { linha, slug, chave } = conversaDaUrl(req);
   const corpo = await corpoJson<CorpoTriagem>(req);
 
   if (corpo.mode !== undefined) {
     if (corpo.mode !== "confirm" && corpo.mode !== "autonomous") {
       throw new ErroApi("invalid_request", 'mode deve ser "confirm" ou "autonomous"');
     }
-    await dsSetAutonomo(slug, corpo.mode === "autonomous");
+    await dsSetAutonomo(chave, corpo.mode === "autonomous");
   }
-  if (corpo.muted !== undefined) await dsSetMuted(slug, corpo.muted === true);
-  if (corpo.resolvedAt !== undefined) await dsSetResolved(slug, corpo.resolvedAt);
-  if (corpo.note !== undefined) await dsSetNote(slug, corpo.note);
+  if (corpo.muted !== undefined) await dsSetMuted(chave, corpo.muted === true);
+  if (corpo.resolvedAt !== undefined) await dsSetResolved(chave, corpo.resolvedAt);
+  if (corpo.note !== undefined) await dsSetNote(chave, corpo.note);
   if (corpo.tags !== undefined) {
     if (!Array.isArray(corpo.tags)) throw new ErroApi("invalid_request", "tags deve ser lista");
-    await dsSetEtiquetas(slug, corpo.tags.map(String));
+    await dsSetEtiquetas(chave, corpo.tags.map(String));
   }
 
-  return respostaOk({ slug, ...(await triagemDoChat(slug)) });
+  return respostaOk({ slug, linha, chave, ...(await triagemDoChat(chave)) });
 });
 
 export const OPTIONS = (req: Request): NextResponse => preflight(req);

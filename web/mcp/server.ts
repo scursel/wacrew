@@ -102,7 +102,7 @@ import {
   dsLinhas,
   dsContactsDaLinha,
   resolverChaveDoGrupo } from "../lib/data-source";
-import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, separarChave } from "../lib/linhas";
+import { chaveDe, idDaLinhaPadrao, linhaPorId, linhasAtivas, normalizarChave, separarChave } from "../lib/linhas";
 import type { EntregaResumo } from "../lib/data-source";
 import { diaBrt, resumoParaIa, somarDias } from "../lib/agenda-semana";
 import { mensagensDoDiaBrt, validarDataDia } from "../lib/resumo-dia";
@@ -134,11 +134,15 @@ async function contacts(): Promise<Awaited<ReturnType<typeof dsContacts>>> {
  * mesma pessoa) — senão quem lê um só perde metade da conversa até o
  * reconciliador do coletor fundir os diretórios.
  */
-async function mensagensDaConversa(slug: string): Promise<{ msgs: MessageView[]; slugs: string[] }> {
-  if (!/^dm-\d+$/.test(slug)) return { msgs: await dsGroupMessages(slug), slugs: [slug] };
-  const existentes = new Set((await dsListGroups()).map((g) => g.slug));
-  const slugs = slugsIrmaosDeDm(slug, await contacts(), existentes);
-  if (slugs.length === 1) return { msgs: await dsGroupMessages(slugs[0] ?? slug), slugs };
+async function mensagensDaConversa(chave: string): Promise<{ msgs: MessageView[]; slugs: string[] }> {
+  const registro = await dsLinhas().catch(() => undefined);
+  const { slug } = separarChave(chave, registro);
+  if (!/^dm-\d+$/.test(slug)) return { msgs: await dsGroupMessages(chave), slugs: [chave] };
+  const existentes = new Set(
+    (await dsListGroups()).map((g) => g.chave ?? (registro && g.linha ? chaveDe(g.linha, g.slug, registro) : g.slug)),
+  );
+  const slugs = slugsIrmaosDeDm(chave, await contacts(), existentes);
+  if (slugs.length === 1) return { msgs: await dsGroupMessages(slugs[0] ?? chave), slugs };
   const listas = await Promise.all(slugs.map((sl) => dsGroupMessages(sl)));
   return { msgs: fundirMensagens(listas), slugs };
 }
@@ -294,7 +298,23 @@ function pendingMedia(msgs: MessageView[]): string[] {
  */
 /** Resolve o `grupo` que o agente passou (slug, nome, jid ou nome novo de renomeado) pro slug estável. */
 async function slugDeChat(grupo: string): Promise<{ slug: string; nota_slug?: string }> {
-  return slugDoChat(grupo, await dsGroupsConfig());
+  const registro = await dsLinhas().catch(() => undefined);
+  const normalizada = normalizarChave(grupo, registro);
+  if (normalizada.includes("--")) return { slug: normalizada };
+  const pedida = linhaDoPedido.getStore();
+  const padraoId = registro ? idDaLinhaPadrao(registro) : "principal";
+  const linhaId = pedida ?? padraoId;
+  if (pedida && registro && pedida !== padraoId && !linhaPorId(pedida, registro)) {
+    throw new Error(`linha desconhecida: "${pedida}"`);
+  }
+  const config =
+    !pedida && (!registro || linhasAtivas(registro).length <= 1)
+      ? await dsGroupsConfig()
+      : await dsGroupsConfig(linhaId);
+  const r = slugDoChat(grupo.trim(), config);
+  const completa = registro ? chaveDe(linhaId, r.slug, registro) : r.slug;
+  const nota = r.nota_slug ?? (completa !== grupo ? `lendo "${completa}" (chave de "${grupo}")` : undefined);
+  return { slug: completa, ...(nota ? { nota_slug: nota } : {}) };
 }
 
 async function resolverMidia(
@@ -733,7 +753,14 @@ registrarTool(
       const teto = limite ?? 50;
       const c = await contacts();
       const resolvido = grupo ? await slugDeChat(grupo) : undefined;
-      const slugs = resolvido ? [resolvido.slug] : (await dsListGroups()).map((g) => g.slug);
+      const registro = await dsLinhas().catch(() => undefined);
+      const pedida = linhaDoPedido.getStore();
+      const todas = resolvido
+        ? [resolvido.slug]
+        : (await dsListGroups())
+            .map((g) => g.chave ?? (registro && g.linha ? chaveDe(g.linha, g.slug, registro) : g.slug))
+            .filter((ch) => !pedida || separarChave(ch, registro).linha === pedida);
+      const slugs = todas;
       const hits: Array<{ grupo: string; ts: string } & ReturnType<typeof compact>> = [];
       for (const slug of slugs) {
         const msgs = resolvido ? (await mensagensDaConversa(slug)).msgs : await dsGroupMessages(slug);
@@ -2070,7 +2097,8 @@ registrarTool(
   },
   async ({ grupo, silenciar }) => {
     try {
-      await dsSetMuted(grupo, silenciar);
+      const { slug } = await slugDeChat(grupo);
+      await dsSetMuted(slug, silenciar);
       return ok({ grupo, silenciado: silenciar }, `Grupo "${grupo}" ${silenciar ? "silenciado" : "dessilenciado"}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao silenciar grupo");
@@ -2092,7 +2120,8 @@ registrarTool(
   },
   async ({ grupo, nota }) => {
     try {
-      await dsSetNote(grupo, nota);
+      const { slug } = await slugDeChat(grupo);
+      await dsSetNote(slug, nota);
       return ok({ grupo, removida: nota.trim() === "" }, `Nota do grupo "${grupo}" salva.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao anotar");
@@ -2136,7 +2165,8 @@ registrarTool(
   },
   async ({ grupo, ativar }) => {
     try {
-      await dsSetAlert(grupo, ativar);
+      const { slug } = await slugDeChat(grupo);
+      await dsSetAlert(slug, ativar);
       return ok({ grupo, alertando: ativar }, `Alerta de "${grupo}" ${ativar ? "ligado" : "desligado"}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao definir alerta");
@@ -2175,9 +2205,10 @@ registrarTool(
   },
   async ({ grupo, autonomo, typos, latencia_maxima_s }) => {
     try {
-      if (autonomo !== undefined) await dsSetAutonomo(grupo, autonomo);
-      if (typos !== undefined) await dsSetTypos(grupo, typos);
-      if (latencia_maxima_s !== undefined) await dsSetLatenciaMaxima(grupo, latencia_maxima_s);
+      const { slug } = await slugDeChat(grupo);
+      if (autonomo !== undefined) await dsSetAutonomo(slug, autonomo);
+      if (typos !== undefined) await dsSetTypos(slug, typos);
+      if (latencia_maxima_s !== undefined) await dsSetLatenciaMaxima(slug, latencia_maxima_s);
       const partes: string[] = [];
       if (autonomo !== undefined) partes.push(`modo ${autonomo ? "AUTÔNOMO" : "CONFIRMAR"}`);
       if (typos !== undefined) partes.push(`typos ${typos ? "on" : "off"}`);
@@ -2273,7 +2304,8 @@ registrarTool(
   },
   async ({ grupo, etiquetas }) => {
     try {
-      await dsSetEtiquetas(grupo, etiquetas);
+      const { slug } = await slugDeChat(grupo);
+      await dsSetEtiquetas(slug, etiquetas);
       return ok({ grupo, etiquetas }, `Etiquetas de "${grupo}": ${etiquetas.join(", ") || "(nenhuma)"}.`);
     } catch (e) {
       return fail(e instanceof Error ? e.message : "falha ao etiquetar");
@@ -2347,9 +2379,10 @@ registrarTool(
       const { slug } = await slugDeChat(grupo);
       // DM partida: autonomo/alertar podem estar gravados no slug irmão (telefone × LID).
       let slugs = [slug];
-      if (/^dm-\d+$/.test(slug)) {
+      const registro = await dsLinhas().catch(() => undefined);
+      if (/^dm-\d+$/.test(separarChave(slug, registro).slug)) {
         try {
-          const existentes = new Set((await dsListGroups()).map((g) => g.slug));
+          const existentes = new Set((await dsListGroups()).map((g) => g.chave ?? g.slug));
           slugs = slugsIrmaosDeDm(slug, await contacts(), existentes);
           if (!slugs.includes(slug)) slugs = [slug, ...slugs];
         } catch {

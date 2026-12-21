@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chaveDaConversa } from '../config/env.js';
-import { writeJsonAtomicNode } from '../storage/atomic.js';
+import { serializarArquivo, writeJsonAtomicNode } from '../storage/atomic.js';
 
 /**
  * Opt-out de pós-venda (Feature A): o cliente que manda SAIR/parar no chat
@@ -21,8 +21,6 @@ export function ehOptOut(texto: string): boolean {
   return /^\s*(sair|parar|stop)\b[\s!.]*$/i.test(texto.trim());
 }
 
-let filaEscrita: Promise<void> = Promise.resolve();
-
 async function lerCrm(arquivo: string): Promise<Record<string, ContatoMinimo>> {
   try {
     const raw = JSON.parse(await readFile(arquivo, 'utf8')) as unknown;
@@ -40,7 +38,8 @@ export function registrarOptOut(
   candidatos: string[],
   agoraIso: string,
 ): Promise<boolean> {
-  const run = filaEscrita.then(async () => {
+  // Leitura-alteração-escrita inteira sob o lock entre processos (o painel grava nas mesmas fichas).
+  return serializarArquivo(arquivo, async () => {
     const crm = await lerCrm(arquivo);
     const id = candidatos.find((c) => crm[c]);
     if (!id) return false;
@@ -50,11 +49,6 @@ export function registrarOptOut(
     await writeJsonAtomicNode(arquivo, crm);
     return true;
   });
-  filaEscrita = run.then(
-    () => {},
-    () => {},
-  );
-  return run;
 }
 
 /** A conversa (chave composta ou slug) está com opt-out registrado? */

@@ -272,13 +272,15 @@ export class BackfillGrupos {
       logger.warn({ err, jid, slug }, '📜 Backfill de grupo: pedido falhou.');
       const falhas = (this.falhas.get(jid) ?? 0) + 1;
       this.falhas.set(jid, falhas);
+      // Falha transitória (socket/rede) NUNCA conclui: mantém pendente e
+      // reagenda para retomar (inclusive após reinício). Só página vazia real
+      // (decidirProximaAcao → sem_novidade) marca sem_resposta.
       if (falhas >= 5) {
-        this.estados.set(jid, aposConcluir(estado, 'sem_novidade'));
+        this.estados.set(jid, { ...estado, status: 'pendente' });
         await this.persistir();
-      } else {
-        await delay(Math.min(30_000, 1_000 * 2 ** (falhas - 1)));
-        if (!this.parado) this.enfileirar(jid);
       }
+      await delay(Math.min(30_000, 1_000 * 2 ** Math.min(falhas - 1, 4)));
+      if (!this.parado) this.enfileirar(jid);
       return;
     }
 

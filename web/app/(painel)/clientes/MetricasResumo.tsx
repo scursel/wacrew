@@ -5,6 +5,7 @@ import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { Segmentado } from "@/app/components/ui";
 import { corDoMatiz, matizDoNome } from "@/lib/aparencia";
 import type { Metricas } from "@/lib/metricas";
+import { metricasValidas } from "@/lib/robustez-painel";
 
 type Janela = Metricas["janela"];
 const JANELAS: Array<{ valor: Janela; rotulo: string }> = [
@@ -45,8 +46,12 @@ export function MetricasResumo() {
   useEffect(() => {
     let vivo = true;
     fetch(`/api/metricas?janela=${janela}`, { cache: "no-store" })
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((m: Metricas) => {
+        if (!metricasValidas(m)) throw new Error("formato inválido");
         if (!vivo) return;
         setDados(m);
         setFalhou(false);

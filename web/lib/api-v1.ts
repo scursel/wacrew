@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
 import { ErroAntiFlood } from "@/lib/anti-flood-feedback";
-import { DATA_DIR } from "@/lib/paths";
+import { idDaLinhaPadrao, separarChave } from "@/lib/linhas";
+import { DATA_DIR, linhaResolvida, registroDeLinhas } from "@/lib/paths";
 
 /**
  * Núcleo da API pública v1: autenticação por Bearer com escopo, CORS opcional,
@@ -340,10 +341,44 @@ export function preflight(req: Request): NextResponse {
   return aplicarCors(req, new NextResponse(null, { status: 204 }));
 }
 
-/** Valida slug de chat — o mesmo formato aceito pelas rotas do painel. */
+/** Valida slug de chat — aceita também a chave composta `<linha>--<slug>`. */
 export function slugValido(slug: string): boolean {
   // Começa com letra ou número: barra ".", ".." e afins; nomes de Object.prototype também não.
-  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(slug) && !RESERVADOS.has(slug);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(slug)) return false;
+  const sep = slug.indexOf("--");
+  if (sep <= 0) return !RESERVADOS.has(slug);
+  // Chave composta: valida o prefixo da linha e o slug puro.
+  const linha = slug.slice(0, sep);
+  const puro = slug.slice(sep + 2);
+  return (
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(linha) &&
+    !linha.endsWith("-") &&
+    slugValido(puro)
+  );
+}
+
+/**
+ * Separa a chave/slug do request e resolve a linha: o prefixo da chave
+ * composta manda; sem prefixo vale o `?linha=` explícito (validado contra o
+ * registro); sem nenhum dos dois, a padrão.
+ */
+export function resolverConversa(
+  chaveOuSlug: string,
+  linhaExplicita?: string | null,
+): { linha: string; slug: string; chave: string } {
+  const registro = registroDeLinhas();
+  const { linha, slug } = separarChave(chaveOuSlug, registro);
+  let alvo = linha;
+  if (!chaveOuSlug.includes("--") && linhaExplicita) {
+    try {
+      alvo = linhaResolvida(linhaExplicita, registro).id;
+    } catch {
+      throw new ErroApi("invalid_request", `linha desconhecida: "${linhaExplicita}"`);
+    }
+  }
+  // Recalcula a chave pela linha resolvida (padrão fica `<slug>`, demais `<linha>--<slug>`).
+  const chave = alvo === idDaLinhaPadrao(registro) ? slug : `${alvo}--${slug}`;
+  return { linha: alvo, slug, chave };
 }
 
 const RESERVADOS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProperty', 'toString', 'valueOf']);
@@ -353,10 +388,8 @@ const RESERVADOS = new Set(['__proto__', 'constructor', 'prototype', 'hasOwnProp
  * completa (`<linha>--<slug>`): grupo vem do groups.config DA LINHA (slug
  * estável por jid); DM é derivada do slug puro. Slug cru é a padrão, como hoje.
  */
-export async function jidDoSlug(chaveOuSlug: string): Promise<string | null> {
-  const { separarChave } = await import("@/lib/linhas");
-  const { registroDeLinhas } = await import("@/lib/paths");
-  const { linha, slug } = separarChave(chaveOuSlug, registroDeLinhas());
+export async function jidDoSlug(chaveOuSlug: string, linhaExplicita?: string | null): Promise<string | null> {
+  const { linha, slug } = resolverConversa(chaveOuSlug, linhaExplicita);
   const dm = /^dm-(\d+)$/.exec(slug);
   if (dm?.[1]) return `${dm[1]}@s.whatsapp.net`;
   const { readGroupsConfig } = await import("@/lib/config");

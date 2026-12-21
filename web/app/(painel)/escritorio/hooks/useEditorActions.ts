@@ -33,6 +33,7 @@ import { EditTool } from '../office/types';
 import { TileType } from '../office/types';
 import { corpoSalvarLayout } from '@/lib/escritorio-tema-cliente';
 import { updateCachedLayout } from './useOfficeAssets';
+import { criarEditorSaveController, type EditorSaveController } from '../lib/editorSaveController';
 
 function salvarLayoutServidor(layout: OfficeLayout): void {
   void fetch('/api/escritorio/layout?tema=autocenter', {
@@ -91,6 +92,20 @@ export function useEditorActions(
     setZoom(defaultZoom());
   }, []);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveControllerRef = useRef<EditorSaveController<OfficeLayout> | null>(null);
+  const garantirController = useCallback(() => {
+    if (!saveControllerRef.current) {
+      saveControllerRef.current = criarEditorSaveController<OfficeLayout>(
+        (layoutPendente) => {
+          updateCachedLayout(getTema(), layoutPendente);
+          salvarLayoutServidor(layoutPendente);
+        },
+        LAYOUT_SAVE_DEBOUNCE_MS,
+        saveTimerRef,
+      );
+    }
+    return saveControllerRef.current;
+  }, [getTema]);
   const panRef = useRef({ x: 0, y: 0 });
   const lastSavedLayoutRef = useRef<OfficeLayout | null>(null);
 
@@ -103,11 +118,8 @@ export function useEditorActions(
   const saveLayout = useCallback((layout: OfficeLayout) => {
     const temaNoAgendamento = getTema();
     updateCachedLayout(temaNoAgendamento, layout);
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = setTimeout(() => {
-      salvarLayoutServidor(layout);
-    }, LAYOUT_SAVE_DEBOUNCE_MS);
-  }, [getTema]);
+    garantirController().agendar(layout);
+  }, [getTema, garantirController]);
 
   // Apply a layout edit: push undo, clear redo, rebuild state, save, mark dirty
   const applyEdit = useCallback(
@@ -132,6 +144,10 @@ export function useEditorActions(
     setIsEditMode((prev) => {
       const next = !prev;
       editorState.isEditMode = next;
+      if (!next) {
+        // Saiu do modo edição: qualquer edição ainda no debounce não pode se perder.
+        garantirController().flush();
+      }
       if (next) {
         // Initialize wallColor from existing wall tiles so new walls match
         const os = getOfficeState();
@@ -360,11 +376,8 @@ export function useEditorActions(
 
   const handleSave = useCallback(() => {
     const temaNoSave = getTema();
-    // Flush any pending debounced save immediately
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    // Cancela o debounce: o layout atual é gravado explicitamente abaixo.
+    garantirController().cancelar();
     const os = getOfficeState();
     const layout = os.getLayout();
     updateCachedLayout(temaNoSave, layout);
@@ -372,17 +385,11 @@ export function useEditorActions(
     salvarLayoutServidor(layout);
     editorState.isDirty = false;
     setIsDirty(false);
-  }, [getOfficeState, editorState, getTema]);
+  }, [getOfficeState, editorState, getTema, garantirController]);
 
   const flushPendingSave = useCallback(() => {
-    if (!saveTimerRef.current) return;
-    const temaNoFlush = getTema();
-    clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = null;
-    const layout = getOfficeState().getLayout();
-    updateCachedLayout(temaNoFlush, layout);
-    salvarLayoutServidor(layout);
-  }, [getOfficeState, getTema]);
+    garantirController().flush();
+  }, [garantirController]);
 
   const exitEditMode = useCallback(() => {
     setIsEditMode(false);
@@ -395,15 +402,22 @@ export function useEditorActions(
   }, [editorState]);
 
   const discardEditorSession = useCallback(() => {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
+    garantirController().cancelar();
     wallColorEditActiveRef.current = false;
     editorState.reset();
     setIsDirty(false);
     setEditorTick((n) => n + 1);
-  }, [editorState]);
+  }, [editorState, garantirController]);
+
+  // Ao sair do editor ou desmontar, grava o debounce pendente em vez de perdê-lo.
+  const flushPendingSaveRef = useRef(flushPendingSave);
+  flushPendingSaveRef.current = flushPendingSave;
+  useEffect(
+    () => () => {
+      flushPendingSaveRef.current();
+    },
+    [],
+  );
 
   // Notify React that imperative editor selection changed (e.g., from OfficeCanvas mouseUp)
   const handleEditorSelectionChange = useCallback(() => {

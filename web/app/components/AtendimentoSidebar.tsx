@@ -9,6 +9,7 @@ import type { NotificacaoInterna } from "@/lib/equipe/notificacoes-internas";
 import { Button, Field, Icone, Input } from "./ui";
 import { PontoDeConexao, useStatusColetor } from "./ConnectionDot";
 import { useTema } from "./ThemeToggle";
+import { checarSessao, useRotas } from "./RotasPainel";
 
 const ITEM =
   "relative flex w-[60px] flex-col items-center gap-1 rounded-[10px] pb-1.5 pt-2 text-[11px] font-medium leading-none transition-colors " +
@@ -57,6 +58,7 @@ function tocarAlertaSuave() {
 export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas: number }) {
   const pathname = usePathname();
   const router = useRouter();
+  const rotas = useRotas();
   const { open, pairing } = useStatusColetor();
   const { escuro, alternar } = useTema();
   const estado = open ? "conectado" : pairing ? "pareando" : "desconectado";
@@ -84,6 +86,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   const [senhaAtual, setSenhaAtual] = useState("");
   const [novaSenha, setNovaSenha] = useState("");
   const [perfilSalvando, setPerfilSalvando] = useState(false);
+  const [perfilCarregado, setPerfilCarregado] = useState(false);
   const [perfilFeedback, setPerfilFeedback] = useState<{ ok?: boolean; msg: string } | null>(null);
 
   const notifRef = useRef<HTMLDivElement>(null);
@@ -99,6 +102,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   useEffect(() => {
     let alive = true;
     fetch("/api/atendimento/disponibilidade", { cache: "no-store" })
+      .then((res) => checarSessao(res, rotas))
       .then(async (r) => {
         if (!r.ok) throw new Error("disponibilidade indisponível");
         return (await r.json()) as { status?: StatusDisponibilidade };
@@ -120,7 +124,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
 
   const carregarNotifs = useCallback(async () => {
     try {
-      const r = await fetch("/api/atendimento/notificacoes", { cache: "no-store" });
+      const r = await checarSessao(await fetch("/api/atendimento/notificacoes", { cache: "no-store" }), rotas);
       if (!r.ok) throw new Error("notificações indisponíveis");
       const d = (await r.json()) as { itens?: NotificacaoInterna[] };
       if (!Array.isArray(d.itens)) throw new Error("notificações indisponíveis");
@@ -159,11 +163,11 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setDisp(novo);
     setDispErro(null);
     try {
-      const r = await fetch("/api/atendimento/disponibilidade", {
+      const r = await checarSessao(await fetch("/api/atendimento/disponibilidade", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: novo }),
-      });
+      }), rotas);
       const d = (await r.json().catch(() => ({}))) as { error?: string };
       if (!r.ok) throw new Error(d.error ?? "Não foi possível salvar sua disponibilidade. Tente de novo.");
     } catch (e) {
@@ -177,7 +181,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setNotifs((cur) => cur.map((n) => ({ ...n, lida: true })));
     prevNaoLidasRef.current = 0;
     try {
-      const r = await fetch("/api/atendimento/notificacoes", { method: "POST" });
+      const r = await checarSessao(await fetch("/api/atendimento/notificacoes", { method: "POST" }), rotas);
       if (!r.ok) throw new Error("marcar lidas falhou");
       setNotifErro(null);
     } catch {
@@ -206,28 +210,34 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setPerfilFeedback(null);
     setSenhaAtual("");
     setNovaSenha("");
+    setPerfilCarregado(false);
     try {
-      const r = await fetch("/api/atendimento/perfil", { cache: "no-store" });
+      const r = checarSessao(await fetch("/api/atendimento/perfil", { cache: "no-store" }), rotas);
       if (!r.ok) throw new Error("perfil indisponível");
       const d = (await r.json()) as { nome?: string; assinatura?: string; temDepartamento?: boolean; assinarMensagens?: boolean };
       if (d.nome) setPerfilNome(d.nome);
       if (typeof d.assinatura === "string") setPerfilAssinatura(d.assinatura);
       if (typeof d.temDepartamento === "boolean") setTemDepartamento(d.temDepartamento);
       if (typeof d.assinarMensagens === "boolean") setAssinarMsgs(d.assinarMensagens);
+      setPerfilCarregado(true);
     } catch {
       // Os valores locais ficam na tela, mas quem edita precisa saber que podem estar velhos
       // (salvar por cima de uma assinatura que ele não viu apagaria o texto atual).
-      setPerfilFeedback({ ok: false, msg: "Não foi possível carregar seu perfil agora — os valores abaixo podem estar desatualizados." });
+      setPerfilFeedback({ ok: false, msg: "Não foi possível carregar seu perfil agora — os valores abaixo podem estar desatualizados e não podem ser salvos." });
     }
   }
 
   async function salvarPerfil(e: React.FormEvent) {
     e.preventDefault();
     if (perfilSalvando) return;
+    if (!perfilCarregado) {
+      setPerfilFeedback({ ok: false, msg: "Não foi possível carregar seu perfil; recarregue a página e tente de novo." });
+      return;
+    }
     setPerfilSalvando(true);
     setPerfilFeedback(null);
     try {
-      const r = await fetch("/api/atendimento/perfil", {
+      const r = checarSessao(await fetch("/api/atendimento/perfil", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -236,7 +246,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
           assinarMensagens: temDepartamento && assinarMsgs,
           ...(novaSenha ? { senhaAtual, novaSenha } : {}),
         }),
-      });
+      }), rotas);
       const d = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!r.ok || !d.ok) throw new Error(d.error ?? "Não foi possível salvar.");
       setSenhaAtual("");
@@ -256,11 +266,11 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setNovaEnviando(true);
     setNovaErro(null);
     try {
-      const r = await fetch("/api/atendimento/nova-conversa", {
+      const r = checarSessao(await fetch("/api/atendimento/nova-conversa", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ numero: novaNumero.trim(), texto: novaTexto.trim() }),
-      });
+      }), rotas);
       const d = (await r.json().catch(() => ({}))) as { ok?: boolean; slug?: string; error?: string };
       if (!r.ok || !d.ok || !d.slug) throw new Error(d.error ?? "Falha ao iniciar conversa.");
       setNovaAberta(false);
@@ -608,7 +618,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
               <Button type="button" variant="ghost" onClick={() => setPerfilAberto(false)}>
                 Fechar
               </Button>
-              <Button type="submit" loading={perfilSalvando}>
+              <Button type="submit" loading={perfilSalvando} disabled={!perfilCarregado}>
                 Salvar
               </Button>
             </div>

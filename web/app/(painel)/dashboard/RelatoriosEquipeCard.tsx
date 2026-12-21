@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Card, Icone } from "@/app/components/ui";
 import type { Periodo } from "@/lib/painel";
+import { relatorioEquipeValido } from "@/lib/robustez-painel";
 
 interface AgenteLinha {
   id: string;
@@ -28,15 +29,26 @@ interface RelatorioDados {
 
 export function RelatoriosEquipeCard({ periodo }: { periodo: Periodo }) {
   const [dados, setDados] = useState<RelatorioDados | null>(null);
+  const [erro, setErro] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    setDados(null);
+    setErro(false);
     fetch(`/api/dashboard/relatorio?periodo=${periodo}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: RelatorioDados | null) => {
-        if (alive && d) setDados(d);
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
       })
-      .catch(() => {});
+      .then((d: RelatorioDados) => {
+        if (!alive) return;
+        if (!relatorioEquipeValido(d)) throw new Error("relatório inválido");
+        setDados(d);
+        setErro(false);
+      })
+      .catch(() => {
+        if (alive) setErro(true);
+      });
     return () => {
       alive = false;
     };
@@ -58,7 +70,9 @@ export function RelatoriosEquipeCard({ periodo }: { periodo: Periodo }) {
       }
     >
       {!dados ? (
-        <p className="text-[13px] text-fg-faint">Carregando métricas da equipe…</p>
+        <p className="text-[13px] text-fg-faint">
+          {erro ? "Não foi possível carregar as métricas da equipe agora." : "Carregando métricas da equipe…"}
+        </p>
       ) : (
         <div className="space-y-4">
           <div className="overflow-x-auto">

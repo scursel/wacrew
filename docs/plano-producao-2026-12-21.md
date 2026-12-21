@@ -24,11 +24,11 @@ Cada item começa com um teste que falha (dados sintéticos, diretório temporá
 Regra única: leitura/escrita usa chave completa normalizada (`<linha>--<slug>`) ou irmãos já filtrados por linha; fallback por slug puro só na linha padrão e nunca para cruzar linhas. Gate: teste de colisão do mesmo `dm-<telefone>` e mesmo slug em duas linhas.
 
 - [ ] 07. **Criar teste de colisão multi-linha** cobrindo agendamentos, orçamentos, veículos, SlaVigia, CSAT, MCP (incluindo `marcar_resolvido` via `slugDeChat`), API v1 e webhooks, com colisão de `dm-<telefone>` **e** de slug de grupo; deve falhar antes das correções.
-- [ ] 08. **Agendamentos:** `web/app/api/atendimento/agendamentos/route.ts` filtrar/gravar por chave completa; remover `|| x.slug === chave`; POST persiste chave completa.
-- [ ] 09. **Orçamentos:** `web/app/api/atendimento/orcamentos/route.ts` validar `job`/`registro` por chave completa antes de aprovar/dispensar; bloquear quando `registroId` ausente e a chave não autorizar.
-- [ ] 10. **Veículos:** `web/app/api/atendimento/veiculos/route.ts` usar só `chaveNormalizada` e irmãos da linha; não reintroduzir chave crua em `ids`.
-- [ ] 11. **SlaVigia:** `src/app/sla-vigia.ts` consultar só `chave` em `muted`/`snoozedUntil`/`resolved`; alinhar com `radar.ts`.
-- [ ] 12. **CSAT:** `src/app/csat.ts` casar resposta por chave completa (não `slug` puro); janela de 7 dias documentada.
+- [x] 08. **Agendamentos:** `web/app/api/atendimento/agendamentos/route.ts` filtrar/gravar por chave completa; remover `|| x.slug === chave`; POST persiste chave completa.
+- [x] 09. **Orçamentos:** `web/app/api/atendimento/orcamentos/route.ts` validar `job`/`registro` por chave completa antes de aprovar/dispensar; bloquear quando `registroId` ausente e a chave não autorizar.
+- [x] 10. **Veículos:** `web/app/api/atendimento/veiculos/route.ts` usar só `chaveNormalizada` e irmãos da linha; não reintroduzir chave crua em `ids`.
+- [x] 11. **SlaVigia:** `src/app/sla-vigia.ts` consultar só `chave` em `muted`/`snoozedUntil`/`resolved`; alinhar com `radar.ts`.
+- [x] 12. **CSAT:** `src/app/csat.ts` casar resposta por chave completa (não `slug` puro); janela de 7 dias documentada.
 - [ ] 13. **MCP leituras e escritas:** `web/mcp/server.ts` `slugDeChat`, `buscar` e setters de triagem (`silenciar_grupo`, `anotar`, `alertar_chat`, `definir_modo`, `etiquetar`, `marcar_resolvido`) usam `linhaDoPedido`/chave completa; `slugDeChat` consulta o config da linha do pedido; fusão de irmãos DM aceita chave composta.
 - [ ] 14. **API v1:** `web/app/api/v1/chats/route.ts`, `[slug]/route.ts` e `lib/api-v1.ts` expõem/aceitam `linha`/`chave`; `[slug]` resolve chave composta e não dá 404; atualizar `docs/api-v1.md` e OpenAPI.
 - [x] 15. **Webhooks por linha:** `src/app/webhooks.ts:32` passa a ler `process.env.WAC_WEBHOOKS_FILE` (hoje fixa `join(dataDir, '.webhooks.json')`; a env não existe), `scripts/supervisor.mjs` injeta `WAC_WEBHOOKS_FILE` em `envsGlobaisDoPainel` e `web/lib/webhooks.ts:24` grava no mesmo caminho; testar entrega em linha secundária.
@@ -39,13 +39,13 @@ Regra única: leitura/escrita usa chave completa normalizada (`<linha>--<slug>`)
 - [ ] 17. **Dedup de mensagens robusto.** `src/storage/fileStore.ts`: leitura em stream/indexação por grupo, evitação de `readFile().split` e de evicção que reaceita IDs antigos; `src/whatsapp/gateway.ts` dedup por chave composta. Testar arquivo > 50k linhas e reinício.
 - [ ] 18. **Timeout de mídia fora do lock.** `src/app/collector.ts` + `src/storage/fileStore.ts`: baixar com timeout/abort fora de `serializarArquivo`, salvar depois; `saveAvatar` de grupo com timeout; falha vira pendência/retry em vez de `mediaPath:null` permanente. Testar download pendurado, falha e reenvio.
 - [ ] 19. **Shutdown gracioso.** `src/index.ts`: rastrear promessas de `collector.handle`, `server.close` com timeout, flush de `AncorasGruposStore`/`StatusStore`/fila, `process.exit` só após prazo. Testar SIGTERM com mensagem em voo.
-- [ ] 20. **Radar e SlaVigia sobrevivem a exceção.** `src/app/radar.ts`, `src/app/sla-vigia.ts`: reagendar timer em `finally`/catch. Testar tick que lança e tick seguinte.
-- [ ] 21. **CSAT grava envio após enfileirar.** `src/app/agendador.ts`, `src/app/csat.ts`: mover marcação de envio para depois do aceite na fila ou reverter em `RecusaEnvio`. Testar recusa, retry e sucesso.
+- [x] 20. **Radar e SlaVigia sobrevivem a exceção.** `src/app/radar.ts`, `src/app/sla-vigia.ts`: reagendar timer em `finally`/catch. Testar tick que lança e tick seguinte.
+- [x] 21. **CSAT grava envio após enfileirar.** `src/app/agendador.ts`, `src/app/csat.ts`: mover marcação de envio para depois do aceite na fila ou reverter em `RecusaEnvio`. Testar recusa, retry e sucesso.
 - [ ] 22. **VAPID corrompido não regenera.** `src/app/web-push.ts`: gerar só em `ENOENT`; JSON inválido loga erro e não sobrescreve. Testar arquivo corrompido.
-- [ ] 23. **SLA sem duplicar notificação.** `src/app/sla-vigia.ts`: enviar só o nível mais alto; testar primeiro tick ≥100%.
+- [x] 23. **SLA sem duplicar notificação.** `src/app/sla-vigia.ts`: enviar só o nível mais alto; testar primeiro tick ≥100%.
 - [ ] 24. **Backfill retomável.** `src/app/backfill-grupos.ts`, `backfill-grupos-core.ts`: falha transitória mantém `pendente`; só conclui com resposta vazia real; testar 5 falhas e reconexão.
 - [ ] 25. **Opt-out nos irmãos LID/telefone.** `src/app/optout.ts`, `web/lib/posvenda.ts`: propagar SAIR para fichas irmãs da mesma linha; testar LID/telefone e linhas distintas.
-- [ ] 26. **Agendador consistente.** `src/app/agendador.ts` + `src/app/jobs.ts:177,194` (`registrarRecusa`/`jobEsgotado`; `web/lib/jobs.ts` é só o client do painel): validar `executarEm` (hoje `NaN` prende o job), erro transitório com retry/backoff em vez de `falha` em 1 tentativa, teste de job inválido.
+- [x] 26. **Agendador consistente.** `src/app/agendador.ts` + `src/app/jobs.ts:177,194` (`registrarRecusa`/`jobEsgotado`; `web/lib/jobs.ts` é só o client do painel): validar `executarEm` (hoje `NaN` prende o job), erro transitório com retry/backoff em vez de `falha` em 1 tentativa, teste de job inválido.
 - [ ] 27. **Echo da própria conta.** `src/whatsapp/gateway.ts`: registrar envio mesmo se socket cair após `sendMessage` (persistir pendente e reconciliar no reconectar). Testar queda após envio.
 - [ ] 28. **Retenção, backup e disco.** Definir e implementar retenção de `messages.jsonl`/mídia/transcrições, limpeza de `.tmp` em falha (`src/storage/atomic.ts`, `web/lib/json-store.ts`), métrica/alerta de ENOSPC e rotina de backup do volume `/data`. Definir RPO/RTO mínimos e incluir teste de restauração documentado como aceite (restaurar backup em volume temporário e validar contagem/últimas mensagens). Testar `.tmp` órfão e política de retenção.
 

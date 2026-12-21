@@ -44,6 +44,22 @@ describe('slugsIrmaosDeDm', () => {
   it('grupo não é DM: devolve o próprio slug', () => {
     expect(slugsIrmaosDeDm('grupo-x', c, existentes)).toEqual(['grupo-x']);
   });
+
+  it('chave composta (linha--dm-...) mantém o prefixo e só casa irmãos da mesma linha', () => {
+    const daLinha = new Set(['oficina--dm-5511987650001', 'oficina--dm-40000000000001', 'dm-5511987650001']);
+    expect(slugsIrmaosDeDm('oficina--dm-40000000000001', c, daLinha)).toEqual([
+      'oficina--dm-5511987650001',
+      'oficina--dm-40000000000001',
+    ]);
+    expect(slugsIrmaosDeDm('oficina--dm-5511987650001', c, daLinha)).toEqual([
+      'oficina--dm-5511987650001',
+      'oficina--dm-40000000000001',
+    ]);
+  });
+
+  it('chave composta de grupo não vira DM', () => {
+    expect(slugsIrmaosDeDm('oficina--grupo-x', c, existentes)).toEqual(['oficina--grupo-x']);
+  });
 });
 
 describe('fundirMensagens', () => {

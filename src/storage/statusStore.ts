@@ -121,6 +121,11 @@ export class StatusStore {
     await this.flush();
   }
 
+  /** Espera as gravações pendentes (usado no shutdown). */
+  flushPendente(): Promise<void> {
+    return this.flushQueue;
+  }
+
   /** Identidade da linha (multi-linha): id do registro + últimos 4 do número próprio. */
   async setLinha(linha: string, ultimos4: string): Promise<void> {
     this.linha = linha;

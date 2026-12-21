@@ -9,6 +9,13 @@ import type { MessageView } from "./data";
  */
 
 const DM = /^dm-(\d+)$/;
+const PREFIXO = /^([a-z0-9][a-z0-9-]{0,30}[a-z0-9]|[a-z0-9])--/;
+
+/** Separa o prefixo de linha (`<linha>--`) do slug puro; chave sem prefixo volta igual. */
+function separarPrefixo(chave: string): { prefixo: string; puro: string } {
+  const m = PREFIXO.exec(chave);
+  return m ? { prefixo: m[0], puro: chave.slice(m[0].length) } : { prefixo: '', puro: chave };
+}
 
 /** Telefone canônico de um user-part: mapeado no sidecar, ou o próprio id se não for LID. */
 function telefoneDe(c: Contacts, userPart: string): string | null {
@@ -28,13 +35,16 @@ export function slugsIrmaosDeDm(
   c: Contacts,
   existentes: ReadonlySet<string>,
 ): string[] {
-  const m = DM.exec(slug);
+  const { prefixo, puro } = separarPrefixo(slug);
+  const m = DM.exec(puro);
   if (!m?.[1]) return [slug];
   const tel = telefoneDe(c, m[1]);
   if (!tel) return [slug];
   const partes = new Set<string>([tel, m[1]]);
   for (const [userPart, phone] of c.phones) if (phone === tel) partes.add(userPart);
-  const out = [...partes].map((p) => `dm-${p}`).filter((s) => s === slug || existentes.has(s));
+  const out = [...partes]
+    .map((p) => `${prefixo}dm-${p}`)
+    .filter((s) => s === slug || existentes.has(s));
   return out.length ? out : [slug];
 }
 
@@ -45,8 +55,9 @@ export function slugsIrmaosDeDm(
  */
 export function slugCanonicoDm(irmaos: string[], c: Contacts): string {
   for (const s of irmaos) {
-    const id = /^dm-(\d+)$/.exec(s)?.[1];
-    if (id && !c.lids.has(id) && (c.phones.get(id) ?? id) === id) return s;
+    const { prefixo, puro } = separarPrefixo(s);
+    const id = /^dm-(\d+)$/.exec(puro)?.[1];
+    if (id && !c.lids.has(id) && (c.phones.get(id) ?? id) === id) return `${prefixo}${puro}`;
   }
   return [...irmaos].sort()[0] ?? '';
 }

@@ -51,7 +51,12 @@ export function EventoModal({ rascunho, agendas, aoFechar, aoSalvar, aoRecarrega
               body: JSON.stringify(metodo === "PATCH" ? { ...entradaDoRascunho(r), id: r.id } : entradaDoRascunho(r)),
             });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (res.status === 404) aoRecarregar();
+      if (res.status === 404) {
+        // Evento sumiu no Google (ou foi apagado em outra aba): recarrega e fecha o modal velho.
+        aoRecarregar();
+        aoFechar();
+        return;
+      }
       if (!res.ok) throw new Error(data.error ?? "falha ao salvar");
       aoSalvar();
     } catch (e) {

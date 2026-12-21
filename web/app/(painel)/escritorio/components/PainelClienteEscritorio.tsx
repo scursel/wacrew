@@ -75,7 +75,7 @@ export function PainelClienteEscritorio({
   const [novoContatoDmSlug, setNovoContatoDmSlug] = useState('');
   const [salvandoContato, setSalvandoContato] = useState(false);
   const [confirmandoRemocao, setConfirmandoRemocao] = useState<string | null>(null);
-  const [erroRemocao, setErroRemocao] = useState<string | null>(null);
+  const [erroAcao, setErroAcao] = useState<string | null>(null);
 
   useEffect(() => {
     setCanalInterno(canalSelecionado ?? null);
@@ -145,8 +145,9 @@ export function PainelClienteEscritorio({
     const nomeLimpo = novoContatoNome.trim();
     if (!nomeLimpo) return;
     setSalvandoContato(true);
+    setErroAcao(null);
     try {
-      await fetch('/api/escritorio/estado', {
+      const res = await fetch('/api/escritorio/estado', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -159,17 +160,20 @@ export function PainelClienteEscritorio({
           },
         }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setNovoContatoNome('');
       setNovoContatoDmSlug('');
       setMostrarFormContato(false);
       onRefreshEstado();
+    } catch {
+      setErroAcao(`Não deu para vincular ${nomeLimpo}. Tente de novo.`);
     } finally {
       setSalvandoContato(false);
     }
   }
 
   async function handleRemoverContato(nomeContato: string) {
-    setErroRemocao(null);
+    setErroAcao(null);
     try {
       const res = await fetch('/api/escritorio/estado', {
         method: 'POST',
@@ -185,7 +189,7 @@ export function PainelClienteEscritorio({
       onRefreshEstado();
     } catch {
       setConfirmandoRemocao(null);
-      setErroRemocao(`Não deu para remover o vínculo de ${nomeContato}. Tente de novo.`);
+      setErroAcao(`Não deu para remover o vínculo de ${nomeContato}. Tente de novo.`);
     }
   }
 
@@ -415,9 +419,9 @@ export function PainelClienteEscritorio({
           )}
 
           {/* Aba do Grupo Principal */}
-          {erroRemocao && (
+          {erroAcao && (
             <p role="alert" className="mt-2.5 rounded-md border border-danger/30 bg-danger-bg px-2.5 py-1.5 text-[11px] font-medium text-danger">
-              {erroRemocao}
+              {erroAcao}
             </p>
           )}
           <div className="mt-2.5 space-y-1.5">
@@ -531,7 +535,7 @@ export function PainelClienteEscritorio({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              setErroRemocao(null);
+                              setErroAcao(null);
                               setConfirmandoRemocao(ct.nome);
                             }}
                             title={`Remover vínculo de ${ct.nome}`}

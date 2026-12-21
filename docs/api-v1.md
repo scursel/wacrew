@@ -53,9 +53,9 @@ Códigos: `unauthorized` (401), `forbidden` (403), `invalid_request` (400),
 | método | rota | escopo | o que faz |
 |---|---|---|---|
 | GET | `/health` | read | conexão do WhatsApp; serve de teste de credencial |
-| GET | `/chats` | read | lista os chats (`?q`, `?limit`, `?offset`) |
-| GET | `/chats/{slug}` | read | detalhe do chat e estado de triagem |
-| PATCH | `/chats/{slug}` | write | `mode`, `muted`, `note`, `tags`, `resolvedAt` |
+| GET | `/chats` | read | lista os chats (`?q`, `?linha`, `?limit`, `?offset`) |
+| GET | `/chats/{slug}` | read | detalhe do chat e estado de triagem (aceita chave `<linha>--<slug>` ou `?linha=`) |
+| PATCH | `/chats/{slug}` | write | `mode`, `muted`, `note`, `tags`, `resolvedAt` (mesma chave/`?linha=`) |
 | GET | `/chats/{slug}/messages` | read | histórico (`?limit`, `?before`) |
 | POST | `/chats/{slug}/messages` | write | envia texto ou mídia por URL |
 | GET | `/chats/{slug}/events` | read | SSE das mensagens novas |
@@ -65,6 +65,31 @@ Códigos: `unauthorized` (401), `forbidden` (403), `invalid_request` (400),
 | GET | `/media/{path}` | read | arquivo referenciado em `mediaPath` |
 | GET | `/radar` | read | quem está sem resposta |
 | GET | `/openapi` | read | especificação, para gerar cliente |
+
+## Multi-linha: `linha` e `chave`
+
+Instalação com mais de um número de WhatsApp (`.linhas.json`) tem conversas
+separadas por linha. Todo chat expõe dois campos:
+
+- `linha` — id da linha (ex.: `principal`, `oficina`);
+- `chave` — chave completa da conversa: `<slug>` na linha padrão,
+  `<linha>--<slug>` nas demais.
+
+Slugs iguais em linhas diferentes são conversas distintas. Para evitar
+ambiguidade use sempre a `chave` nas rotas `/chats/{slug}...`; o slug puro
+continua valendo na linha padrão. Nas rotas de lista/detalhe/triagem também é
+possível filtrar ou resolver pela linha com `?linha=oficina`:
+
+```bash
+# só os chats da Oficina
+curl -H "authorization: Bearer $TOKEN" "https://<host>/api/v1/chats?linha=oficina"
+
+# detalhe pela chave composta (ou /chats/meu-grupo?linha=oficina)
+curl -H "authorization: Bearer $TOKEN" "https://<host>/api/v1/chats/oficina--meu-grupo"
+```
+
+O filtro `?linha=` em `/chats/{slug}` só se aplica ao slug puro — quando o
+path já traz `<linha>--<slug>`, a linha vem da própria chave.
 
 ## Paginação do histórico
 
@@ -147,6 +172,8 @@ const base = "https://<host>/api/v1";
 const h = { authorization: `Bearer ${process.env.WAC_API_TOKEN}` };
 
 const { data: chats } = await fetch(`${base}/chats?limit=50`, { headers: h }).then((r) => r.json());
+// em multi-linha, use `chats[i].chave` (ou `slug` + `?linha=`) nas rotas seguintes:
+// const chave = chats[i].chave; // ex.: "oficina--meu-chat" ou "meu-chat" na padrão
 
 const slug = chats[0].slug;
 const { data: msgs } = await fetch(`${base}/chats/${slug}/messages?limit=100`, { headers: h })

@@ -53,8 +53,8 @@ export async function POST(req: Request) {
   try {
     const contato = await salvarContatoCrm({
       id,
-      nome: typeof body.nome === 'string' ? body.nome : id,
-      telefone: typeof body.telefone === 'string' ? body.telefone : '',
+      ...(typeof body.nome === 'string' ? { nome: body.nome } : {}),
+      ...(typeof body.telefone === 'string' ? { telefone: body.telefone } : {}),
       ...(typeof body.email === 'string' ? { email: body.email } : {}),
       ...(typeof body.empresa === 'string' ? { empresa: body.empresa } : {}),
       ...(typeof body.cargo === 'string' ? { cargo: body.cargo } : {}),

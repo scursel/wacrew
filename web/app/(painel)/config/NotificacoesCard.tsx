@@ -60,11 +60,12 @@ async function removerPushDoServidor(): Promise<void> {
   if (!sub) return;
   const endpoint = sub.endpoint;
   await sub.unsubscribe().catch(() => {});
-  await fetch("/api/push", {
+  const res = await fetch("/api/push", {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ endpoint }),
-  }).catch(() => {});
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
 
 function resumoPrefs(prefs: PrefsNotificacao): { texto: string; tom?: "ok" } {
@@ -135,9 +136,13 @@ export function NotificacoesCard({ aoResumir }: { aoResumir: AoResumir }) {
       setAtivandoSistema(true);
       try {
         await removerPushDoServidor();
-      } finally {
+      } catch {
+        // Sem desligar no servidor, a preferência continua ligada (não mente para a UI).
         setAtivandoSistema(false);
+        setFeedback({ tom: "erro", texto: "Não foi possível desativar o push agora. Tente de novo." });
+        return;
       }
+      setAtivandoSistema(false);
       setPushAtivo(false);
       setPrefs(salvarPrefsNotificacao({ alertaSistema: false }));
       setEstadoSistema("desligada");

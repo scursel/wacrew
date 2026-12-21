@@ -16,6 +16,7 @@ import { formatarPlaca, medidaPneuPareceValida, normalizarPlaca, placaValida } f
 import { veiculoPrincipal, veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 import { Avatar, Button, Field, IconButton, Input, Pares, Textarea, Toggle, cn, Icone } from "../ui";
 import { invalidarLeituras, lerJsonCompartilhado } from "./leitura-compartilhada";
+import { payloadFichaContato, payloadVeiculosContato } from "@/lib/robustez-painel";
 
 type IdSecao = "veiculo" | "resumo" | "contato" | "servico" | "orcamento" | "etiquetas" | "pessoas" | "notas" | "copiloto" | "midia";
 
@@ -165,6 +166,11 @@ export function PainelCliente({
       const d = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(d.error ?? "Não foi possível atualizar o copiloto. Tente de novo.");
       onSalvo?.();
+      try {
+        window.dispatchEvent(new Event("copiloto:mudou"));
+      } catch {
+        /* sem window */
+      }
     } catch (e) {
       setCopilotoAtivo(anterior);
       setErroCopiloto(e instanceof Error && e.message ? e.message : "Não foi possível atualizar o copiloto. Tente de novo.");
@@ -701,6 +707,7 @@ function SecaoVeiculos({
 }) {
   const [veiculos, setVeiculos] = useState<Veiculo[]>(iniciais);
   const [contatoDono, setContatoDono] = useState<ContatoCrm | null>(null);
+  const [contatoPronto, setContatoPronto] = useState(false);
   const [editando, setEditando] = useState<number | "novo" | null>(null);
   const [form, setForm] = useState<FormVeiculo>(FORM_VAZIO);
   const [salvando, setSalvando] = useState(false);
@@ -712,7 +719,15 @@ function SecaoVeiculos({
   }, [slug, iniciais]);
 
   useEffect(() => {
-    if (!ehDono) return;
+    setContatoPronto(false);
+    setContatoDono(null);
+  }, [slug, ehDono]);
+
+  useEffect(() => {
+    if (!ehDono) {
+      setContatoPronto(true);
+      return;
+    }
     let alive = true;
     lerJsonCompartilhado<{ contato?: ContatoCrm | null }>(`/api/contatos-crm?id=${encodeURIComponent(slug)}`)
       .then((d) => {
@@ -720,7 +735,9 @@ function SecaoVeiculos({
         return d;
       })
       .then((d) => {
-        if (!alive || !d?.contato) return;
+        if (!alive) return;
+        setContatoPronto(true);
+        if (!d?.contato) return;
         setContatoDono(d.contato);
         setVeiculos(veiculosEfetivos(d.contato));
       })
@@ -752,17 +769,17 @@ function SecaoVeiculos({
   }
 
   async function salvarLista(lista: Veiculo[]): Promise<boolean> {
+    if (ehDono && !contatoPronto) {
+      setErro("Não foi possível carregar os dados do cliente. Recarregue a conversa e tente de novo.");
+      return false;
+    }
     try {
+      // Só os campos editados (veículos): nome/telefone do contato são preservados pelo servidor.
       const res = ehDono
         ? await fetch("/api/contatos-crm", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              id: slug,
-              nome: contatoDono?.nome || nome,
-              telefone: contatoDono?.telefone || (slug.startsWith("dm-") ? slug.slice(3) : ""),
-              veiculos: lista,
-            }),
+            body: JSON.stringify(payloadVeiculosContato(slug, lista)),
           })
         : await fetch("/api/atendimento/veiculos", {
             method: "POST",
@@ -1087,14 +1104,7 @@ function FichaCrm({ slug, nome }: { slug: string; nome: string }) {
       const res = await fetch("/api/contatos-crm", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: slug,
-          nome: contato?.nome || nome,
-          telefone: contato?.telefone || (slug.startsWith("dm-") ? slug.slice(3) : ""),
-          email,
-          empresa,
-          notas,
-        }),
+        body: JSON.stringify(payloadFichaContato(slug, { email, empresa, notas })),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; contato?: ContatoCrm };
       if (res.ok && d.contato) {

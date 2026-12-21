@@ -128,15 +128,15 @@ export async function obterContatoCrm(id: string, dataDir = DATA_DIR): Promise<C
 
 function aplicarContatoCrm(
   todos: Record<string, ContatoCrm>,
-  input: Omit<ContatoCrm, 'atualizadoEm'> & { atualizadoEm?: string },
+  input: Omit<ContatoCrm, 'atualizadoEm' | 'nome' | 'telefone'> & { atualizadoEm?: string; nome?: string; telefone?: string },
 ): ContatoCrm {
   const id = input.id.trim();
   if (!id) throw new Error('id obrigatório');
   const existente = todos[id];
   const limpo: ContatoCrm = {
     id,
-    nome: input.nome.trim() || existente?.nome || id,
-    telefone: input.telefone.trim() || existente?.telefone || '',
+    nome: input.nome?.trim() || existente?.nome || id,
+    telefone: input.telefone?.trim() || existente?.telefone || '',
     ...(input.email !== undefined ? { email: input.email.trim() || undefined } : existente?.email ? { email: existente.email } : {}),
     ...(input.empresa !== undefined
       ? { empresa: input.empresa.trim() || undefined }
@@ -175,7 +175,7 @@ function aplicarContatoCrm(
 }
 
 export async function salvarContatoCrm(
-  input: Omit<ContatoCrm, 'atualizadoEm'> & { atualizadoEm?: string },
+  input: Omit<ContatoCrm, 'atualizadoEm' | 'nome' | 'telefone'> & { atualizadoEm?: string; nome?: string; telefone?: string },
   dataDir = DATA_DIR,
 ): Promise<ContatoCrm> {
   if (!input.id.trim()) throw new Error('id obrigatório');
