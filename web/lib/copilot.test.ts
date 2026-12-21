@@ -107,4 +107,33 @@ describe("buildContext", () => {
     const p = buildPrompt({ groupMemory: "", sharedMemory: "", messages: ctx.messages, action: "rascunhar", chat: [], catalogo: ctx.catalogo });
     expect(p.system.map((b) => b.text).join("\n")).toContain("CATÁLOGO DE PREÇOS");
   });
+  it("contexto traz memória do grupo, catálogo e histórico dentro dos tetos e sem memória compartilhada", async () => {
+    const { writeGroupMemory } = await import("./memory");
+    await mkdir(join(dir, "dm-554799999999"), { recursive: true });
+    const linhas = Array.from({ length: 200 }, (_, i) =>
+      JSON.stringify({ id: `m${i}`, timestamp: new Date(Date.UTC(2026, 10, 27, 10, 0, i)).toISOString(), group: "Carlos", groupJid: "554799999999@s.whatsapp.net", sender: "554799999999@s.whatsapp.net", senderName: "Carlos", fromMe: false, type: "text", text: `pneu 205/55r16 ${i} ` + "y".repeat(5000), quotedText: null, mediaPath: null }),
+    );
+    await writeFile(join(dir, "dm-554799999999", "messages.jsonl"), linhas.join("\n") + "\n");
+    await writeGroupMemory("dm-554799999999", "fato curado ".repeat(2000));
+    await writeFile(
+      join(dir, ".catalogo.json"),
+      JSON.stringify({
+        itens: Array.from({ length: 300 }, (_, i) => ({ id: String(i), servico: "Pneu " + "z".repeat(200), categoria: "pneu", medida: "205/55 R16 91V", marca: `Marca${i}`, tipoPreco: "fechado", precoCentavos: 50000 + i, garantia: "12 meses", ativo: true, atualizadoEm: "2026-11-01T00:00:00.000Z" })),
+      }),
+    );
+    const { buildContext, buildPrompt, COPILOT_CONTEXT_LIMIT, MAX_CHARS_CAMPO, MAX_CHARS_MEMORIA } = await import("./copilot");
+    const ctx = await buildContext("dm-554799999999");
+    expect(ctx.sharedMemory).toBe("");
+    expect(ctx.groupMemory.length).toBeLessThanOrEqual(MAX_CHARS_MEMORIA);
+    expect(ctx.groupMemory).toContain("fato curado");
+    expect(ctx.catalogo.length).toBeLessThanOrEqual(MAX_CHARS_MEMORIA);
+    expect(ctx.catalogo).toContain("CATÁLOGO DE PREÇOS");
+    expect(ctx.messages).toHaveLength(COPILOT_CONTEXT_LIMIT);
+    for (const m of ctx.messages) expect((m.texto ?? "").length).toBeLessThanOrEqual(MAX_CHARS_CAMPO);
+
+    const p = buildPrompt({ ...ctx, action: "resumir", chat: [] });
+    // Teto total do prompt: memória + catálogo + 60 mensagens cortadas, longe de estourar janela.
+    const total = p.system.reduce((n, b) => n + b.text.length, 0) + p.messages.reduce((n, m) => n + m.content.length, 0);
+    expect(total).toBeLessThan(80_000);
+  });
 });

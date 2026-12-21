@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { buildContext, buildPrompt, type ChatMessage, COPILOT_MAX_TOKENS, type CopilotAction, isCopilotEnabled } from "@/lib/copilot";
+import { buildContext, buildPrompt, COPILOT_MAX_TOKENS, type CopilotAction, isCopilotEnabled, limitarChat } from "@/lib/copilot";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { resolveProvider, streamCopilot, temDestino } from "@/lib/llm";
 
@@ -47,15 +47,8 @@ export async function POST(req: Request) {
     exigirChat(a, slug);
 
     const action = body?.action === "resumir" || body?.action === "rascunhar" ? (body.action as CopilotAction) : undefined;
-    const chat: ChatMessage[] = Array.isArray(body?.messages)
-      ? body.messages.filter(
-          (m): m is ChatMessage =>
-            Boolean(m) &&
-            typeof m === "object" &&
-            ((m as ChatMessage).role === "user" || (m as ChatMessage).role === "assistant") &&
-            typeof (m as ChatMessage).content === "string",
-        )
-      : [];
+    // Chat livre do corpo: só user/assistant com texto, últimas MAX_CHAT_MENSAGENS, cada uma em MAX_CHARS_CHAT.
+    const chat = limitarChat(body?.messages);
 
     if (!(await isCopilotEnabled(slug))) {
       return NextResponse.json({ error: "copilot_disabled" }, { status: 403 });
@@ -67,8 +60,10 @@ export async function POST(req: Request) {
     }
     if (!temDestino(provider, action)) return NextResponse.json({ error: "no_provider" }, { status: 503 });
 
-    const { groupMemory, sharedMemory, resumos, messages, catalogo } = await buildContext(slug);
-    const prompt = buildPrompt({ groupMemory, sharedMemory, resumos, messages, action, chat, catalogo });
+    // Atendente vê só este chat: memória compartilhada entre grupos fica fora mesmo que o
+    // contexto a traga; memória do grupo, catálogo e histórico já vêm com teto (buildContext).
+    const { groupMemory, resumos, messages, catalogo } = await buildContext(slug);
+    const prompt = buildPrompt({ groupMemory, sharedMemory: "", resumos, messages, action, chat, catalogo });
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
