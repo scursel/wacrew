@@ -29,21 +29,22 @@ interface WebhookConfigMinimal {
 const cachePorDir = new Map<string, { chave: string; lista: WebhookConfigMinimal[] }>();
 
 async function lerHooksCacheado(dataDir: string): Promise<WebhookConfigMinimal[]> {
-  const arquivo = join(dataDir, '.webhooks.json');
+  // Multi-linha: `WAC_WEBHOOKS_FILE` (arquivo global do painel) tem precedência.
+  const arquivo = process.env.WAC_WEBHOOKS_FILE?.trim() || join(dataDir, '.webhooks.json');
   let chave: string;
   try {
     const s = await stat(arquivo);
     chave = `${s.mtimeMs}:${s.size}:${s.ino}`;
   } catch {
-    cachePorDir.delete(dataDir);
+    cachePorDir.delete(arquivo);
     return [];
   }
-  const hit = cachePorDir.get(dataDir);
+  const hit = cachePorDir.get(arquivo);
   if (hit && hit.chave === chave) return hit.lista;
   try {
     const raw = JSON.parse(await readFile(arquivo, 'utf8')) as unknown;
     const lista = Array.isArray(raw) ? (raw as WebhookConfigMinimal[]) : [];
-    cachePorDir.set(dataDir, { chave, lista });
+    cachePorDir.set(arquivo, { chave, lista });
     return lista;
   } catch {
     return [];
