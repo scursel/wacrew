@@ -113,6 +113,14 @@ export class SlaVigia {
   }
 
   async tickNow(motivo: 'auto' | 'manual'): Promise<SlaVigiaResumo> {
+    try {
+      return await this.executarTick(motivo);
+    } finally {
+      await this.agendar();
+    }
+  }
+
+  private async executarTick(motivo: 'auto' | 'manual'): Promise<SlaVigiaResumo> {
     const agora = this.deps.agora?.() ?? Date.now();
     const expediente: ExpedienteConfig = (await lerExpediente(this.deps.dataDir)) ?? {
       ativo: false,
@@ -143,7 +151,7 @@ export class SlaVigia {
       const chave = chaveDaConversa(slug, this.linhaId);
       const espera = await this.esperaDaConversa(slug);
       if (!espera) continue;
-      if (this.bloqueadoPelaTriagem(triage, chave, slug, espera.waitingSinceMs, agora)) continue;
+      if (this.bloqueadoPelaTriagem(triage, chave, espera.waitingSinceMs, agora)) continue;
       // F6: sem fallback por slug puro — na Oficina ele casaria a atribuição da principal.
       const atrib = atribuicoes[chave];
       const dept = atrib?.departamento
@@ -159,27 +167,20 @@ export class SlaVigia {
       const chaveEstado = `${chave}|${new Date(espera.waitingSinceMs).toISOString()}`;
       const atual: EstadoAlerta = { ...(estadoAnterior[chaveEstado] ?? {}) };
 
-      if (pct >= 80 && !atual.a80Em) {
-        const para = this.destinatario(atrib, dept, disponibilidade);
-        if (para) {
-          await this.notificar(
-            para,
-            slug,
-            espera.nome,
-            minutos,
-            meta,
-            dept.nome,
-            pct >= 100 ? 'estourada' : 'alerta80',
-          );
-          atual.a80Em = new Date(agora).toISOString();
-          alertas++;
-        }
-      }
       if (pct >= 100 && !atual.a100Em) {
         const para = this.destinatario(atrib, dept, disponibilidade);
         if (para) {
           await this.notificar(para, slug, espera.nome, minutos, meta, dept.nome, 'estourada');
-          atual.a100Em = new Date(agora).toISOString();
+          const em = new Date(agora).toISOString();
+          atual.a80Em = em;
+          atual.a100Em = em;
+          alertas++;
+        }
+      } else if (pct >= 80 && !atual.a80Em) {
+        const para = this.destinatario(atrib, dept, disponibilidade);
+        if (para) {
+          await this.notificar(para, slug, espera.nome, minutos, meta, dept.nome, 'alerta80');
+          atual.a80Em = new Date(agora).toISOString();
           alertas++;
         }
       }
@@ -190,7 +191,6 @@ export class SlaVigia {
       await writeJsonAtomicNode(this.estadoPath(), novoEstado);
     }
     logger.info({ motivo, alertas }, 'sla-vigia: tick');
-    await this.agendar();
     return { executadoEm: new Date(agora).toISOString(), alertas };
   }
 
@@ -198,7 +198,6 @@ export class SlaVigia {
   private bloqueadoPelaTriagem(
     triage: Record<string, Record<string, unknown>>,
     chave: string,
-    slug: string,
     waitingSinceMs: number,
     agora: number,
   ): boolean {
@@ -206,15 +205,11 @@ export class SlaVigia {
       const v = triage[nome];
       return v && typeof v === 'object' ? v : {};
     };
-    if (mapa('muted')[chave] === true || mapa('muted')[slug] === true) return true;
-    const snooze = [mapa('snoozedUntil')[chave], mapa('snoozedUntil')[slug]].find(
-      (v): v is string => typeof v === 'string',
-    );
-    if (snooze && Date.parse(snooze) > agora) return true;
-    const resolved = [mapa('resolved')[chave], mapa('resolved')[slug]].find(
-      (v): v is string => typeof v === 'string',
-    );
-    if (resolved && waitingSinceMs <= Date.parse(resolved)) return true;
+    if (mapa('muted')[chave] === true) return true;
+    const snooze = mapa('snoozedUntil')[chave];
+    if (typeof snooze === 'string' && Date.parse(snooze) > agora) return true;
+    const resolved = mapa('resolved')[chave];
+    if (typeof resolved === 'string' && waitingSinceMs <= Date.parse(resolved)) return true;
     return false;
   }
 

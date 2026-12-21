@@ -867,6 +867,10 @@ export function startControlServer(
               json(400, { error: 'tipo, slug, jid e texto são obrigatórios' });
               return;
             }
+            if (b.executarEm?.trim() && !Number.isFinite(Date.parse(b.executarEm))) {
+              json(400, { error: 'executarEm inválido' });
+              return;
+            }
             // F1 (defesa em profundidade): job de OUTRA linha nunca nasce aqui —
             // sairia pelo número deste coletor. Chave composta define a linha;
             // slug puro só vale no processo padrão.
@@ -917,6 +921,10 @@ export function startControlServer(
           if (partesJobs[2] === 'aprovar') {
             const corpo = (await readJson(req).catch(() => ({}))) as { executarEm?: unknown };
             const executarEm = typeof corpo?.executarEm === 'string' ? corpo.executarEm : undefined;
+            if (executarEm?.trim() && !Number.isFinite(Date.parse(executarEm))) {
+              json(400, { error: 'executarEm inválido' });
+              return;
+            }
             const job = await jobsDeps.store.aprovar(idJob, executarEm);
             if (!job) return json(404, { error: 'job não encontrado ou já decidido' });
             json(200, { ok: true, job });

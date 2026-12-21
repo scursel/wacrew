@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SlaVigia } from './sla-vigia.js';
 
 let raiz = '';
@@ -149,6 +149,48 @@ describe('SlaVigia', () => {
     expect(await notificacoes()).toEqual([]);
   });
 
+  it('na linha Oficina, mute/resolução da principal pelo slug puro não silencia a mesma slug', async () => {
+    const v = new SlaVigia({
+      dataDir,
+      linhaId: 'oficina',
+      triageFile: join(painelDir, '.triage.json'),
+      donoLogin: 'dono',
+      agora: () => agoraMs,
+    });
+    await writeFile(
+      join(painelDir, '.equipe', 'atribuicoes.json'),
+      JSON.stringify({ 'oficina--oficina': { departamento: 'oficina', responsavel: 'bia' } }),
+    );
+    agoraMs = SEG08_BRT + 100 * 60_000;
+    // Mute/resolução da principal (chave pura) não vale para `oficina--oficina`.
+    await writeFile(
+      join(painelDir, '.triage.json'),
+      JSON.stringify({
+        muted: { oficina: true },
+        snoozedUntil: { oficina: new Date(SEG08_BRT + 999 * 60_000).toISOString() },
+        resolved: { oficina: new Date(SEG08_BRT + 999 * 60_000).toISOString() },
+      }),
+    );
+    // Item 23: no primeiro tick em 100% só o nível mais alto é notificado.
+    expect(await v.tickNow('manual')).toMatchObject({ alertas: 1 });
+    expect(await notificacoes()).toHaveLength(1);
+
+    // A chave completa da linha Oficina silencia.
+    await writeFile(
+      join(painelDir, '.triage.json'),
+      JSON.stringify({ muted: { 'oficina--oficina': true } }),
+    );
+    agoraMs = SEG08_BRT + 100 * 60_000;
+    const v2 = new SlaVigia({
+      dataDir,
+      linhaId: 'oficina',
+      triageFile: join(painelDir, '.triage.json'),
+      donoLogin: 'dono',
+      agora: () => agoraMs,
+    });
+    expect(await v2.tickNow('manual')).toMatchObject({ alertas: 0 });
+  });
+
   it('sem meta no departamento da conversa, nada acontece', async () => {
     await writeFile(
       join(painelDir, '.equipe', 'atribuicoes.json'),
@@ -157,5 +199,51 @@ describe('SlaVigia', () => {
     agoraMs = SEG08_BRT + 500 * 60_000;
     expect(await vigia().tickNow('manual')).toMatchObject({ alertas: 0 });
     expect(await notificacoes()).toEqual([]);
+  });
+
+  it('primeiro tick já em 100% gera só a notificação de estourada', async () => {
+    agoraMs = SEG08_BRT + 120 * 60_000;
+    expect(await vigia().tickNow('manual')).toMatchObject({ alertas: 1 });
+    const notas = await notificacoes();
+    expect(notas).toHaveLength(1);
+    expect(String(notas[0]?.texto)).toContain('estourado');
+    // Segundos ticks não repetem nem o 100% nem o 80%.
+    expect(await vigia().tickNow('manual')).toMatchObject({ alertas: 0 });
+    expect(await notificacoes()).toHaveLength(1);
+  });
+
+  it('tick que lança ainda reagenda e o tick seguinte roda', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const v = vigia();
+      // Diretório no lugar do estado força o write atômico a lançar no tick.
+      const estado = join(dataDir, '.sla-estado.json');
+      await mkdir(estado, { recursive: true });
+      await v.start();
+
+      // Espera 80% no relógio injetado para que o tick tente gravar estado.
+      agoraMs = SEG08_BRT + 80 * 60_000;
+      await expect(v.tickNow('manual')).rejects.toThrow();
+
+      await rm(estado, { recursive: true, force: true });
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      for (let i = 0; i < 500; i++) {
+        try {
+          await readFile(estado, 'utf8');
+          break;
+        } catch {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          setImmediate(resolve);
+          await promise;
+        }
+      }
+
+      // O timer reagendado rodou o tick automático e gravou o estado.
+      const salvo = JSON.parse(await readFile(estado, 'utf8')) as Record<string, unknown>;
+      expect(Object.keys(salvo).length).toBeGreaterThan(0);
+      v.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

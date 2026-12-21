@@ -9,6 +9,7 @@ import {
 } from "@/lib/equipe/acesso";
 import { lerContatosCrm, salvarVeiculosDoContato, type ContatoCrm } from "@/lib/contatos-crm";
 import { normalizarChave } from "@/lib/linhas";
+import { registroDeLinhas } from "@/lib/paths";
 import { veiculosEfetivos, type Veiculo } from "@/lib/veiculos";
 
 export const runtime = "nodejs";
@@ -45,10 +46,10 @@ async function resolverContato(
   a: Atendente,
   chave: string,
 ): Promise<{ contato: ContatoCrm | null; ids: string[]; chaveNormalizada: string }> {
-  const chaveNormalizada = normalizarChave(chave);
+  const chaveNormalizada = normalizarChave(chave, registroDeLinhas());
   exigirChat(a, chaveNormalizada);
   const irmaos = await irmaosLiberados(a, chaveNormalizada).catch(() => [chaveNormalizada]);
-  const ids = [...new Set([chaveNormalizada, chave, ...irmaos])];
+  const ids = [...new Set([chaveNormalizada, ...irmaos])];
   const mapa = await lerContatosCrm();
   const contato = ids.map((id) => mapa[id]).find(Boolean) ?? null;
   return { contato, ids, chaveNormalizada };

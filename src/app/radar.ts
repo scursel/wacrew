@@ -92,6 +92,14 @@ export class Radar {
   }
 
   async tickNow(motivo: 'auto' | 'manual'): Promise<RadarResumo> {
+    try {
+      return await this.executarTick(motivo);
+    } finally {
+      await this.agendar();
+    }
+  }
+
+  private async executarTick(motivo: 'auto' | 'manual'): Promise<RadarResumo> {
     const cfg = await this.config();
     const agora = Date.now();
     let pendencias: Pendencia[] = [];
@@ -108,7 +116,6 @@ export class Radar {
     };
     await writeJsonAtomicNode(this.statusPath(), status);
     logger.info({ motivo, pendencias: pendencias.length }, 'radar: tick');
-    await this.agendar();
     return { executadoEm: status.ultimaExecucao ?? '', pendencias };
   }
 

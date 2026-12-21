@@ -1,7 +1,13 @@
 import type { FilaEnvio } from '../humano/fila.js';
 import { RecusaEnvio } from '../humano/fila-core.js';
 import { logger } from '../logger.js';
-import { type JobEnvio, type JobsStore, jobEsgotado } from './jobs.js';
+import {
+  ErroDefinitivo,
+  executarEmValido,
+  type JobEnvio,
+  type JobsStore,
+  jobEsgotado,
+} from './jobs.js';
 
 /**
  * Agendador dos envios aprováveis (spec L6, infra comum): tick periódico no
@@ -19,7 +25,7 @@ export interface AgendadorDeps {
   rechecar?(job: JobEnvio): Promise<string | null> | string | null;
   /** Job esgotou as tentativas (estado `falha`): a feature libera o estado dela. */
   aoFalhar?(job: JobEnvio): Promise<void> | void;
-  /** Logo antes de enfileirar (recheque aprovada): a feature grava o que precisa (ex.: envio do CSAT). */
+  /** Após o aceite da fila (recheque aprovada e envio aceito): a feature grava o que precisa (ex.: envio do CSAT). */
   antesDeEnviar?(job: JobEnvio): Promise<void> | void;
   agora?: () => number;
   intervaloMs?: number;
@@ -56,9 +62,11 @@ export class Agendador {
     this.executando = true;
     try {
       const agora = this.deps.agora?.() ?? Date.now();
-      const vencidos = this.deps.jobs
-        .listar('agendada')
-        .filter((j) => Date.parse(j.executarEm) <= agora);
+      const vencidos = this.deps.jobs.listar('agendada').filter((j) => {
+        const t = Date.parse(j.executarEm);
+        // executarEm inválido (NaN) também é elegível: vira falha definitiva em vez de job preso.
+        return !Number.isFinite(t) || t <= agora;
+      });
       for (const job of vencidos) {
         await this.executar(job);
       }
@@ -68,6 +76,18 @@ export class Agendador {
   }
 
   private async executar(job: JobEnvio): Promise<void> {
+    if (!executarEmValido(job.executarEm)) {
+      logger.error(
+        { jobId: job.id, tipo: job.tipo, executarEm: job.executarEm },
+        'agendador: executarEm inválido, falha definitiva',
+      );
+      const falhou = await this.deps.jobs.transicionar(job.id, ['agendada'], {
+        estado: 'falha',
+        motivoCancelamento: 'executarEm_invalido',
+      });
+      if (falhou) await Promise.resolve(this.deps.aoFalhar?.(job)).catch(() => {});
+      return;
+    }
     const motivo = this.deps.rechecar ? await this.deps.rechecar(job) : null;
     if (motivo) {
       await this.deps.jobs.transicionar(job.id, ['agendada'], {
@@ -79,11 +99,6 @@ export class Agendador {
         'agendador: job cancelado na recheque',
       );
       return;
-    }
-    try {
-      await this.deps.antesDeEnviar?.(job);
-    } catch (err) {
-      logger.warn({ err, jobId: job.id }, 'agendador: antesDeEnviar falhou, seguindo com o envio');
     }
     // Entre a listagem e aqui, o job pode ter sido dispensado: a transição só
     // sai de `agendada` — dispensado nunca ressuscita para envio.
@@ -104,6 +119,13 @@ export class Agendador {
         urgencia: 'agora',
         umBalao: true,
       });
+      // Só grava a marcação (ex.: envio do CSAT) depois do aceite na fila: se a
+      // fila recusar/cair, o retry ainda consegue enviar e marcar uma vez.
+      try {
+        await this.deps.antesDeEnviar?.(job);
+      } catch (err) {
+        logger.warn({ err, jobId: job.id }, 'agendador: antesDeEnviar falhou após enfileirar');
+      }
       await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'enviada' });
     } catch (err) {
       if (err instanceof RecusaEnvio) {
@@ -115,9 +137,20 @@ export class Agendador {
         if (atualizado && jobEsgotado(atualizado)) await this.deps.aoFalhar?.(job);
         return;
       }
-      logger.error({ err, jobId: job.id }, 'agendador: erro ao executar job');
-      await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'falha' }).catch(() => {});
-      await Promise.resolve(this.deps.aoFalhar?.(job)).catch(() => {});
+      if (err instanceof ErroDefinitivo) {
+        logger.error({ err, jobId: job.id }, 'agendador: erro definitivo ao executar job');
+        await this.deps.jobs
+          .transicionar(job.id, ['enviando'], { estado: 'falha' })
+          .catch(() => {});
+        await Promise.resolve(this.deps.aoFalhar?.(job)).catch(() => {});
+        return;
+      }
+      const atualizado = await this.deps.jobs.registrarFalhaTransitoria(job.id);
+      logger.warn(
+        { err, jobId: job.id, tentativas: atualizado?.tentativas },
+        'agendador: erro transitório ao executar job, reagendado com backoff',
+      );
+      if (atualizado && jobEsgotado(atualizado)) await this.deps.aoFalhar?.(job);
     }
   }
 }

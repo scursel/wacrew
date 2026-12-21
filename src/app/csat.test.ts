@@ -126,6 +126,34 @@ describe('CsatColetor', () => {
     );
   });
 
+  it('resposta CSAT não casa envio de outra linha com mesmo slug', async () => {
+    const oficina = new CsatColetor({
+      dataDir: dir,
+      linhaId: 'oficina',
+      triageFile: join(dir, '.triage.json'),
+      agora: () => AGORA,
+    });
+    await csat.antesDeEnviar(jobCsat({ chave: 'dm-5511999999999', slug: 'dm-5511999999999' }));
+    // Linha oficina: chave completa `oficina--...` não pode casar o envio da principal.
+    await expect(
+      oficina.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '2' }),
+    ).resolves.toBe(false);
+    expect(await linhas('.csat.jsonl')).toHaveLength(0);
+
+    // Envio de chave da oficina não é atribuído à principal pelo mesmo slug.
+    await oficina.antesDeEnviar(
+      jobCsat({ id: 'job-of', chave: 'oficina--dm-5511999999999', slug: 'dm-5511999999999' }),
+    );
+    await csat.antesDeEnviar(jobCsat({ id: 'job-principal', respondidoEm: undefined }));
+    // A mensagem da oficina casa só o envio `oficina--...`.
+    await expect(
+      oficina.aoMensagemRecebida({ slug: 'dm-5511999999999', texto: '2' }),
+    ).resolves.toBe(true);
+    const registros = await linhas('.csat.jsonl');
+    expect(registros).toHaveLength(1);
+    expect(registros[0]).toMatchObject({ chave: 'oficina--dm-5511999999999' });
+  });
+
   it('recheque cancela quando outro envio ao telefone já saiu', async () => {
     await csat.antesDeEnviar(jobCsat({ id: 'job-outro', criadoEm: new Date(AGORA).toISOString() }));
     await expect(csat.rechecar(jobCsat())).resolves.toBe('csat_ja_perguntado');

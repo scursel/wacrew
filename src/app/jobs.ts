@@ -53,6 +53,17 @@ export interface NovoJob {
 }
 
 const MAX_TENTATIVAS = 3;
+const BACKOFF_BASE_MS = 60_000;
+
+/** Erro classificado como definitivo: o agendador não tenta de novo. */
+export class ErroDefinitivo extends Error {
+  override name = 'ErroDefinitivo';
+}
+
+/** `executarEm` precisa ser uma data ISO/parseável (NaN deixaria o job preso para sempre). */
+export function executarEmValido(valor: string): boolean {
+  return Number.isFinite(Date.parse(valor));
+}
 
 export class JobsStore {
   private jobs: JobEnvio[] = [];
@@ -100,6 +111,9 @@ export class JobsStore {
   }
 
   async criar(novo: NovoJob): Promise<JobEnvio> {
+    if (!executarEmValido(novo.executarEm)) {
+      throw new Error(`executarEm inválido: ${String(novo.executarEm)}`);
+    }
     const job: JobEnvio = {
       id: randomUUID(),
       tipo: novo.tipo,
@@ -133,7 +147,9 @@ export class JobsStore {
     if (!j || j.estado !== 'aguardando_aprovacao') return null;
     j.estado = 'agendada';
     // Quem aprova pode adiar para a próxima abertura do expediente (pós-venda).
-    j.executarEm = executarEm?.trim() ? executarEm : new Date(this.agora()).toISOString();
+    const quando = executarEm?.trim() ? executarEm.trim() : new Date(this.agora()).toISOString();
+    if (!executarEmValido(quando)) throw new Error(`executarEm inválido: ${quando}`);
+    j.executarEm = quando;
     j.aprovadoEm = new Date(this.agora()).toISOString();
     await this.persistir();
     return { ...j };
@@ -184,6 +200,23 @@ export class JobsStore {
     } else {
       j.estado = 'agendada';
       j.executarEm = new Date(this.agora() + 60 * 60_000).toISOString();
+    }
+    await this.persistir();
+    return { ...j };
+  }
+
+  /** Erro transitório (rede/fila) ao executar o envio: retry com backoff exponencial até o teto. Só vale a partir de `enviando`. */
+  async registrarFalhaTransitoria(id: string): Promise<JobEnvio | null> {
+    const j = this.jobs.find((x) => x.id === id);
+    if (!j) return null;
+    if (j.estado !== 'enviando') return { ...j };
+    j.tentativas += 1;
+    if (j.tentativas >= MAX_TENTATIVAS) {
+      j.estado = 'falha';
+    } else {
+      j.estado = 'agendada';
+      const backoff = BACKOFF_BASE_MS * 2 ** (j.tentativas - 1);
+      j.executarEm = new Date(this.agora() + backoff).toISOString();
     }
     await this.persistir();
     return { ...j };

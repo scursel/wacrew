@@ -31,7 +31,7 @@ Regra única: leitura/escrita usa chave completa normalizada (`<linha>--<slug>`)
 - [ ] 12. **CSAT:** `src/app/csat.ts` casar resposta por chave completa (não `slug` puro); janela de 7 dias documentada.
 - [ ] 13. **MCP leituras e escritas:** `web/mcp/server.ts` `slugDeChat`, `buscar` e setters de triagem (`silenciar_grupo`, `anotar`, `alertar_chat`, `definir_modo`, `etiquetar`, `marcar_resolvido`) usam `linhaDoPedido`/chave completa; `slugDeChat` consulta o config da linha do pedido; fusão de irmãos DM aceita chave composta.
 - [ ] 14. **API v1:** `web/app/api/v1/chats/route.ts`, `[slug]/route.ts` e `lib/api-v1.ts` expõem/aceitam `linha`/`chave`; `[slug]` resolve chave composta e não dá 404; atualizar `docs/api-v1.md` e OpenAPI.
-- [ ] 15. **Webhooks por linha:** `src/app/webhooks.ts:32` passa a ler `process.env.WAC_WEBHOOKS_FILE` (hoje fixa `join(dataDir, '.webhooks.json')`; a env não existe), `scripts/supervisor.mjs` injeta `WAC_WEBHOOKS_FILE` em `envsGlobaisDoPainel` e `web/lib/webhooks.ts:24` grava no mesmo caminho; testar entrega em linha secundária.
+- [x] 15. **Webhooks por linha:** `src/app/webhooks.ts:32` passa a ler `process.env.WAC_WEBHOOKS_FILE` (hoje fixa `join(dataDir, '.webhooks.json')`; a env não existe), `scripts/supervisor.mjs` injeta `WAC_WEBHOOKS_FILE` em `envsGlobaisDoPainel` e `web/lib/webhooks.ts:24` grava no mesmo caminho; testar entrega em linha secundária.
 
 ## Etapa 3 — Integridade de dados e resiliência
 

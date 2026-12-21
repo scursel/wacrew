@@ -49,13 +49,18 @@ describe('dispararWebhookCollector — WAC_WEBHOOKS_FILE (multi-linha)', () => {
     await writeFile(arquivoPainel, JSON.stringify([hook()]));
     vi.stubEnv('WAC_WEBHOOKS_FILE', arquivoPainel);
 
-    await dispararWebhookCollector(linhaOficina, 'message.received', { slug: 'oficina--dm-1', text: 'oi' });
+    await dispararWebhookCollector(linhaOficina, 'message.received', {
+      slug: 'oficina--dm-1',
+      text: 'oi',
+    });
 
     expect(postPublicUrl).toHaveBeenCalledTimes(1);
     const [url, body, headers, timeout] = postPublicUrl.mock.calls[0]!;
     expect(url).toBe('https://hooks.exemplo.com/wac');
     expect(timeout).toBe(5000);
-    const esperado = `sha256=${createHmac('sha256', 's3gr3d0').update(body as string).digest('hex')}`;
+    const esperado = `sha256=${createHmac('sha256', 's3gr3d0')
+      .update(body as string)
+      .digest('hex')}`;
     expect((headers as Record<string, string>)['X-Wacrew-Signature-256']).toBe(esperado);
     expect((headers as Record<string, string>)['X-Wacrew-Event']).toBe('message.received');
     const payload = JSON.parse(body as string) as { evento: string; dados: { slug: string } };

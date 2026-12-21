@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { aprovarJob, dispensarJob, listarJobs } from "@/lib/jobs";
 import { lerOrcamentos, marcarOrcamento } from "@/lib/orcamentos";
-import { normalizarChave } from "@/lib/linhas";
+import { chaveDe as chaveDeLinha, normalizarChave, separarChave } from "@/lib/linhas";
+import { registroDeLinhas } from "@/lib/paths";
 import type { ItemOrcamento, StatusOrcamento } from "@/lib/orcamento-status";
 import {
   registrarOrcamentoEnviado,
@@ -74,25 +75,34 @@ export async function POST(req: Request) {
     if (acao === "followup-aprovar" || acao === "followup-dispensar") {
       const jobId = typeof corpo.jobId === "string" ? corpo.jobId.trim() : "";
       if (!jobId) throw new ErroHttp(400, "jobId é obrigatório");
-      const jobs = await listarJobs();
-      const job = jobs.find((j) => j.id === jobId);
-      const chaveNorm = normalizarChave(chave);
-      if (
-        !job ||
-        job.tipo !== "followup-orcamento" ||
-        (job.chave !== chave && job.chave !== chaveNorm && job.slug !== chave && job.slug !== chaveNorm)
-      ) {
+      const job = (await listarJobs()).find((j) => j.id === jobId);
+      const registro = registroDeLinhas();
+      const chaveNorm = normalizarChave(chave, registro);
+      const chaveDoJob = job
+        ? job.chave
+          ? normalizarChave(job.chave, registro)
+          : chaveDeLinha(job.linha ?? separarChave(chaveNorm, registro).linha, job.slug, registro)
+        : null;
+      if (!job || job.tipo !== "followup-orcamento" || chaveDoJob !== chaveNorm) {
         return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
       }
-      const registroId = typeof job.payload?.registroId === "string" ? job.payload.registroId : "";
-      if (registroId) {
-        const store = await lerOrcamentos();
-        const reg = store.registros[registroId];
-        if (!reg || (reg.chave !== chaveNorm && reg.chave !== chave)) {
-          return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
-        }
+      const registroId = typeof job.payload?.registroId === "string" ? job.payload.registroId.trim() : "";
+      if (!registroId) {
+        return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
       }
-      const atualizado = acao === "followup-aprovar" ? await aprovarJob(jobId) : await dispensarJob(jobId);
+      const store = await lerOrcamentos();
+      const reg = store.registros[registroId];
+      if (!reg || normalizarChave(reg.chave, registro) !== chaveNorm) {
+        return NextResponse.json({ error: "follow-up não encontrado nesta conversa" }, { status: 404 });
+      }
+      const atualizado =
+        acao === "followup-aprovar"
+          ? job.linha
+            ? await aprovarJob(jobId, undefined, job.linha)
+            : await aprovarJob(jobId)
+          : job.linha
+            ? await dispensarJob(jobId, job.linha)
+            : await dispensarJob(jobId);
       return NextResponse.json({ ok: true, job: atualizado, ...(await resumoCompletoOrcamento(chave)) });
     }
 

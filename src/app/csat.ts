@@ -7,8 +7,8 @@ import type { JobEnvio } from './jobs.js';
 /**
  * CSAT na resolução, lado do coletor (Feature 7, spec L6):
  *  - `antesDeEnviar`: grava o envio em `.csat-envios.jsonl` (global do painel,
- *    pasta do `.triage.json`) ANTES de a pergunta sair — dedupe forte: se o
- *    envio cair no meio, não pergunta de novo por 30 dias;
+ *    pasta do `.triage.json`) DEPOIS do aceite da fila (nunca antes: recusa do
+ *    anti-flood não pode consumir a pesquisa) — dedupe forte contra reenvio;
  *  - `aoMensagemRecebida`: uma resposta do cliente à pergunta aberta (<7 dias)
  *    que é só a nota 1–5 (comentário opcional no mesmo balão) vira registro em
  *    `.csat.jsonl` com agente/departamento da época do envio; fora do padrão é
@@ -210,7 +210,8 @@ export class CsatColetor {
       const envios = await this.lerEnvios();
       const aberto = envios.find((e) => {
         if (e.respondidoEm) return false;
-        if (e.slug !== msg.slug && e.chave !== chave) return false;
+        // O `.csat-envios.jsonl` é global: só a chave completa identifica a linha.
+        if (e.chave !== chave) return false;
         const t = Date.parse(e.enviadoEm);
         return Number.isFinite(t) && t <= agoraMs && agoraMs - t <= JANELA_RESPOSTA_MS;
       });
