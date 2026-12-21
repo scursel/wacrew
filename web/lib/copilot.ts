@@ -26,6 +26,28 @@ export const COPILOT_MAX_TOKENS = 2048;
 export const MAX_CHARS_CAMPO = 500;
 export const MAX_CHARS_MEMORIA = 4000;
 
+/**
+ * Teto do chat livre que vem no corpo do pedido (`messages` da rota do atendente):
+ * só as últimas N trocas, cada uma cortada no mesmo teto do bloco de memória. A UI
+ * atual manda `messages: []`; o teto existe para um corpo forjado não inflar o
+ * prompt (custo e janela do modelo). Cortar em vez de recusar mantém o contrato.
+ */
+export const MAX_CHAT_MENSAGENS = 20;
+export const MAX_CHARS_CHAT = MAX_CHARS_MEMORIA;
+
+/** Valida e corta o chat livre vindo do cliente: só `user`/`assistant` com texto, últimas N, cada uma no teto. */
+export function limitarChat(entrada: unknown): ChatMessage[] {
+  if (!Array.isArray(entrada)) return [];
+  const validas = entrada.filter(
+    (m): m is ChatMessage =>
+      Boolean(m) &&
+      typeof m === "object" &&
+      ((m as ChatMessage).role === "user" || (m as ChatMessage).role === "assistant") &&
+      typeof (m as ChatMessage).content === "string",
+  );
+  return validas.slice(-MAX_CHAT_MENSAGENS).map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CHARS_CHAT) }));
+}
+
 export type CopilotAction = "resumir" | "rascunhar" | "sugerir" | "followup";
 
 /** Mensagem de chat trocada com o copiloto (histórico da sessão atual, vindo do cliente). */
@@ -80,12 +102,28 @@ export async function buildContext(slug: string): Promise<GroupContext> {
   ]);
   const compactadas = msgs.map((m) => compact(m, c));
   const textosConversa = compactadas.flatMap((m) => [m.texto, m.legenda, m.transcricao].filter((t): t is string => Boolean(t)));
+  // Escopo e tetos do que vai ao modelo (plano de produção, item 06):
+  // - memória compartilhada (Claude Code, entre grupos) NUNCA entra: só a deste chat;
+  // - memória curada do grupo e catálogo cortados em MAX_CHARS_MEMORIA cada;
+  // - catálogo só com os itens relevantes à conversa (preço público do posto, não dado de outro cliente);
+  // - mensagens: as últimas COPILOT_CONTEXT_LIMIT, cada campo cortado em MAX_CHARS_CAMPO.
   return {
-    groupMemory,
+    groupMemory: groupMemory.trim().slice(0, MAX_CHARS_MEMORIA),
     sharedMemory: "",
     resumos,
-    catalogo: blocoCatalogoParaPrompt(itensRelevantesPara(textosConversa, catalogoItens)),
-    messages: compactadas,
+    catalogo: blocoCatalogoParaPrompt(itensRelevantesPara(textosConversa, catalogoItens)).slice(0, MAX_CHARS_MEMORIA),
+    messages: compactadas.map(cortarCampos),
+  };
+}
+
+/** Teto por campo de texto de uma mensagem compactada. */
+function cortarCampos(m: CompactMsg): CompactMsg {
+  return {
+    ...m,
+    ...(m.texto ? { texto: m.texto.slice(0, MAX_CHARS_CAMPO) } : {}),
+    ...(m.legenda ? { legenda: m.legenda.slice(0, MAX_CHARS_CAMPO) } : {}),
+    ...(m.citacao ? { citacao: m.citacao.slice(0, MAX_CHARS_CAMPO) } : {}),
+    ...(m.transcricao ? { transcricao: m.transcricao.slice(0, MAX_CHARS_CAMPO) } : {}),
   };
 }
 
@@ -208,20 +246,14 @@ export function buildPrompt({
       : "";
 
   // JSON compacto (sem pretty-print) + teto por campo: menos tokens e sem estourar janela.
-  const compactadas = messages.map((m) => ({
-    ...m,
-    ...(m.texto ? { texto: m.texto.slice(0, MAX_CHARS_CAMPO) } : {}),
-    ...(m.legenda ? { legenda: m.legenda.slice(0, MAX_CHARS_CAMPO) } : {}),
-    ...(m.citacao ? { citacao: m.citacao.slice(0, MAX_CHARS_CAMPO) } : {}),
-    ...(m.transcricao ? { transcricao: m.transcricao.slice(0, MAX_CHARS_CAMPO) } : {}),
-  }));
+  const compactadas = messages.slice(-COPILOT_CONTEXT_LIMIT).map(cortarCampos);
   const contexto =
     blocoResumos +
     `CONTEXTO DO GRUPO — últimas ${compactadas.length} mensagens (mais recentes por último):\n` +
     JSON.stringify(compactadas);
 
   const out: ChatMessage[] = [{ role: "user", content: contexto }];
-  for (const m of chat) out.push({ role: m.role, content: m.content });
+  for (const m of limitarChat(chat)) out.push(m);
 
   if (action === "resumir") {
     out.push({ role: "user", content: "Resuma o grupo agora (até 6 linhas)." });
