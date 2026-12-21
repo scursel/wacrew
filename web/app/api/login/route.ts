@@ -1,16 +1,17 @@
 import { NextResponse } from "next/server";
 import { caminhoInterno } from "@/lib/equipe/destino-login";
 import { credenciaisDoDono, igualSeguro } from "@/lib/equipe/autenticar";
+import { ipDoPedido, senhaCerta, tentarSenha } from "@/lib/equipe/limite-login";
 import { pedidoDoProprioSite } from "@/lib/equipe/login-externo";
 import { hashSenha, verificarSenha } from "@/lib/equipe/senha";
 import { chaveDeSessao, novaSessao, type Papel } from "@/lib/equipe/sessao";
 import { alterarUsuarios, acharUsuario } from "@/lib/equipe/usuarios";
-import { comCookieDeSessao } from "./sessao";
+import { comCookieDeSessao, pausa } from "./sessao";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Pausa fixa em falha — desanima força bruta sem precisar de estado. */
+/** Pausa fixa em toda falha (inclusive no bloqueio): iguala o tempo de quem existe e quem não existe. */
 const FAIL_DELAY_MS = 800;
 /** Senha maior que isso é falha direta, sem gastar scrypt. */
 const SENHA_MAX = 256;
@@ -41,6 +42,17 @@ export async function POST(req: Request) {
   const valido = !!given && typeof given === "object" && typeof given.user === "string" && typeof given.pass === "string";
   const user = valido ? (given!.user as string).trim() : "";
   const pass = valido ? (given!.pass as string) : "";
+
+  // Conta a tentativa antes de conferir (operação atômica): rajada paralela não passa toda.
+  // O bloqueio vale igual para login que existe e que não existe.
+  const tentativa = await tentarSenha(user, ipDoPedido(req.headers));
+  if (!tentativa.ok) {
+    await pausa(FAIL_DELAY_MS);
+    return NextResponse.json(
+      { ok: false, error: "muitas tentativas erradas; espere alguns minutos e tente de novo" },
+      { status: 429, headers: { "Retry-After": String(tentativa.retryAfterS) } },
+    );
+  }
 
   let sessao: ReturnType<typeof novaSessao> | null = null;
   let admin = false;
@@ -77,8 +89,13 @@ export async function POST(req: Request) {
   }
 
   if (!sessao) {
-    await new Promise((r) => setTimeout(r, FAIL_DELAY_MS));
+    await pausa(FAIL_DELAY_MS);
     return NextResponse.json({ ok: false, error: "usuário ou senha incorretos" }, { status: 401 });
+  }
+  try {
+    await senhaCerta(tentativa.reserva);
+  } catch {
+    // Zerar o contador nunca bloqueia um login válido.
   }
 
   return comCookieDeSessao(NextResponse.json({ ok: true, destino: destino(sessao.p, given?.next, admin) }), sessao, chave, req);

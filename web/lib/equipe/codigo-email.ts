@@ -9,6 +9,12 @@ import { emailValido } from './login-externo';
  * Entrada por código de 6 dígitos mandado por e-mail. O código só existe no e-mail:
  * aqui fica o HMAC dele, a validade, as tentativas e quando foi pedido. Os erros
  * somam por 24 h, atravessando códigos novos: pedir outro código não zera o limite.
+ *
+ * Pedir um código novo NÃO invalida o anterior: quem já tem um código no e-mail (ou
+ * está esperando ele chegar) não perde a entrada porque alguém, até um terceiro que
+ * conhece o e-mail, pediu outro. Ficam vivos até MAX_CODIGOS_VIVOS, cada um no seu
+ * prazo; qualquer um deles entra, e entrar gasta todos. As tentativas erradas contam
+ * para o conjunto, não por código.
  */
 
 export const VALIDADE_MS = 10 * 60_000;
@@ -16,13 +22,22 @@ export const MAX_TENTATIVAS = 5;
 export const MAX_ENVIOS = 3;
 export const MAX_ENVIOS_DIA = 10;
 export const MAX_FALHAS_DIA = 10;
+/** Códigos válidos ao mesmo tempo por e-mail (o mais novo e os anteriores ainda no prazo). */
+export const MAX_CODIGOS_VIVOS = MAX_ENVIOS;
 const JANELA_ENVIOS_MS = 10 * 60_000;
 const DIA_MS = 24 * 60 * 60_000;
 
+export interface CodigoVivo {
+  hash: string;
+  expira: number;
+}
+
 export interface EntradaCodigo {
-  /** null depois que o código foi usado. */
+  /** O código mais novo; null depois que algum código foi usado. */
   hash: string | null;
   expira: number;
+  /** Códigos pedidos antes do mais novo que ainda valem (até MAX_CODIGOS_VIVOS - 1). */
+  anteriores: CodigoVivo[];
   tentativas: number;
   envios: number[];
   falhas: number[];
@@ -63,7 +78,16 @@ function limpar(estado: EstadoCodigos, agora: number): EstadoCodigos {
   return out;
 }
 
-/** Guarda um código novo no lugar do anterior, respeitando os tetos de envio e de erro. */
+/** Códigos da entrada ainda no prazo, do mais novo para o mais velho. */
+function vivos(e: EntradaCodigo, agora: number): CodigoVivo[] {
+  const todos = e.hash === null ? [] : [{ hash: e.hash, expira: e.expira }, ...e.anteriores];
+  return todos.filter((c) => agora <= c.expira);
+}
+
+/**
+ * Guarda um código novo, respeitando os tetos de envio e de erro. Os anteriores ainda no
+ * prazo continuam valendo (até MAX_CODIGOS_VIVOS no total, saindo o mais velho).
+ */
 export function registrarCodigo(
   estado: EstadoCodigos,
   email: string,
@@ -86,6 +110,7 @@ export function registrarCodigo(
       [email]: {
         hash: hashDoCodigo(email, codigo, chave),
         expira: agora + VALIDADE_MS,
+        anteriores: atual ? vivos(atual, agora).slice(0, MAX_CODIGOS_VIVOS - 1) : [],
         tentativas: 0,
         envios: [...envios, agora],
         falhas,
@@ -94,7 +119,7 @@ export function registrarCodigo(
   };
 }
 
-/** Confere o código: certo, ele é gasto; errado, conta uma tentativa. */
+/** Confere o código contra todos os vivos: certo, todos são gastos; errado, conta uma tentativa. */
 export function conferirCodigo(
   estado: EstadoCodigos,
   email: string,
@@ -106,12 +131,19 @@ export function conferirCodigo(
   if (!e || e.hash === null) return { ok: false, motivo: 'sem_codigo', estado };
   const falhas = recentes(e.falhas, agora, DIA_MS);
   if (falhas.length >= MAX_FALHAS_DIA) return { ok: false, motivo: 'bloqueado', estado };
-  if (agora > e.expira) return { ok: false, motivo: 'vencido', estado };
+  const validos = vivos(e, agora);
+  // O mais novo é o que vence por último: vencido ele, venceram todos.
+  if (validos.length === 0) return { ok: false, motivo: 'vencido', estado };
   if (e.tentativas >= MAX_TENTATIVAS) return { ok: false, motivo: 'tentativas', estado };
   const limpo = codigo.replace(/\s+/g, '');
-  if (/^\d{6}$/.test(limpo) && iguais(hashDoCodigo(email, limpo, chave), e.hash)) {
-    // Gasto: o código some, mas os envios e erros do dia continuam contando.
-    return { ok: true, estado: { ...estado, [email]: { ...e, hash: null, expira: 0, tentativas: 0, falhas } } };
+  if (/^\d{6}$/.test(limpo)) {
+    const tentado = hashDoCodigo(email, limpo, chave);
+    // Compara com todos (sem parar no primeiro) para o tempo não dizer qual bateu.
+    const bateu = validos.map((c) => iguais(tentado, c.hash)).some(Boolean);
+    if (bateu) {
+      // Gasto: todos os códigos somem, mas os envios e erros do dia continuam contando.
+      return { ok: true, estado: { ...estado, [email]: { ...e, hash: null, expira: 0, anteriores: [], tentativas: 0, falhas } } };
+    }
   }
   return {
     ok: false,
@@ -121,6 +153,14 @@ export function conferirCodigo(
 }
 
 const numeros = (v: unknown): v is number[] => Array.isArray(v) && v.every((n) => typeof n === 'number' && Number.isFinite(n));
+
+const codigosVivos = (v: unknown): CodigoVivo[] =>
+  Array.isArray(v)
+    ? v
+        .filter((c): c is CodigoVivo => !!c && typeof c === 'object' && typeof c.hash === 'string' && typeof c.expira === 'number')
+        .map((c) => ({ hash: c.hash, expira: c.expira }))
+        .slice(0, MAX_CODIGOS_VIVOS - 1)
+    : [];
 
 /** Estado lido do disco: só e-mails válidos com entrada bem formada; o resto é descartado. */
 export function estadoDoArquivo(bruto: unknown): EstadoCodigos {
@@ -132,7 +172,15 @@ export function estadoDoArquivo(bruto: unknown): EstadoCodigos {
     if (!e || typeof e !== 'object') continue;
     if (!(e.hash === null || typeof e.hash === 'string')) continue;
     if (typeof e.expira !== 'number' || typeof e.tentativas !== 'number' || !numeros(e.envios)) continue;
-    out[email] = { hash: e.hash, expira: e.expira, tentativas: e.tentativas, envios: e.envios, falhas: numeros(e.falhas) ? e.falhas : [] };
+    out[email] = {
+      hash: e.hash,
+      expira: e.expira,
+      // Arquivo de antes dos códigos múltiplos não tem a lista: vale só o código do `hash`.
+      anteriores: codigosVivos(e.anteriores),
+      tentativas: e.tentativas,
+      envios: e.envios,
+      falhas: numeros(e.falhas) ? e.falhas : [],
+    };
   }
   return out;
 }
