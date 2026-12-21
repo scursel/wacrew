@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -22,13 +22,18 @@ afterEach(async () => {
 
 type Resposta = { id?: number; result?: any; error?: unknown };
 
-/** Sobe o servidor, faz initialize + tools/list e devolve as respostas. Com `chamar`, roda tools/call nela (id 3). */
+/**
+ * Sobe o servidor, faz initialize + tools/list e devolve as respostas. Com `chamar`, roda tools/call nela (id 3),
+ * com os argumentos que `args` monta a partir do DATA_DIR temporário (que ele também pode preparar).
+ */
 async function subirServidor(
   env: Record<string, string>,
   chamar?: string,
+  args?: (dataDir: string) => Promise<Record<string, unknown>> | Record<string, unknown>,
 ): Promise<{ init: Resposta; lista: Resposta; chamada?: Resposta }> {
   const dir = await mkdtemp(join(tmpdir(), "wac-mcp-smoke-"));
   diretorios.push(dir);
+  const argumentos = args ? await args(dir) : {};
   const proc = spawn(process.execPath, [TSX, SERVER], {
     cwd: RAIZ,
     env: {
@@ -94,7 +99,7 @@ async function subirServidor(
 send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const lista = await esperar(2);
     if (!chamar) return { init, lista };
-    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: chamar, arguments: {} } });
+    send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: chamar, arguments: argumentos } });
     const chamada = await esperar(3);
     return { init, lista, chamada };
   } finally {
@@ -161,5 +166,61 @@ it("com a config de contas inválida e modo remoto pretendido, a tool falha nome
     expect(instructions).toContain("2 WhatsApps");
     expect(lista.result?.tools).toHaveLength(TOOLS_ESPERADAS);
     expect(Buffer.byteLength(instructions, "utf8")).toBeLessThanOrEqual(LIMITE_INSTRUCTIONS);
+  }, 60_000);
+});
+
+describe("servidor MCP: caminhos de arquivo nas tools", () => {
+  type Resultado = { isError?: boolean; content?: Array<{ text?: string }> };
+  const resultado = (r?: Resposta): Resultado => (r?.result ?? {}) as Resultado;
+  const textoDe = (r?: Resposta): string => (resultado(r).content ?? []).map((c) => c.text ?? "").join("\n");
+  // Porta de controle sem ninguém ouvindo: se a validação deixar passar, o erro vira "fetch failed", não a recusa.
+  const env = { WAC_CONTROL_PORT: "9" };
+
+  async function comTokens(dir: string): Promise<void> {
+    await writeFile(join(dir, "api-tokens.json"), '[{"token":"sintetico"}]');
+  }
+
+  for (const [rotulo, caminho] of [
+    ["/etc/passwd", () => "/etc/passwd"],
+    ["/proc/self/environ", () => "/proc/self/environ"],
+    ["DATA_DIR/api-tokens.json", (dir: string) => join(dir, "api-tokens.json")],
+    ["traversal com ..", (dir: string) => `${dir}/grupo-a/image/../../api-tokens.json`],
+  ] as const) {
+    it(`responder_midia recusa ${rotulo} antes de qualquer envio`, async () => {
+      const { chamada } = await subirServidor(env, "responder_midia", async (dir) => {
+        await comTokens(dir);
+        return { grupo: "grupo-a", kind: "document", path: caminho(dir), fileName: "x.txt", operador_pediu: true };
+      });
+      expect(resultado(chamada).isError).toBe(true);
+      expect(textoDe(chamada)).toMatch(/não é mídia/);
+    }, 60_000);
+
+    it(`editar_perfil recusa ${rotulo} como foto`, async () => {
+      const { chamada } = await subirServidor(env, "editar_perfil", async (dir) => {
+        await comTokens(dir);
+        return { foto: caminho(dir) };
+      });
+      expect(resultado(chamada).isError).toBe(true);
+      expect(textoDe(chamada)).toMatch(/não é mídia/);
+    }, 60_000);
+  }
+
+  it("editar_perfil aceita mídia de chat dentro do DATA_DIR (segue para o coletor)", async () => {
+    const { chamada } = await subirServidor(env, "editar_perfil", async (dir) => {
+      await mkdir(join(dir, "grupo-a", "image"), { recursive: true });
+      const foto = join(dir, "grupo-a", "image", "foto.jpg");
+      await writeFile(foto, Buffer.from("jpg-sintetico"));
+      return { foto };
+    });
+    // Sem coletor ouvindo o envio falha, mas a validação deixou passar.
+    expect(textoDe(chamada)).not.toMatch(/não é mídia/);
+  }, 60_000);
+
+  it("ler_documento (regressão) recusa caminho fora do DATA_DIR", async () => {
+    for (const mediaPath of ["/etc/passwd", "../../../etc/passwd"]) {
+      const { chamada } = await subirServidor(env, "ler_documento", () => ({ grupo: "grupo-a", mediaPath }));
+      expect(resultado(chamada).isError, mediaPath).toBe(true);
+      expect(textoDe(chamada), mediaPath).toMatch(/fora de DATA_DIR/);
+    }
   }, 60_000);
 });

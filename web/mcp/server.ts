@@ -18,7 +18,6 @@
 import "./env";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -42,8 +41,7 @@ import { itensRelevantesPara, REGRA_PRECOS_IA, textoPrecoItem } from "../lib/cat
 import { cloudEnabled, mcpRemote } from "../lib/cloud";
 import { resolverConversa } from "../lib/equipe/resolver";
 import { notaModoLocal } from "../lib/modo-local";
-import { DATA_DIR, safeDataPath, bloquearDotfile } from "../lib/paths";
-import { ehCaminhoAbsoluto } from "../lib/caminho-midia";
+import { DATA_DIR } from "../lib/paths";
 import { marcarRajadas } from "../lib/rajada";
 import { alvoDaReacao, pastaDoChat } from "../lib/reagir-alvo";
 import { canonicalSlug, matchGrupo, slugDoChat } from "../lib/resolve-grupo";
@@ -100,6 +98,7 @@ import {
   dsAgendaEstado,
   dsAgendaEventos,
   caminhoEnvioMidia,
+  caminhoFotoPerfil,
   dsLinhas,
   dsContactsDaLinha,
   resolverChaveDoGrupo } from "../lib/data-source";
@@ -1691,11 +1690,12 @@ registrarTool(
     description:
       "Envia um arquivo para um grupo no WhatsApp: imagem com legenda, documento/PDF, áudio (nota de voz) ou vídeo. " +
       "REGRA: só chame DEPOIS de confirmar com o usuário o destinatário e o arquivo. Se houver legenda (caption), o texto deve passar pela skill de voz do operador e ser confirmado, igual ao 'responder'. " +
-      "O 'path' pode ser absoluto (arquivo novo no disco) OU o mediaPath de uma mensagem já recebida (campo 'midia') para reenviar.",
+      "O 'path' é o mediaPath de uma mensagem já recebida (campo 'midia') OU o caminho absoluto de um arquivo dentro de uma pasta de mídia de chat no DATA_DIR " +
+      "(<slug>/image|video|audio|document|sticker|gif/<arquivo>); qualquer outro caminho é recusado.",
     inputSchema: {
       grupo: z.string().describe("nome exato do grupo OU o jid"),
       kind: z.enum(["image", "document", "audio", "video"]).describe("tipo do arquivo"),
-      path: z.string().describe("caminho absoluto do arquivo OU mediaPath relativo (de uma mensagem recebida)"),
+      path: z.string().describe("mediaPath relativo (de uma mensagem recebida) OU caminho absoluto de mídia de chat dentro do DATA_DIR"),
       caption: z.string().optional().describe("legenda (ignorada em audio); escreva na voz do operador, é revisada como o responder"),
       fileName: z.string().optional().describe("obrigatório para document — nome exibido"),
       mimetype: z.string().optional().describe("opcional (document); inferido pela extensão se ausente"),
@@ -1704,6 +1704,10 @@ registrarTool(
   },
   async ({ grupo, kind, path, caption, fileName, mimetype, operador_pediu }, extra) => {
     try {
+      // Só mídia de chat (allowlist de caminho-midia) antes de qualquer leitura:
+      // /etc/passwd, api-tokens.json, `..` e dotfile nunca chegam ao upload.
+      // Remoto: absoluto só se o arquivo existe aqui (sobe os bytes); senão o relativo.
+      const abs = caminhoEnvioMidia(path);
       const { ctx, modo, trava, slug, linha } = await contextoDoChat(grupo);
       const travado = recusaAutonoma(modo, trava, "enviado", operador_pediu === true);
       if (travado) return travado;
@@ -1714,13 +1718,6 @@ registrarTool(
       const destinoMidia = await resolveDestino(grupo);
       const { jid, label } = destinoMidia;
       if (!jid) return fail(`destino não encontrado: ${grupo}`);
-      // path absoluto = arquivo no disco; relativo = mediaPath dentro de DATA_DIR.
-// Absoluto = arquivo novo no disco: passa, mas dotfile/dot-dir continua recusado
-      // (segredo de config não é mídia). Relativo (mediaPath) que não existe aqui (mídia
-      // recebida, ainda só na nuvem) segue como veio: a nuvem resolve no DATA_DIR dela.
-      const abs = ehCaminhoAbsoluto(path)
-        ? bloquearDotfile(path)
-        : caminhoEnvioMidia(path, (rel) => safeDataPath(rel), existsSync);
       if (kind === "document" && !fileName) return fail("fileName é obrigatório para document");
       // F2: slug/linha do destino viajam junto — sem eles a mídia saía pela principal.
       await dsSendMedia(
@@ -1991,7 +1988,7 @@ registrarTool(
       foto: z
         .string()
         .optional()
-        .describe("caminho absoluto de uma imagem OU mediaPath relativo (de uma mensagem recebida)"),
+        .describe("mediaPath relativo (de uma mensagem recebida) OU caminho absoluto de mídia de chat dentro do DATA_DIR"),
       linha: z
         .string()
         .optional()
@@ -2004,7 +2001,8 @@ registrarTool(
     }
     const aplicado: string[] = [];
     try {
-      const picturePath = foto ? (ehCaminhoAbsoluto(foto) ? foto : safeDataPath(foto)) : undefined;
+      // Mesma allowlist do responder_midia; remoto manda o relativo, nunca o caminho do Mac.
+      const picturePath = foto ? caminhoFotoPerfil(foto) : undefined;
       await dsEditarPerfil({
         name: nome,
         status: recado,

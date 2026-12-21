@@ -67,3 +67,55 @@ describe('resolveOutboundMedia — materializa bytes ou reusa path', () => {
     expect(existsSync(abs)).toBe(true);
   });
 });
+
+describe('midiaDeChatRelativa — allowlist de mídia para caminhos vindos do MCP', () => {
+  async function comDataDir(): Promise<string> {
+    const dataDir = await mkdtemp(join(tmpdir(), 'wac-data-'));
+    vi.stubEnv('WAC_DATA_DIR', dataDir);
+    return dataDir;
+  }
+
+  it('recusa caminhos absolutos fora do DATA_DIR (/etc/passwd, /proc/self/environ)', async () => {
+    await comDataDir();
+    const { midiaDeChatRelativa } = await import('./outbound-media');
+    expect(() => midiaDeChatRelativa('/etc/passwd')).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('/proc/self/environ')).toThrow(/não é mídia/);
+  });
+
+  it('recusa DATA_DIR/api-tokens.json (não é dotfile, mas não é mídia)', async () => {
+    const dataDir = await comDataDir();
+    await writeFile(join(dataDir, 'api-tokens.json'), '[]');
+    const { midiaDeChatRelativa } = await import('./outbound-media');
+    expect(() => midiaDeChatRelativa(join(dataDir, 'api-tokens.json'))).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('api-tokens.json')).toThrow(/não é mídia/);
+  });
+
+  it('recusa traversal com .. (absoluto e relativo) e dotfiles', async () => {
+    const dataDir = await comDataDir();
+    const { midiaDeChatRelativa } = await import('./outbound-media');
+    expect(() => midiaDeChatRelativa(`${dataDir}/grupo-a/image/../../api-tokens.json`)).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa(`${dataDir}/../etc/passwd`)).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('grupo-a/image/../../../etc/passwd')).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('../fora/image/x.jpg')).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa(join(dataDir, '.ia', 'image', 'x.jpg'))).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('grupo-a/image/.segredo')).toThrow(/não é mídia/);
+    expect(() => midiaDeChatRelativa('grupo-a/messages.jsonl')).toThrow(/não é mídia/);
+  });
+
+  it('aceita mídia de chat dentro do DATA_DIR (absoluta ou relativa) e devolve o relativo', async () => {
+    const dataDir = await comDataDir();
+    const { midiaDeChatRelativa } = await import('./outbound-media');
+    expect(midiaDeChatRelativa(join(dataDir, 'grupo-a', 'image', 'foto.jpg'))).toBe('grupo-a/image/foto.jpg');
+    expect(midiaDeChatRelativa('grupo-a/document/contrato.pdf')).toBe('grupo-a/document/contrato.pdf');
+    expect(midiaDeChatRelativa(join(dataDir, 'grupo-a', 'avatar.jpg'))).toBe('grupo-a/avatar.jpg');
+  });
+
+  it('resolveOutboundMedia recusa traversal absoluto que cai em api-tokens.json', async () => {
+    const dataDir = await comDataDir();
+    await writeFile(join(dataDir, 'api-tokens.json'), '[]');
+    const { resolveOutboundMedia } = await import('./outbound-media');
+    await expect(
+      resolveOutboundMedia({ path: `${dataDir}/grupo-a/image/../../api-tokens.json` }),
+    ).rejects.toThrow(/não é mídia/);
+  });
+});
