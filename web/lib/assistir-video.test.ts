@@ -134,14 +134,45 @@ describe('assistirVideo', () => {
     await writeFile(baixado, Buffer.from('REEL'));
     const fetchFn = vi.fn().mockResolvedValue(respostaOk());
     const baixar = vi.fn().mockResolvedValue(baixado);
+    const conferirLink = vi.fn(async (u: string) => u);
     const r = await assistirVideo({
       url: 'https://www.instagram.com/reel/C1abc/',
       fetchFn,
       baixar,
+      conferirLink,
       medirDuracao: async () => 30,
     });
+    expect(conferirLink).toHaveBeenCalledWith('https://www.instagram.com/reel/C1abc/');
     expect(baixar).toHaveBeenCalledWith('https://www.instagram.com/reel/C1abc/', expect.any(String));
     expect(r.fonte).toBe('link');
+  });
+
+  it('link local, de metadata, file:// ou de host fora da lista é recusado antes do yt-dlp', async () => {
+    escolhido();
+    for (const url of [
+      'http://127.0.0.1:4310/status',
+      'http://169.254.169.254/latest/meta-data/',
+      'file:///etc/passwd',
+      'https://exemplo.com/video.mp4',
+    ]) {
+      const fetchFn = vi.fn();
+      const baixar = vi.fn();
+      await expect(assistirVideo({ url, fetchFn, baixar })).rejects.toThrow(/não é permitido|http/);
+      expect(baixar).not.toHaveBeenCalled();
+      expect(fetchFn).not.toHaveBeenCalled();
+    }
+  });
+
+  it('link cuja conferência falha (ex.: redirect para IP interno) não chega ao yt-dlp', async () => {
+    escolhido();
+    const baixar = vi.fn();
+    const conferirLink = vi.fn(async () => {
+      throw new Error('link de vídeo não é permitido: o redirect aponta para endereço interno');
+    });
+    await expect(
+      assistirVideo({ url: 'https://vm.tiktok.com/ZMabc/', fetchFn: vi.fn(), baixar, conferirLink }),
+    ).rejects.toThrow(/não é permitido/);
+    expect(baixar).not.toHaveBeenCalled();
   });
 
   it('recusa vídeo acima da duração máxima, sem chamar a API', async () => {

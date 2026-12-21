@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { mensagemDe, pedirJson } from "@/app/components/pedirJson";
 import { Aviso, Badge, BotaoConfirmar, Button, Card, Field, Icone, Input, Select, Spinner } from "@/app/components/ui";
+import { mesmaOrigem } from "@/lib/ia/origem";
 import { Carregando, FalhaAoCarregar } from "./partes";
 import { ANCORA_CARD, type AoResumir } from "./secoes";
 
@@ -325,6 +326,14 @@ export function ModelosCard({ aoResumir }: { aoResumir: AoResumir }) {
     }
     if (!dados.temChave && !chaveTrim && validacao.url === urlSalva) {
       setErroChave("Informe a chave do 9router.");
+      return;
+    }
+    // Outro servidor: a chave salva não segue para ele (o servidor recusa com 409).
+    if (dados.temChave && !chaveTrim && !mesmaOrigem(validacao.url, urlSalva)) {
+      setTrocandoChave(true);
+      setErroChave(
+        "A URL aponta para outro servidor: informe a chave do 9router desse servidor para salvar (a chave salva não é enviada para outro endereço).",
+      );
       return;
     }
 
