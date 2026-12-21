@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type EstadoCodigos,
   MAX_ENVIOS,
+  MAX_CODIGOS_VIVOS,
   MAX_ENVIOS_DIA,
   MAX_FALHAS_DIA,
   MAX_TENTATIVAS,
@@ -36,10 +37,46 @@ describe('registrarCodigo', () => {
     // Passados os 10 minutos do primeiro envio, libera de novo.
     expect(registrarCodigo(estado, 'dono@x.com', '999999', T0 + 10 * MIN + 1, CHAVE).ok).toBe(true);
   });
-  it('código novo substitui o anterior', () => {
+  it('código novo não invalida o anterior: os dois entram', () => {
     const a = registrarCodigo({}, 'dono@x.com', '111111', T0, CHAVE).estado;
     const b = registrarCodigo(a, 'dono@x.com', '222222', T0 + MIN, CHAVE).estado;
-    expect(conferirCodigo(b, 'dono@x.com', '111111', T0 + MIN, CHAVE).ok).toBe(false);
+    expect(conferirCodigo(b, 'dono@x.com', '111111', T0 + 2 * MIN, CHAVE).ok).toBe(true);
+    expect(conferirCodigo(b, 'dono@x.com', '222222', T0 + 2 * MIN, CHAVE).ok).toBe(true);
+    expect(JSON.stringify(b)).not.toMatch(/111111|222222/);
+  });
+  it('entrar com um código gasta todos os pendentes', () => {
+    const a = registrarCodigo({}, 'dono@x.com', '111111', T0, CHAVE).estado;
+    const b = registrarCodigo(a, 'dono@x.com', '222222', T0 + MIN, CHAVE).estado;
+    const r = conferirCodigo(b, 'dono@x.com', '222222', T0 + 2 * MIN, CHAVE);
+    expect(r.ok).toBe(true);
+    expect(conferirCodigo(r.estado, 'dono@x.com', '111111', T0 + 2 * MIN, CHAVE)).toMatchObject({ ok: false, motivo: 'sem_codigo' });
+  });
+  it('cada código vence no próprio prazo: o anterior morre antes do novo', () => {
+    const a = registrarCodigo({}, 'dono@x.com', '111111', T0, CHAVE).estado;
+    const b = registrarCodigo(a, 'dono@x.com', '222222', T0 + 5 * MIN, CHAVE).estado;
+    const depois = T0 + VALIDADE_MS + 1;
+    expect(conferirCodigo(b, 'dono@x.com', '111111', depois, CHAVE)).toMatchObject({ ok: false, motivo: 'errado' });
+    expect(conferirCodigo(b, 'dono@x.com', '222222', depois, CHAVE).ok).toBe(true);
+    expect(conferirCodigo(b, 'dono@x.com', '222222', T0 + 5 * MIN + VALIDADE_MS + 1, CHAVE)).toMatchObject({ ok: false, motivo: 'vencido' });
+  });
+  it(`no máximo ${MAX_CODIGOS_VIVOS} códigos vivos ao mesmo tempo: o mais velho sai`, () => {
+    let estado: EstadoCodigos = {};
+    const codigos = ['100000', '200000', '300000', '400000'];
+    // Espaçados para caber na cota de envio e ainda dentro da validade de todos.
+    codigos.forEach((c, i) => {
+      const r = registrarCodigo(estado, 'dono@x.com', c, T0 + i * 3 * MIN + (i === 3 ? MIN : 0), CHAVE);
+      expect(r.ok).toBe(true);
+      estado = r.estado;
+    });
+    const agora = T0 + 9 * MIN + MIN;
+    expect(conferirCodigo(estado, 'dono@x.com', '100000', agora, CHAVE).ok).toBe(false);
+    for (const c of codigos.slice(1)) expect(conferirCodigo(estado, 'dono@x.com', c, agora, CHAVE).ok).toBe(true);
+  });
+  it('estado antigo do disco (um hash só) continua valendo', () => {
+    const a = registrarCodigo({}, 'dono@x.com', '111111', T0, CHAVE).estado;
+    const { anteriores: _ignorado, ...semAnteriores } = a['dono@x.com']! as unknown as Record<string, unknown>;
+    const lido = estadoDoArquivo({ 'dono@x.com': semAnteriores });
+    expect(conferirCodigo(lido, 'dono@x.com', '111111', T0 + MIN, CHAVE).ok).toBe(true);
   });
   it('limpa entradas velhas de outros e-mails', () => {
     const velho = registrarCodigo({}, 'velho@x.com', '111111', T0, CHAVE).estado;
