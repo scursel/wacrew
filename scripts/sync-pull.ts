@@ -3,11 +3,12 @@
 // Incremental: pula arquivos cujo mtime na nuvem não mudou desde a última sync.
 // Baixa em paralelo (o gargalo é latência por request via Tailscale, não banda).
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { cloudEnabled, cloudFetch, cloudUrl } from '../web/lib/cloud';
-import { mergeDedupLines, mergeMessagesById } from './lib/jsonl-merge';
+import { linhasFaltantes } from './lib/jsonl-merge';
+import { serializarArquivo } from '../src/storage/atomic';
 
 const DATA_DIR = resolve(process.env.WAC_DATA_DIR ?? join(process.cwd(), 'data'));
 const STATE_FILE = join(DATA_DIR, '.sync-state.json');
@@ -88,14 +89,19 @@ async function main(): Promise<void> {
     try {
       const remote = await fetchText(rel);
       const localPath = join(DATA_DIR, rel);
-      const local = await readOrEmpty(localPath);
-      const out = rel.endsWith('messages.jsonl')
-        ? mergeMessagesById(local, remote)
-        : mergeDedupLines(local, remote);
-      if (out && out !== local) {
-        await writeAtomic(localPath, out);
-        changed++;
-      }
+      // Item 42: nunca reescreve o arquivo inteiro (o coletor faz append durante o
+      // sync). Sob o lock por arquivo, lê o local e só ANEXA as linhas que faltam.
+      const anexou = await serializarArquivo(localPath, async () => {
+        const local = await readOrEmpty(localPath);
+        const faltantes = linhasFaltantes(local, remote, rel.endsWith('messages.jsonl'));
+        if (!faltantes) return false;
+        await mkdir(dirname(localPath), { recursive: true });
+        // Se o arquivo local não termina em newline, começa a linha nova.
+        const prefixo = local && !local.endsWith('\n') ? '\n' : '';
+        await appendFile(localPath, `${prefixo}${faltantes}`, 'utf8');
+        return true;
+      });
+      if (anexou) changed++;
       state[rel] = mtime; // só marca como sincronizado em caso de sucesso
     } catch (err) {
       failed++;

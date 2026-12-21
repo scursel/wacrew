@@ -43,6 +43,51 @@ import type { PresenceStore } from '../storage/presenceStore.js';
 import { dispararWebPushCollector } from './web-push.js';
 import { dispararWebhookCollector } from './webhooks.js';
 
+/** Ajustes de mídia (timeout/fila de retry). Expostos para testes. */
+export interface CollectorMediaOptions {
+  /** Teto do download de mídia/avatar (ms). Padrão 60 s / 30 s. */
+  midiaTimeoutMs?: number;
+  avatarTimeoutMs?: number;
+  /** Intervalo entre tentativas da mídia pendente (ms). */
+  midiaRetryMs?: number;
+  /** Tentativas totais antes de gravar o registro sem mídia. */
+  midiaMaxTentativas?: number;
+}
+
+/** Estado de uma mídia aguardando reenvio (download pendurado/falho). */
+interface MidiaPendente {
+  msg: InboundMessage;
+  slug: string;
+  fileName: string;
+  tentativas: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** Abrevia o await para o sinal abortar (timeout do download). */
+function abortarAoSinal(signal: AbortSignal): Promise<never> {
+  return new Promise((_, rej) => {
+    if (signal.aborted) rej(new Error('timeout de mídia'));
+    else signal.addEventListener('abort', () => rej(new Error('timeout de mídia')), { once: true });
+  });
+}
+
+async function lerStream(stream: Readable, signal: AbortSignal): Promise<Buffer> {
+  const parte = (err: unknown) => {
+    stream.destroy(err instanceof Error ? err : new Error(String(err)));
+  };
+  signal.addEventListener('abort', () => parte(new Error('timeout de mídia')), { once: true });
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+      if (signal.aborted) throw new Error('timeout de mídia');
+    }
+  } finally {
+    stream.destroy();
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Hooks opcionais: âncoras de grupo (mesmo sem watch) e aviso pós-gravação. */
 export interface CollectorHooks {
   ancoras?: AncorasGruposStore;
@@ -56,12 +101,14 @@ export interface CollectorHooks {
  */
 export class Collector {
   private hooks: CollectorHooks = {};
+  private readonly midiasPendentes = new Map<string, MidiaPendente>();
 
   constructor(
     private readonly store: MessageStore,
     private readonly groups: GroupConfig,
     private readonly presence: PresenceStore,
     private readonly dataDir?: string,
+    private readonly mediaOpts: CollectorMediaOptions = {},
   ) {}
 
   /** Liga sidecars/callbacks depois do composition root (evita ciclo de ctor). */
@@ -84,8 +131,33 @@ export class Collector {
     if (!msg.isDirect && !this.groups.isWatched(msg.groupJid)) return;
 
     const slug = msg.conversationSlug;
-    const mediaPath = msg.media ? await this.persistMedia(msg, slug) : null;
+    if (!msg.media) {
+      await this.gravarRegistro(msg, slug, null);
+      return;
+    }
+    const fileName = mediaFileName(
+      msg.timestamp,
+      msg.senderName,
+      msg.type,
+      msg.id,
+      msg.media.fileExtension,
+    );
+    const midia = await this.baixarESalvarMidia(msg, slug, fileName);
+    if (midia.ok) {
+      await this.gravarRegistro(msg, slug, midia.path);
+      return;
+    }
+    // Falha/timeout: não grava `mediaPath:null` permanente — enfileira para
+    // reenvio e só grava o registro quando a mídia resolver (ou esgotar).
+    this.enfileirarMidiaPendente(msg, slug, fileName);
+  }
 
+  /** Grava o registro da mensagem (com `mediaPath`) e dispara side effects. */
+  private async gravarRegistro(
+    msg: InboundMessage,
+    slug: string,
+    mediaPath: string | null,
+  ): Promise<void> {
     const record: MessageRecord = {
       id: msg.id,
       timestamp: msg.timestamp.toISOString(),
@@ -305,7 +377,9 @@ export class Collector {
     if (!url || !this.groups.isWatched(groupJid)) return;
     const slug = slugForGroup(groupJid, groupName);
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(this.mediaOpts.avatarTimeoutMs ?? 30_000),
+      });
       if (!res.ok || !res.body) return;
       const stream = Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]);
       await this.store.saveAvatar(slug, stream);
@@ -334,30 +408,77 @@ export class Collector {
     }
   }
 
-  /** Baixa e salva a mídia. Erros são logados sem derrubar o processo. */
-  private async persistMedia(msg: InboundMessage, slug: string): Promise<string | null> {
+  /** Baixa a mídia para memória FORA do lock do arquivo e só então grava. */
+  private async baixarESalvarMidia(
+    msg: InboundMessage,
+    slug: string,
+    fileName: string,
+  ): Promise<{ ok: true; path: string } | { ok: false }> {
     const media = msg.media;
-    if (!media) return null;
-
-    const fileName = mediaFileName(
-      msg.timestamp,
-      msg.senderName,
-      msg.type,
-      msg.id,
-      media.fileExtension,
-    );
-
+    if (!media) return { ok: true, path: '' };
     try {
       if (await this.store.hasMedia(slug, media.kind, fileName)) {
-        return `${slug}/${media.kind}/${fileName}`;
+        return { ok: true, path: `${slug}/${media.kind}/${fileName}` };
       }
-      const stream = await media.download();
-      const path = await this.store.saveMedia(slug, media.kind, fileName, stream);
+      const ms = this.mediaOpts.midiaTimeoutMs ?? 60_000;
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), ms);
+      timer.unref?.();
+      let buffer: Buffer;
+      try {
+        const stream = await Promise.race([media.download(), abortarAoSinal(ac.signal)]);
+        buffer = await Promise.race([lerStream(stream, ac.signal), abortarAoSinal(ac.signal)]);
+      } finally {
+        clearTimeout(timer);
+      }
+      // Escrita no store (sob lock) usa só o buffer já baixado — sem I/O de rede.
+      const path = await this.store.saveMedia(slug, media.kind, fileName, Readable.from(buffer));
       logger.info({ group: msg.groupName, file: fileName }, '⬇️  Mídia salva.');
-      return path;
+      return { ok: true, path };
     } catch (err) {
-      logger.error({ err, group: msg.groupName, id: msg.id }, 'Falha ao baixar mídia.');
-      return null;
+      logger.warn(
+        { err, group: msg.groupName, id: msg.id },
+        'Falha ao baixar mídia; reenviando depois.',
+      );
+      return { ok: false };
     }
+  }
+
+  private chaveMidia(slug: string, msg: InboundMessage): string {
+    return `${slug}\u0000${msg.id}`;
+  }
+
+  private enfileirarMidiaPendente(msg: InboundMessage, slug: string, fileName: string): void {
+    const chave = this.chaveMidia(slug, msg);
+    const existente = this.midiasPendentes.get(chave);
+    if (existente) clearTimeout(existente.timer);
+    const tentativas = existente ? existente.tentativas + 1 : 1;
+    const max = this.mediaOpts.midiaMaxTentativas ?? 5;
+    if (tentativas > max) {
+      this.midiasPendentes.delete(chave);
+      logger.error({ group: msg.groupName, id: msg.id }, 'Mídia pendente esgotou tentativas.');
+      void this.gravarRegistro(msg, slug, null);
+      return;
+    }
+    const retryMs = this.mediaOpts.midiaRetryMs ?? 30_000;
+    const timer = setTimeout(() => {
+      void this.retentarMidia(chave);
+    }, retryMs);
+    timer.unref?.();
+    this.midiasPendentes.set(chave, { msg, slug, fileName, tentativas, timer });
+  }
+
+  /** Tenta de novo uma mídia pendente; sucesso grava o registro com o caminho. */
+  async retentarMidia(chave: string): Promise<void> {
+    const pendente = this.midiasPendentes.get(chave);
+    if (!pendente) return;
+    this.midiasPendentes.delete(chave);
+    const midia = await this.baixarESalvarMidia(pendente.msg, pendente.slug, pendente.fileName);
+    if (midia.ok) {
+      await this.gravarRegistro(pendente.msg, pendente.slug, midia.path);
+      return;
+    }
+    this.midiasPendentes.set(chave, pendente);
+    this.enfileirarMidiaPendente(pendente.msg, pendente.slug, pendente.fileName);
   }
 }

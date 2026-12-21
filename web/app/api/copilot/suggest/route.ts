@@ -10,6 +10,7 @@ import { readGroupMessages } from "@/lib/data";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { resolveProvider, streamCopilot, temDestino } from "@/lib/llm";
+import { assinaturaSugestao } from "@/lib/sugestao-assinatura";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ interface CacheEntry {
 }
 
 // Cache de PROCESSO (sem disco): chave = slug:messageId. Zera no restart — aceitável.
-// `signature` = assinatura do contexto (ids das msgs até o alvo + tamanho da memória);
+// `signature` = hash do conteúdo do contexto (memória, resumos, ids até o alvo);
 // se mudar (editou memória / chegou contexto novo antes do alvo), invalida e regenera.
 // LRU + TTL: o cache não vira memory leak em painéis que abrem muitos chats.
 const CACHE_MAX = 128;
@@ -144,10 +145,12 @@ export async function POST(req: Request) {
 
   // Assinatura do contexto: o que invalida a sugestão se mudar.
   const cacheKey = `${slug}:${messageId}`;
-  const signature = `${groupMemory.length}:${sharedMemory.length}:${resumos.map((r) => r.em).join(",")}:${all
-    .slice(0, idx + 1)
-    .map((m) => m.id)
-    .join(",")}`;
+  const signature = assinaturaSugestao({
+    groupMemory,
+    sharedMemory,
+    resumos,
+    ids: all.slice(0, idx + 1).map((m) => m.id),
+  });
 
   const cached = cacheGet(cacheKey, signature);
   if (!refresh && cached) {

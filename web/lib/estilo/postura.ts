@@ -19,6 +19,7 @@ import type { Contacts } from "../contacts";
 import { numberFromJid, roleOf } from "../contacts";
 import type { MessageView } from "../data";
 import { AVISO_SEM_MODELO } from "../ia/aviso";
+import { AVISO_DADOS_NAO_CONFIAVEIS, blocoDados, limitarTexto } from "../ia/dados-prompt";
 import { resolverIA } from "../ia/provedor";
 import { semChave, textoDoDelta } from "../ia/texto";
 import type { Hit } from "./repeticao";
@@ -56,6 +57,9 @@ export interface OpcoesPostura {
 const BASE_OPENROUTER = "https://openrouter.ai/api/v1";
 export const MODELO_PADRAO = "google/gemini-3.8-flash";
 const N_HISTORICO = 60;
+/** Teto de caracteres do histórico/rascunho enviados ao modelo. */
+export const MAX_CHARS_HISTORICO = 12_000;
+export const MAX_CHARS_FALA = 1_000;
 const PESO = 4;
 
 const hora = (iso: string) =>
@@ -123,7 +127,10 @@ Responda SÓ JSON:
 Sem rascunho, use "risco" no lugar de "falhou".`;
 
 /** Quebra de linha no texto/nome do cliente não pode imitar cabeçalho de bloco ou outro remetente. */
-const umaLinha = (t: string) => t.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, " / ");
+const umaLinha = (t: string) =>
+  limitarTexto(t, MAX_CHARS_FALA)
+    .replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, " / ")
+    .replace(/<<</g, "‹‹‹");
 
 export function montarPedido(historico: LinhaHistorico[], baloes: string[] | undefined, modelo: string) {
   const conversa = historico
@@ -133,15 +140,17 @@ export function montarPedido(historico: LinhaHistorico[], baloes: string[] | und
       return `[${l.hora}] ${quem}: ${umaLinha(l.texto)}`;
     })
     .join("\n");
-  const rascunho = baloes?.length ? `\n\nRASCUNHO DA PRÓXIMA RESPOSTA (ainda não enviado):\n${baloes.join("\n")}` : "\n\nSEM RASCUNHO: avalie o risco da próxima resposta.";
+  const rascunho = baloes?.length
+    ? `\n\n${blocoDados("RASCUNHO DA PRÓXIMA RESPOSTA (ainda não enviado)", baloes.map((b) => limitarTexto(b, MAX_CHARS_FALA)).join("\n"), MAX_CHARS_HISTORICO)}`
+    : "\n\nSEM RASCUNHO: avalie o risco da próxima resposta.";
   return {
     model: modelo,
     temperature: 0,
     response_format: { type: "json_object" },
     provider: { sort: "latency" },
     messages: [
-      { role: "system", content: INSTRUCOES },
-      { role: "user", content: `HISTÓRICO (mais antigo primeiro):\n${conversa}${rascunho}` },
+      { role: "system", content: `${INSTRUCOES}\n\n${AVISO_DADOS_NAO_CONFIAVEIS}` },
+      { role: "user", content: `${blocoDados("HISTÓRICO (mais antigo primeiro)", conversa, MAX_CHARS_HISTORICO)}${rascunho}` },
     ],
   };
 }

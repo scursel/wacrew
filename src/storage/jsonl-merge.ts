@@ -42,3 +42,42 @@ export function mergeDedupLines(local: string, remote: string): string {
   }
   return out.length ? out.join('\n') + '\n' : '';
 }
+
+/**
+ * Linhas de `remote` que ainda não existem em `local`, prontas para append
+ * incremental (cada uma terminada em '\n'). Com `porId`, deduplica por `id`
+ * (messages.jsonl); senão, por linha inteira (sidecars imutáveis).
+ */
+export function linhasFaltantes(local: string, remote: string, porId: boolean): string {
+  if (porId) {
+    const vistos = new Set<string>();
+    for (const l of lines(local)) {
+      try {
+        const obj = JSON.parse(l) as { id?: string };
+        if (obj.id) vistos.add(obj.id);
+      } catch {
+        /* linha inválida local: ignora */
+      }
+    }
+    const out: string[] = [];
+    for (const l of lines(remote)) {
+      try {
+        const obj = JSON.parse(l) as { id?: string };
+        if (!obj.id || vistos.has(obj.id)) continue;
+        vistos.add(obj.id);
+        out.push(l);
+      } catch {
+        /* ignora inválida remota */
+      }
+    }
+    return out.length ? `${out.join('\n')}\n` : '';
+  }
+  const vistos = new Set(lines(local));
+  const out: string[] = [];
+  for (const l of lines(remote)) {
+    if (vistos.has(l)) continue;
+    vistos.add(l);
+    out.push(l);
+  }
+  return out.length ? `${out.join('\n')}\n` : '';
+}

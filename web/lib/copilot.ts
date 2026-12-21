@@ -8,6 +8,7 @@ import { fundirMensagens } from "./dm-irmaos";
 import { readGroupMemory } from "./memory";
 import { type EntradaResumo, juntarHistoricosResumos, lerResumos } from "./resumo-conversa";
 import { readTriage } from "./triage";
+import { blocoDados, limitarTexto } from "./ia/dados-prompt";
 
 // Este módulo é MODEL-AGNOSTIC de propósito: monta contexto + prompt num shape neutro
 // (NeutralPrompt). A escolha de provedor (OpenRouter/Anthropic/local) e o streaming
@@ -34,6 +35,8 @@ export const MAX_CHARS_MEMORIA = 4000;
  */
 export const MAX_CHAT_MENSAGENS = 20;
 export const MAX_CHARS_CHAT = MAX_CHARS_MEMORIA;
+/** Teto do contexto bruto (mensagens compactadas) enviado ao modelo. */
+export const MAX_CHARS_HISTORICO = 24_000;
 
 /** Valida e corta o chat livre vindo do cliente: só `user`/`assistant` com texto, últimas N, cada uma no teto. */
 export function limitarChat(entrada: unknown): ChatMessage[] {
@@ -45,7 +48,7 @@ export function limitarChat(entrada: unknown): ChatMessage[] {
       ((m as ChatMessage).role === "user" || (m as ChatMessage).role === "assistant") &&
       typeof (m as ChatMessage).content === "string",
   );
-  return validas.slice(-MAX_CHAT_MENSAGENS).map((m) => ({ role: m.role, content: m.content.slice(0, MAX_CHARS_CHAT) }));
+  return validas.slice(-MAX_CHAT_MENSAGENS).map((m) => ({ role: m.role, content: limitarTexto(m.content, MAX_CHARS_CHAT) }));
 }
 
 export type CopilotAction = "resumir" | "rascunhar" | "sugerir" | "followup";
@@ -221,36 +224,43 @@ export function buildPrompt({
   const compartilhada = sharedMemory.trim().slice(0, MAX_CHARS_MEMORIA);
   const curada = groupMemory.trim().slice(0, MAX_CHARS_MEMORIA);
   const sharedBlock = compartilhada
-    ? `MEMÓRIA DO PROJETO (Claude Code — compartilhada entre grupos):\n${compartilhada}`
+    ? blocoDados("MEMÓRIA DO PROJETO (Claude Code — compartilhada entre grupos)", compartilhada, MAX_CHARS_MEMORIA)
     : "MEMÓRIA DO PROJETO (Claude Code): (vazia)";
   const groupBlock = curada
-    ? `MEMÓRIA DESTE CLIENTE (fatos curados deste grupo):\n${curada}`
+    ? blocoDados("MEMÓRIA DESTE CLIENTE (fatos curados deste grupo)", curada, MAX_CHARS_MEMORIA)
     : "MEMÓRIA DESTE CLIENTE: (vazia — nenhum fato curado ainda)";
 
   const system: PromptBlock[] = [
     { text: SYSTEM_BASE },
     { text: sharedBlock },
     { text: groupBlock, cache: true },
-    ...(catalogo.trim() ? [{ text: catalogo.trim().slice(0, MAX_CHARS_MEMORIA) } satisfies PromptBlock] : []),
+    ...(catalogo.trim()
+      ? [{ text: blocoDados("CATÁLOGO RELEVANTE", catalogo.trim(), MAX_CHARS_MEMORIA) } satisfies PromptBlock]
+      : []),
   ];
 
   // Resumos anteriores em ordem cronológica (mais antigo -> mais recente) como referência de longo prazo.
   const blocoResumos =
     resumos.length > 0
-      ? `HISTÓRICO DE RESUMOS ANTERIORES DESTA CONVERSA (referência cronológica de atendimentos passados; se houver conflito com as mensagens recentes abaixo, as mensagens recentes SEMPRE prevalecem):\n` +
-        [...resumos]
-          .sort((a, b) => a.em.localeCompare(b.em))
-          .map((r) => `- [${dataResumoBrt(r.em)}] ${r.texto.replace(/\s+/g, " ").trim().slice(0, MAX_CHARS_CAMPO)}`)
-          .join("\n") +
-        "\n\n"
+      ? blocoDados(
+          "HISTÓRICO DE RESUMOS ANTERIORES DESTA CONVERSA (referência cronológica de atendimentos passados; se houver conflito com as mensagens recentes abaixo, as mensagens recentes SEMPRE prevalecem)",
+          [...resumos]
+            .sort((a, b) => a.em.localeCompare(b.em))
+            .map((r) => `- [${dataResumoBrt(r.em)}] ${r.texto.replace(/\s+/g, " ").trim().slice(0, MAX_CHARS_CAMPO)}`)
+            .join("\n"),
+          MAX_CHARS_MEMORIA,
+        ) + "\n\n"
       : "";
 
   // JSON compacto (sem pretty-print) + teto por campo: menos tokens e sem estourar janela.
   const compactadas = messages.slice(-COPILOT_CONTEXT_LIMIT).map(cortarCampos);
   const contexto =
     blocoResumos +
-    `CONTEXTO DO GRUPO — últimas ${compactadas.length} mensagens (mais recentes por último):\n` +
-    JSON.stringify(compactadas);
+    blocoDados(
+      `CONTEXTO DO GRUPO — últimas ${compactadas.length} mensagens (mais recentes por último)`,
+      JSON.stringify(compactadas),
+      MAX_CHARS_HISTORICO,
+    );
 
   const out: ChatMessage[] = [{ role: "user", content: contexto }];
   for (const m of limitarChat(chat)) out.push(m);

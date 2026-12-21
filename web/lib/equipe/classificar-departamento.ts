@@ -7,6 +7,7 @@ import { historicoDaConversa, type LinhaHistorico, MODELO_PADRAO } from '../esti
 import type { MessageView } from '../data';
 import { type DestinoIA, resolverIA } from '../ia/provedor';
 import { AVISO_SEM_MODELO } from '../ia/aviso';
+import { AVISO_DADOS_NAO_CONFIAVEIS, AVISO_DADOS_SEM_RESUMO, blocoDados, limitarTexto } from '../ia/dados-prompt';
 import { textoDoDelta } from '../ia/texto';
 import { INSTRUCAO_RESUMO, limparResumo, type ResumoConversa, salvarResumo } from '../resumo-conversa';
 import { type Atribuicao, lerAtribuicoes, registrar } from './atribuicoes';
@@ -25,6 +26,9 @@ const BASE_OPENROUTER = 'https://openrouter.ai/api/v1';
 const N_HISTORICO = 30;
 const MAX_PARALELO = 3;
 const TIMEOUT_MS = 20_000;
+/** Teto de caracteres do histórico enviado ao modelo (cada bloco) e de cada fala. */
+export const MAX_CHARS_HISTORICO = 12_000;
+export const MAX_CHARS_FALA = 1_000;
 /** Teto de chamadas de IA por rodada: protege o 9router de rajadas em caixas lotadas. */
 export const MAX_POR_RODADA = 10;
 /** Depois de um erro de conta/limite/servidor, NÃO tenta mais nenhuma conversa por este tempo. */
@@ -92,7 +96,7 @@ function maxIso(...vals: Array<string | undefined>): string | undefined {
 }
 
 /** Uma mensagem por linha: quebra de linha do texto não pode imitar um cabeçalho de bloco nem outro remetente. */
-const umaLinha = (t: string) => t.replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' / ');
+const umaLinha = (t: string) => limitarTexto(t, MAX_CHARS_FALA).replace(/\s*[\r\n\u0085\u2028\u2029]+\s*/g, ' / ').replace(/<<</g, '‹‹‹');
 const formatarLinha = (l: LinhaHistorico) =>
   `[${l.hora}] ${l.quem === 'eu' ? 'EU' : l.quem === 'cliente' ? `CLIENTE (${umaLinha(l.nome)})` : `EQUIPE (${umaLinha(l.nome)})`}: ${umaLinha(l.texto)}`;
 
@@ -125,8 +129,8 @@ export function montarPedidoDepartamento(historico: LinhaHistorico[], deps: Depa
   const { anterior, atual } = separarPedidoAtual(historico);
   const blocos = [
     `DEPARTAMENTOS:\n${lista}`,
-    anterior.length ? `CONTEXTO ANTERIOR (só contexto, mais antiga primeiro):\n${anterior.map(formatarLinha).join('\n')}` : '',
-    `PEDIDO ATUAL (classifique por aqui, mais antiga primeiro):\n${atual.map(formatarLinha).join('\n')}`,
+    anterior.length ? blocoDados('CONTEXTO ANTERIOR (só contexto, mais antiga primeiro)', anterior.map(formatarLinha).join('\n'), MAX_CHARS_HISTORICO) : '',
+    blocoDados('PEDIDO ATUAL (classifique por aqui, mais antiga primeiro)', atual.map(formatarLinha).join('\n'), MAX_CHARS_HISTORICO),
   ];
   return {
     model: modelo,
@@ -134,7 +138,7 @@ export function montarPedidoDepartamento(historico: LinhaHistorico[], deps: Depa
     response_format: { type: 'json_object' },
     provider: { sort: 'latency' },
     messages: [
-      { role: 'system', content: INSTRUCOES },
+      { role: 'system', content: `${INSTRUCOES}\n\n${AVISO_DADOS_SEM_RESUMO}` },
       { role: 'user', content: blocos.filter(Boolean).join('\n\n') },
     ],
   };
@@ -321,8 +325,8 @@ async function resumirAgora(slug: string): Promise<ResumoConversa> {
       temperature: 0,
       response_format: { type: 'json_object' },
       messages: [
-        { role: 'system', content: INSTRUCOES_SO_RESUMO },
-        { role: 'user', content: `CONVERSA (mais antiga primeiro):\n${conversa}` },
+        { role: 'system', content: `${INSTRUCOES_SO_RESUMO}\n\n${AVISO_DADOS_NAO_CONFIAVEIS}` },
+        { role: 'user', content: blocoDados('CONVERSA (mais antiga primeiro)', conversa, MAX_CHARS_HISTORICO) },
       ],
     }),
     signal: AbortSignal.timeout(TIMEOUT_MS * 2),

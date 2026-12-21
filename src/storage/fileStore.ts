@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { access, appendFile, mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { access, appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
@@ -20,8 +20,6 @@ import type { MessageStore } from '../core/ports.js';
 import { logger } from '../logger.js';
 import { serializarArquivo } from './atomic.js';
 import { fundirConversa } from './fundir-conversa.js';
-
-const MAX_SEEN_IDS_PER_GROUP = 50_000;
 
 /**
  * receipts.jsonl cresce rápido em grupo grande: cada leitura de cada participante
@@ -101,18 +99,16 @@ export class FileStore implements MessageStore {
     const loading = (async () => {
       const seen = new Set<string>();
       try {
-        const raw = await readFile(join(this.groupDir(groupSlug), 'messages.jsonl'), 'utf8');
-        for (const line of raw.split('\n')) {
-          if (!line.trim()) continue;
+        const entrada = createInterface({
+          input: createReadStream(join(this.groupDir(groupSlug), 'messages.jsonl'), 'utf8'),
+          crlfDelay: Infinity,
+        });
+        for await (const line of entrada) {
+          const t = line.trim();
+          if (!t) continue;
           try {
-            const parsed = JSON.parse(line) as { id?: unknown };
-            if (typeof parsed.id === 'string' && parsed.id) {
-              seen.add(parsed.id);
-              if (seen.size > MAX_SEEN_IDS_PER_GROUP) {
-                const oldest = seen.values().next().value;
-                if (oldest !== undefined) seen.delete(oldest);
-              }
-            }
+            const parsed = JSON.parse(t) as { id?: unknown };
+            if (typeof parsed.id === 'string' && parsed.id) seen.add(parsed.id);
           } catch {
             // linha corrompida — ignora
           }
@@ -186,13 +182,7 @@ export class FileStore implements MessageStore {
       const dir = this.groupDir(groupSlug);
       await mkdir(dir, { recursive: true });
       await appendFile(join(dir, 'messages.jsonl'), `${JSON.stringify(record)}\n`, 'utf8');
-      if (record.id) {
-        seen.add(record.id);
-        if (seen.size > MAX_SEEN_IDS_PER_GROUP) {
-          const oldest = seen.values().next().value;
-          if (oldest !== undefined) seen.delete(oldest);
-        }
-      }
+      if (record.id) seen.add(record.id);
       await appendFile(join(dir, 'log.md'), this.renderMarkdown(record), 'utf8');
       return true;
     });

@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { access, appendFile, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -31,6 +31,26 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true });
+});
+
+describe('FileStore dedup acima do teto antigo (50k)', () => {
+  it('não reaceita IDs antigos depois de reiniciar com > 50k linhas', async () => {
+    const dir = join(dataDir, 'grande');
+    await mkdir(dir, { recursive: true });
+    const linhas: string[] = [];
+    for (let i = 0; i < 50_005; i += 1) {
+      linhas.push(JSON.stringify(makeRecord(`id-${i}`)));
+    }
+    await appendFile(join(dir, 'messages.jsonl'), `${linhas.join('\n')}\n`, 'utf8');
+
+    const store = new FileStore(dataDir);
+    await expect(store.saveRecord('grande', makeRecord('id-0', 'antigo'))).resolves.toBe(false);
+    await expect(store.saveRecord('grande', makeRecord('id-100', 'antigo'))).resolves.toBe(false);
+    await expect(store.saveRecord('grande', makeRecord('id-50000', 'recente'))).resolves.toBe(
+      false,
+    );
+    await expect(store.saveRecord('grande', makeRecord('id-novo', 'novo'))).resolves.toBe(true);
+  }, 30_000);
 });
 
 describe('FileStore dedup na escrita', () => {

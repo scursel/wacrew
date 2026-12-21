@@ -17,7 +17,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { unlink } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -64,6 +64,7 @@ import { RecusaEnvio } from '../humano/fila-core.js';
 import type { Passo } from '../humano/plano.js';
 import { dormir as dormirAbortavel } from '../humano/tempo.js';
 import { baileysLogger, logger } from '../logger.js';
+import { writeJsonAtomicNode } from '../storage/atomic.js';
 import { ChatStateStore } from '../storage/chatStateStore.js';
 import { ContactStore } from '../storage/contactStore.js';
 import { PollStore } from '../storage/pollStore.js';
@@ -221,6 +222,12 @@ export class BaileysGateway implements WhatsAppGateway {
   private readonly lastIncomingKey = new Map<string, WAMessageKey>();
   /** Últimas mensagens RECEBIDAS por chat (WAMessage cru) — para citar (`quoted`) no envio. */
   private readonly recebidasRecentes = new Map<string, WAMessage[]>();
+  /** Envios que saíram mas ficaram sem socket para ecoar — reconciliados ao reconectar. */
+  private readonly enviosPendentes = new Map<
+    string,
+    { jid: string; sent: WAMessage; meta?: MetaEnvio }
+  >();
+  private readonly enviosPendentesPath: string;
   /** Conteúdo das últimas mensagens ENVIADAS, por id — responde o `getMessage` do Baileys. */
   private readonly enviadasRecentes = new Map<string, NonNullable<WAMessage['message']>>();
   /** Intervalo de renovação do "digitando…" (o WhatsApp expira o indicador em ~10 s). */
@@ -246,6 +253,7 @@ export class BaileysGateway implements WhatsAppGateway {
     this.contacts = new ContactStore(dataDir);
     this.polls = new PollStore(dataDir);
     this.chatStates = new ChatStateStore(dataDir);
+    this.enviosPendentesPath = join(dataDir, '.envios-pendentes.json');
     this.groupsReady = new Promise<void>((resolve) => {
       this.markGroupsReady = resolve;
     });
@@ -328,6 +336,7 @@ export class BaileysGateway implements WhatsAppGateway {
     await this.contacts.load();
     // Recupera enquetes conhecidas (secret) — votos antigos ainda decifram.
     await this.polls.load();
+    await this.carregarEnviosPendentes();
     await this.connect();
   }
 
@@ -772,7 +781,76 @@ export class BaileysGateway implements WhatsAppGateway {
 
   private echoSent(jid: string, sent: WAMessage | undefined, meta?: MetaEnvio): void {
     this.lembrarEnviada(sent);
-    if (!sent || !this.sock) return;
+    if (!sent) return;
+    if (!this.sock) {
+      // A mensagem já saiu no WhatsApp; sem socket não há eco. Persiste e
+      // reconcilia quando a conexão abrir, para não sumir do painel/jsonl.
+      this.persistirEnvioPendente(jid, sent, meta);
+      return;
+    }
+    this.emitirEco(jid, sent, meta);
+  }
+
+  private async persistirEnvioPendente(
+    jid: string,
+    sent: WAMessage,
+    meta?: MetaEnvio,
+  ): Promise<void> {
+    const id = sent.key?.id;
+    if (id) this.enviosPendentes.set(id, { jid, sent, meta });
+    try {
+      await this.gravarEnviosPendentes();
+    } catch (err) {
+      logger.warn({ err }, 'Falha ao persistir envio pendente de eco.');
+    }
+  }
+
+  private async gravarEnviosPendentes(): Promise<void> {
+    await writeJsonAtomicNode(this.enviosPendentesPath, [...this.enviosPendentes.values()]);
+  }
+
+  private async carregarEnviosPendentes(): Promise<void> {
+    try {
+      const raw = await readFile(this.enviosPendentesPath, 'utf8');
+      const lista = JSON.parse(raw) as Array<{ jid: string; sent: WAMessage; meta?: MetaEnvio }>;
+      if (!Array.isArray(lista)) return;
+      for (const item of lista) {
+        if (item?.sent?.key?.id && item.jid) this.enviosPendentes.set(item.sent.key.id, item);
+      }
+    } catch {
+      // sem arquivo ou corrompido — nada a reconciliar
+    }
+  }
+
+  /** Reconcilia envios sem eco assim que o socket fica disponível. */
+  private async reconciliarEnviosPendentes(): Promise<void> {
+    if (!this.sock || this.enviosPendentes.size === 0) return;
+    const pendentes = [...this.enviosPendentes.values()];
+    this.enviosPendentes.clear();
+    for (const { jid, sent, meta } of pendentes) {
+      const sock = this.sock;
+      if (!sock) {
+        if (sent.key?.id) this.enviosPendentes.set(sent.key.id, { jid, sent, meta });
+        continue;
+      }
+      try {
+        this.emitirEco(jid, sent, meta);
+      } catch (err) {
+        logger.warn({ err, id: sent.key?.id }, 'Falha ao reconciliar eco pendente.');
+      }
+    }
+    try {
+      await this.gravarEnviosPendentes();
+    } catch (err) {
+      logger.warn({ err }, 'Falha ao regravar envios pendentes.');
+    }
+  }
+
+  private emitirEco(jid: string, sent: WAMessage, meta?: MetaEnvio): void {
+    if (!this.sock) {
+      this.persistirEnvioPendente(jid, sent, meta);
+      return;
+    }
     const groupName = this.groups.get(jid) ?? jid;
     const mapped = mapMessage(sent, this.sock, groupName);
     // Só aqui se sabe que o envio foi deste processo — marca antes do dedup/emissão.
@@ -791,8 +869,9 @@ export class BaileysGateway implements WhatsAppGateway {
    * dedup na escrita, então não re-emitir é o que evita linhas duplicadas.
    */
   private emitMessageDeduped(msg: InboundMessage): void {
-    if (this.seenIds.has(msg.id)) return;
-    this.seenIds.set(msg.id, true);
+    const chave = `${msg.groupJid}\u0000${msg.id}`;
+    if (this.seenIds.has(chave)) return;
+    this.seenIds.set(chave, true);
     if (this.seenIds.size > MAX_SEEN_IDS) {
       const oldest = this.seenIds.keys().next().value;
       if (oldest !== undefined) this.seenIds.delete(oldest);
@@ -1265,6 +1344,7 @@ export class BaileysGateway implements WhatsAppGateway {
       logger.info('✅ Conectado ao WhatsApp.');
       this.reconnectAttempts = 0; // conexão estável → zera o backoff
       void this.refreshGroups();
+      void this.reconciliarEnviosPendentes();
     }
     // `logged_out` distingue, para o painel e para vigias externos, a sessão
     // invalidada (exige re-pareamento) da queda transitória que reconecta só.

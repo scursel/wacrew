@@ -43,6 +43,7 @@ import { FilaEnvio } from './humano/fila.js';
 import { logger } from './logger.js';
 import { AncorasGruposStore } from './storage/ancorasGruposStore.js';
 import { FileStore } from './storage/fileStore.js';
+import { adquirirLockInstancia, arquivoLockInstancia } from './storage/lock-instancia.js';
 import { setGroupSlugOverrides } from './storage/paths.js';
 import { PresenceStore } from './storage/presenceStore.js';
 import { StatusStore } from './storage/statusStore.js';
@@ -56,6 +57,11 @@ async function main(): Promise<void> {
   // sem isto o boot quebra em loop com ENOENT.
   await mkdir(env.DATA_DIR, { recursive: true });
   await mkdir(env.AUTH_DIR, { recursive: true });
+
+  // Item 42: impede um segundo coletor manual (`node dist/index.js`) no mesmo
+  // DATA_DIR, sem conflitar com o lock do supervisor (arquivo próprio).
+  const liberarLock = adquirirLockInstancia(arquivoLockInstancia(env.DATA_DIR));
+  process.once('exit', liberarLock);
 
   const groupConfig = new GroupConfig(env.GROUPS_CONFIG);
   await groupConfig.load();
@@ -439,6 +445,7 @@ async function main(): Promise<void> {
     ancorasGrupos,
     status,
     rastreador,
+    liberarLock,
   });
 
   logger.info('🚀 Coletor iniciando...');
@@ -521,6 +528,7 @@ function registerShutdown(deps: {
   ancorasGrupos: AncorasGruposStore;
   status: StatusStore;
   rastreador: ReturnType<typeof criarRastreador>;
+  liberarLock?: () => void;
 }): void {
   const shutdown = criarShutdown({
     parar: [
@@ -540,7 +548,7 @@ function registerShutdown(deps: {
       () => deps.antiFlood.flush(),
       () => deps.ancorasGrupos.flush(),
       () => deps.status.flushPendente(),
-    ],
+    ].concat(deps.liberarLock ? [async () => deps.liberarLock?.()] : []),
     log: (info, err) => {
       if (err) logger.error({ err }, info);
       else logger.info(info);

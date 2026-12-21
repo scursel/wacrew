@@ -1,10 +1,32 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import { ensureLocalMedia } from './cloud-media';
 import { safeDataPath } from './paths';
 
 /** Acima disso truncamos para não estourar o contexto da IA. */
 const MAX_CHARS = 100_000;
+/** Teto de bytes do arquivo original lido em RAM (checado por stat ANTES de readFile). */
+export const MAX_BYTES_ARQUIVO = 20 * 1024 * 1024;
+/** Lê só o começo do texto puro: bytes suficientes para MAX_CHARS (UTF-8 usa até 4 bytes/caractere). */
+const MAX_BYTES_TEXTO = MAX_CHARS * 4;
+/** Acima disso o arquivo não é lido em RAM inteiro; recusa com motivo claro. */
+async function rejeitarSeGrande(absPath: string, maxBytes: number): Promise<void> {
+  const { size } = await stat(absPath);
+  if (size > maxBytes) {
+    throw new Error(`arquivo grande demais (${size} bytes, máximo ${maxBytes}) — não será lido em RAM`);
+  }
+}
+/** Lê no máximo `maxBytes` de um arquivo de texto, sem carregar o resto em RAM. */
+async function lerTextoLimitado(absPath: string, maxBytes: number): Promise<string> {
+  const fh = await open(absPath, 'r');
+  try {
+    const buf = Buffer.alloc(maxBytes);
+    const { bytesRead } = await fh.read(buf, 0, maxBytes, 0);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } finally {
+    await fh.close();
+  }
+}
 
 /** Resultado da extração de texto de um documento. */
 export interface DocumentText {
@@ -39,6 +61,7 @@ function clamp(text: string): { text: string; truncated: boolean } {
 
 /** Extrai texto de um PDF via unpdf (PDF.js serverless embutido, ESM). */
 async function extractPdf(absPath: string): Promise<DocumentText> {
+  await rejeitarSeGrande(absPath, MAX_BYTES_ARQUIVO);
   const { extractText, getDocumentProxy } = await import('unpdf');
   const buf = await readFile(absPath);
   const pdf = await getDocumentProxy(new Uint8Array(buf));
@@ -100,9 +123,10 @@ export async function extractDocumentText(relPath: string): Promise<DocumentText
   } else if (ext === '.docx') {
     result = await extractDocx(absPath);
   } else if (PLAIN_EXTS.has(ext)) {
-    const raw = await readFile(absPath, 'utf8');
+    // Texto puro: só os primeiros MAX_BYTES_TEXTO vão para a RAM; o resto não é lido.
+    const raw = await lerTextoLimitado(absPath, MAX_BYTES_TEXTO);
     const { text, truncated } = clamp(raw);
-    result = { text, truncated };
+    result = { text, truncated: truncated || (await stat(absPath)).size > MAX_BYTES_TEXTO };
   } else {
     throw new Error(`tipo não suportado: ${ext || '(sem extensão)'}`);
   }
