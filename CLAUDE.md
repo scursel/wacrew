@@ -302,12 +302,17 @@ Contratos de tool que já confundiram agentes (leia o retorno, não chute parâm
 
 ## Baileys: dependência, não fork (como ficar atualizado)
 
-O coletor **usa** o Baileys como lib npm (`baileys`, canal `7.0.0-rc*`), com um patch local em
+O coletor **usa** o Baileys como lib npm (`baileys`, versão exata `7.x`), com um patch local em
 `patches/` reaplicado pelo `patch-package` no `postinstall`. Não é fork: atualizar é bump de versão.
 Duas camadas mantêm o projeto em dia:
 - **Dependabot** (`.github/dependabot.yml`): só pro `baileys`, semanal, abre PR quando sai versão.
 - **Bump manual:** `npm install baileys@<versão>`; se o patch não bater, reaplique o hunk de
   `process-message.js` e regenere com `npx patch-package baileys` (apague o `.patch` antigo).
+  Use `npm install baileys@<versão> --save-exact --ignore-scripts` (o `.patch` antigo não bate e
+  derruba o postinstall). Se o `patch-package` falhar ao montar a instalação temporária (aconteceu
+  na 7.2.4), gere o `.patch` com `git diff --no-index` entre o `process-message.js` do `npm pack`
+  original e o editado, com caminhos `a/node_modules/baileys/...`, e confira com `rm -rf
+  node_modules/baileys && npm install`.
 
 ## Escritório 2D (`/escritorio`)
 
