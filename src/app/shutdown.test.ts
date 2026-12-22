@@ -199,3 +199,32 @@ it('shutdown ignora chamadas repetidas e não chama process.exit duas vezes', as
   expect(exit).toHaveBeenCalledTimes(1);
   expect(exit).toHaveBeenCalledWith(0);
 });
+
+it('fecharServidor e aguardarEmVoo que lançam sincronamente ainda executam o flush', async () => {
+  let flushRodou = false;
+  let exitCode: number | null = null;
+  const logs: string[] = [];
+  const shutdown = criarShutdown({
+    fecharServidor: () => {
+      throw new Error('close sync');
+    },
+    aguardarEmVoo: (() => {
+      throw new Error('voo sync');
+    }) as () => Promise<void>,
+    flush: [
+      async () => {
+        flushRodou = true;
+      },
+    ],
+    log: (info) => logs.push(info),
+    exit: (c) => {
+      exitCode = c;
+    },
+    timeoutMs: 500,
+  });
+  await shutdown('SIGTERM');
+  expect(exitCode).toBe(0);
+  expect(flushRodou).toBe(true);
+  expect(logs.some((l) => l.includes('fechar o servidor'))).toBe(true);
+  expect(logs.some((l) => l.includes('promessas em voo'))).toBe(true);
+});

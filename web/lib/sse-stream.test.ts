@@ -184,6 +184,22 @@ describe('abrirStreamEventos', () => {
     );
   });
 
+  it('emite event: media com slug quando media.jsonl recebe um overlay (incluirEventos=true)', async () => {
+    const { frames, h } = abrir({ slugs: ['a'], incluirEventos: true });
+    await h.drainAll();
+    await appendFile(
+      join(dir, 'a', 'media.jsonl'),
+      linha({ targetId: 'antiga', mediaPath: 'a/image/x.jpg' }),
+    );
+    await espera(() => frames.some((f) => f.startsWith('event: media')));
+    const frame = frames.find((f) => f.startsWith('event: media'))!;
+    expect(frame).not.toContain('id:');
+    const payload = JSON.parse(frame.split('\n')[1]!.slice(6)) as Record<string, unknown>;
+    expect(payload.slug).toBe('a');
+    expect(payload.targetId).toBe('antiga');
+    expect(payload.mediaPath).toBe('a/image/x.jpg');
+  });
+
   it('close() imediato antes de iniciar() concluir não emite frames após fechamento', async () => {
     await mkdir(join(dir, 'a'), { recursive: true });
     await writeFile(join(dir, 'a', 'messages.jsonl'), linha(evento({ id: '1' })));

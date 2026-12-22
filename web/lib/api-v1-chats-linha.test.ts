@@ -153,6 +153,20 @@ describe("GET/PATCH /chats/{slug} com chave composta e ?linha=", () => {
     expect(data.triage.resolvedAt).toBeNull();
   });
 
+  it("PATCH rejeita resolvedAt não-ISO (Date.parse aceitaria 'Dec 22 2026')", async () => {
+    const patch = await PATCH_CHAT(
+      req(`/chats/${SLUG}`, {
+        method: "PATCH",
+        body: JSON.stringify({ resolvedAt: "Dec 22 2026" }),
+      }),
+    );
+    expect(patch.status).toBe(400);
+    const soData = await PATCH_CHAT(
+      req(`/chats/${SLUG}`, { method: "PATCH", body: JSON.stringify({ resolvedAt: "2026-10-08" }) }),
+    );
+    expect(soData.status).toBe(200);
+  });
+
   it("PATCH com resolvedAt vazio reabre o chat (remove a resolução)", async () => {
     const marca = await PATCH_CHAT(
       req(`/chats/${SLUG}`, {

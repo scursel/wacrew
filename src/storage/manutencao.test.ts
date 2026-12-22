@@ -19,6 +19,7 @@ import {
   limparTemporariosOrfaos,
   linhasPermitidas,
   podarMidiaPorIdade,
+  podarSidecarJsonl,
   verificarDisco,
 } from './manutencao.js';
 
@@ -181,6 +182,122 @@ describe('retenção concorrente e mídia', () => {
     for (const f of nomesAntigos) await expect(stat(f)).rejects.toThrow();
     for (const f of [recente, sidecarJson, sidecarJsonl, avatar]) {
       await expect(stat(f)).resolves.toBeTruthy();
+    }
+  });
+});
+
+describe('retenção de sidecars e overlay de mídia', () => {
+  it('compacta media.jsonl removendo overlays cuja mídia foi podada e preservando a existente', async () => {
+    const groupDir = join(dir, 'grupo');
+    const antigo = new Date(Date.now() - 10 * 86_400_000);
+    await mkdir(join(groupDir, 'image'), { recursive: true });
+    const apagada = join(groupDir, 'image', 'apagada.jpg');
+    const preservada = join(groupDir, 'image', 'preservada.jpg');
+    await writeFile(apagada, 'x');
+    await utimes(apagada, antigo, antigo);
+    await writeFile(preservada, 'x');
+    const mediaJsonl = join(groupDir, 'media.jsonl');
+    await writeFile(
+      mediaJsonl,
+      [
+        JSON.stringify({ targetId: 'm1', mediaPath: 'grupo/image/apagada.jpg' }),
+        JSON.stringify({ targetId: 'm2', mediaPath: 'grupo/image/preservada.jpg' }),
+      ].join('\n') + '\n',
+    );
+
+    await podarMidiaPorIdade(groupDir, Date.now() - 5 * 86_400_000);
+
+    const linhas = (await readFile(mediaJsonl, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { targetId: string; mediaPath: string });
+    expect(linhas).toEqual([{ targetId: 'm2', mediaPath: 'grupo/image/preservada.jpg' }]);
+  });
+
+  it('compacta media.jsonl com last-wins por targetId', async () => {
+    const groupDir = join(dir, 'grupo');
+    await mkdir(join(groupDir, 'image'), { recursive: true });
+    await writeFile(join(groupDir, 'image', 'f.jpg'), 'x');
+    const mediaJsonl = join(groupDir, 'media.jsonl');
+    await writeFile(
+      mediaJsonl,
+      [
+        JSON.stringify({ targetId: 'm1', mediaPath: 'grupo/image/nao-existe.jpg' }),
+        JSON.stringify({ targetId: 'm1', mediaPath: 'grupo/image/f.jpg' }),
+      ].join('\n') + '\n',
+    );
+    await podarMidiaPorIdade(groupDir, Date.now() - 1000);
+    const linhas = (await readFile(mediaJsonl, 'utf8')).trim().split('\n');
+    expect(linhas).toHaveLength(1);
+    expect(JSON.parse(linhas[0]!)).toEqual({ targetId: 'm1', mediaPath: 'grupo/image/f.jpg' });
+  });
+
+  it('não falha quando media.jsonl não existe', async () => {
+    const groupDir = join(dir, 'grupo');
+    await mkdir(groupDir, { recursive: true });
+    const r = await podarMidiaPorIdade(groupDir, Date.now());
+    expect(r.removidos).toBe(0);
+  });
+
+  it('poda linhas antigas de sidecar por timestamp e preserva recentes e sem timestamp', async () => {
+    const path = join(dir, 'reactions.jsonl');
+    const corte = Date.parse('2026-12-01T00:00:00.000Z');
+    await writeFile(
+      path,
+      [
+        JSON.stringify({ targetId: 'a', timestamp: '2026-11-01T00:00:00.000Z' }),
+        JSON.stringify({ targetId: 'b', timestamp: '2026-12-10T00:00:00.000Z' }),
+        JSON.stringify({ targetId: 'c' }),
+        'corrompida',
+      ].join('\n') + '\n',
+    );
+    const r = await podarSidecarJsonl(path, corte);
+    expect(r.descartadas).toBe(1);
+    const linhas = (await readFile(path, 'utf8')).trim().split('\n');
+    expect(linhas).toHaveLength(3);
+    expect(linhas.some((l) => l.includes('"targetId":"a"'))).toBe(false);
+  });
+
+  it('poda sidecars no data dir sob lock usando timestamps variados', async () => {
+    const groupDir = join(dir, 'grupo');
+    await mkdir(groupDir, { recursive: true });
+    const corte = Date.parse('2026-12-01T00:00:00.000Z');
+    const velhoIso = '2026-11-01T00:00:00.000Z';
+    await writeFile(
+      join(groupDir, 'messages.jsonl'),
+      `${JSON.stringify({ id: 'nova', timestamp: '2026-12-10T00:00:00.000Z' })}\n`,
+    );
+    await writeFile(
+      join(groupDir, 'calls.jsonl'),
+      `${JSON.stringify({ callId: 'c1', timestamp: velhoIso })}\n`,
+    );
+    await writeFile(
+      join(groupDir, 'polls.jsonl'),
+      `${JSON.stringify({ id: 'p1', timestamp: velhoIso })}\n`,
+    );
+    await writeFile(
+      join(groupDir, 'receipts.jsonl'),
+      `${JSON.stringify({ targetId: 't1', timestamp: velhoIso })}\n`,
+    );
+    await writeFile(
+      join(groupDir, 'edits.jsonl'),
+      `${JSON.stringify({ targetId: 't1', timestamp: velhoIso })}\n`,
+    );
+    await writeFile(
+      join(groupDir, 'deletes.jsonl'),
+      `${JSON.stringify({ targetId: 't1', timestamp: velhoIso })}\n`,
+    );
+
+    await aplicarRetencaoNoDataDir(dir, corte);
+
+    for (const nome of [
+      'calls.jsonl',
+      'polls.jsonl',
+      'receipts.jsonl',
+      'edits.jsonl',
+      'deletes.jsonl',
+    ]) {
+      expect((await readFile(join(groupDir, nome), 'utf8')).trim()).toBe('');
     }
   });
 });

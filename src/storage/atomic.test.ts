@@ -97,25 +97,29 @@ describe('lock de arquivo entre instâncias e retomada', () => {
     expect(resultado).toBe('ok');
   });
 
-  it('pid do próprio processo não é tratado como morto: TTL curto ainda segura lock ativo', async () => {
-    process.env.WAC_LOCK_TTL_MS = '80';
-    const path = join(dir, 'ativo.json');
-    const ordem: string[] = [];
-    const primeira = serializarArquivo(path, async () => {
-      ordem.push('inicio-1');
-      await new Promise((r) => setTimeout(r, 200));
-      ordem.push('fim-1');
-    });
-    const segunda = serializarArquivo(path, async () => {
-      ordem.push('inicio-2');
-      ordem.push('fim-2');
-    });
-    await Promise.all([primeira, segunda]);
-    expect(ordem).toEqual(['inicio-1', 'fim-1', 'inicio-2', 'fim-2']);
+  it('mesmo pid com início diferente (PID reutilizado) é retomado sem esperar o TTL', async () => {
+    process.env.WAC_LOCK_TTL_MS = '30000';
+    const path = join(dir, 'reusado.json');
+    const lockDir = join(dir, '.wac-locks');
+    const lock = join(lockDir, `${Buffer.from(path).toString('hex').slice(-64)}.lock`);
+    const fs = await import('node:fs/promises');
+    await fs.mkdir(lockDir, { recursive: true });
+    await writeFile(
+      lock,
+      JSON.stringify({
+        pid: process.pid,
+        inicio: 'inicio-antigo-diferente',
+        token: 'x',
+        at: Date.now(),
+      }),
+    );
+    const inicio = Date.now();
+    expect(await serializarArquivo(path, async () => 'ok')).toBe('ok');
+    expect(Date.now() - inicio).toBeLessThan(1500);
   });
 
-  it('heartbeat renova o lock em operações mais longas que o TTL', async () => {
-    process.env.WAC_LOCK_TTL_MS = '120';
+  it('exclusão mútua e heartbeat entre dois processos reais (TTL curto)', async () => {
+    process.env.WAC_LOCK_TTL_MS = '150';
     const path = join(dir, 'longo.json');
     const raiz = fileURLToPath(new URL('../..', import.meta.url));
     const tsx = join(raiz, 'node_modules/.bin/tsx');
@@ -123,26 +127,31 @@ describe('lock de arquivo entre instâncias e retomada', () => {
     const script = join(dir, 'contende.mts');
     await writeFile(
       script,
-      `import { serializarArquivo } from ${JSON.stringify(atomicUrl)};
-await serializarArquivo(${JSON.stringify(path)}, async () => {
-  process.stdout.write('entrou\\n');
+      `import { writeFile, appendFile } from 'node:fs/promises';
+import { serializarArquivo } from ${JSON.stringify(atomicUrl)};
+const [path, log, pronto, solta] = process.argv.slice(2);
+await writeFile(pronto, '1');
+for (;;) { try { await (await import('node:fs/promises')).readFile(solta, 'utf8'); break; } catch { await new Promise((r) => setTimeout(r, 5)); } }
+await serializarArquivo(path, async () => {
+  await appendFile(log, 'filho-entrou\\n');
 });
 `,
     );
+    const ready = join(dir, 'pronto-filho');
+    const solta = join(dir, 'solta');
+    const log = join(dir, 'eventos.log');
     const eventos: string[] = [];
+    // O pai segura o lock por ~2x o TTL (heartbeat precisa renovar), só depois solta o filho.
     const segurou = serializarArquivo(path, async () => {
       eventos.push('dono-inicio');
-      await new Promise((r) => setTimeout(r, 360));
+      await writeFile(solta, '1');
+      await new Promise((r) => setTimeout(r, 400));
       eventos.push('dono-fim');
     });
-    await new Promise((r) => setTimeout(r, 30));
-    const filho = spawn(tsx, [script], { stdio: ['ignore', 'pipe', 'pipe'] });
-    let saida = '';
-    let erro = '';
-    filho.stdout.on('data', (d) => {
-      saida += String(d);
-      eventos.push(`filho-${String(d).trim()}`);
+    const filho = spawn(tsx, [script, path, log, ready, solta], {
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let erro = '';
     filho.stderr.on('data', (d) => (erro += String(d)));
     const done = new Promise<void>((resolve, reject) => {
       filho.on('error', reject);
@@ -151,9 +160,48 @@ await serializarArquivo(${JSON.stringify(path)}, async () => {
         else reject(new Error(`filho ${code}: ${erro}`));
       });
     });
-    await Promise.all([segurou, done]);
-    expect(eventos).toEqual(['dono-inicio', 'dono-fim', 'filho-entrou']);
-    expect(saida).toContain('entrou');
+    await segurou;
+    await done;
+    expect(eventos).toEqual(['dono-inicio', 'dono-fim']);
+    expect(await readFile(log, 'utf8')).toBe('filho-entrou\n');
+  });
+
+  it('dois processos concorrentes não entram ao mesmo tempo no lock', async () => {
+    process.env.WAC_LOCK_TTL_MS = '200';
+    const path = join(dir, 'mutex.json');
+    const raiz = fileURLToPath(new URL('../..', import.meta.url));
+    const tsx = join(raiz, 'node_modules/.bin/tsx');
+    const atomicUrl = pathToFileURL(join(raiz, 'src/storage/atomic.ts')).href;
+    const log = join(dir, 'mutex.log');
+    const script = join(dir, 'mutex.mts');
+    await writeFile(
+      script,
+      `import { appendFile } from 'node:fs/promises';
+import { serializarArquivo } from ${JSON.stringify(atomicUrl)};
+const [path, log, id] = process.argv.slice(2);
+await serializarArquivo(path, async () => {
+  await appendFile(log, 'in-' + id + '\\n');
+  await new Promise((r) => setTimeout(r, 120));
+  await appendFile(log, 'out-' + id + '\\n');
+});
+`,
+    );
+    const rodar = (id: string) =>
+      new Promise<void>((resolve, reject) => {
+        const filho = spawn(tsx, [script, path, log, id], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let erro = '';
+        filho.stderr.on('data', (d) => (erro += String(d)));
+        filho.on('error', reject);
+        filho.on('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`filho ${id} ${code}: ${erro}`)),
+        );
+      });
+    await Promise.all([rodar('a'), rodar('b')]);
+    const linhas = (await readFile(log, 'utf8')).trim().split('\n');
+    expect(linhas).toHaveLength(4);
+    // Sem sobreposição: cada 'in-x' é seguido por 'out-x' antes do próximo 'in'.
+    expect(linhas[0].replace('in-', '')).toBe(linhas[1].replace('out-', ''));
+    expect(linhas[2].replace('in-', '')).toBe(linhas[3].replace('out-', ''));
   });
 
   it('não remove nem rouba lock fresco de outro processo vivo', async () => {

@@ -10,7 +10,8 @@ export type MotivoTicket =
   | 'reinicio'
   | 'falha'
   | 'substituido'
-  | 'operador';
+  | 'operador'
+  | 'encerrando';
 export type Urgencia = 'agora' | 'normal' | 'calma';
 export type Regime = 'agora' | 'ativa' | 'fria';
 export type OrigemTicket = 'mcp' | 'api' | 'autocenter';

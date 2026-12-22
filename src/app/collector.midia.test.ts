@@ -130,13 +130,13 @@ describe('Collector mídia com timeout e retry', () => {
       while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
     });
 
-    it('falha grava registro durável; FileStore/Collector novos ainda leem a mensagem pendente', async () => {
+    it('redelivery com download OK anexa overlay em vez de perder a mídia', async () => {
       const dir = await mkdtemp(join(tmpdir(), 'wac-midia-restart-'));
       dirs.push(dir);
       const groups = { isWatched: () => true } as unknown as GroupConfig;
       const tempos = { midiaTimeoutMs: 50, midiaRetryMs: 30_000 };
       const c1 = new Collector(new FileStore(dir), groups, {} as PresenceStore, undefined, tempos);
-      const m = msg({
+      const mFalha = msg({
         media: {
           kind: 'image',
           mimetype: 'image/jpeg',
@@ -146,17 +146,32 @@ describe('Collector mídia com timeout e retry', () => {
           },
         },
       });
-      await c1.handle(m);
-      // "Reinício": instâncias novas, sem memória do retry pendente.
-      const store2 = new FileStore(dir);
-      const c2 = new Collector(store2, groups, {} as PresenceStore, undefined, tempos);
-      void c2;
-      const raw = await readFile(join(dir, m.conversationSlug, 'messages.jsonl'), 'utf8');
-      const rec = JSON.parse(raw.trim()) as MessageRecord;
-      expect(rec.id).toBe(m.id);
-      expect(rec.text).toBe('foto');
-      expect(rec.mediaPath).toBeNull();
-      expect(rec.mediaPendente?.fileName).toContain('.jpg');
+      await c1.handle(mFalha);
+      const raw1 = await readFile(join(dir, mFalha.conversationSlug, 'messages.jsonl'), 'utf8');
+      const pendente = JSON.parse(raw1.trim()) as MessageRecord;
+      expect(pendente.mediaPath).toBeNull();
+      expect(pendente.mediaPendente?.fileName).toContain('.jpg');
+
+      // "Reinício": instâncias novas, sem memória do retry pendente; redelivery
+      // do mesmo id agora com download OK precisa anexar o overlay (não descartar).
+      const c2 = new Collector(new FileStore(dir), groups, {} as PresenceStore, undefined, tempos);
+      const mOk = msg({
+        media: {
+          kind: 'image',
+          mimetype: 'image/jpeg',
+          fileExtension: 'jpg',
+          download: async () => Readable.from([Buffer.from('ok')]),
+        },
+      });
+      await c2.handle(mOk);
+      const raw2 = await readFile(join(dir, mFalha.conversationSlug, 'messages.jsonl'), 'utf8');
+      expect(raw2.trim().split('\n')).toHaveLength(1);
+      const overlayRaw = await readFile(join(dir, mFalha.conversationSlug, 'media.jsonl'), 'utf8');
+      const overlay = JSON.parse(overlayRaw.trim()) as { targetId: string; mediaPath: string };
+      expect(overlay.targetId).toBe(mOk.id);
+      expect(overlay.mediaPath).toBe(
+        `${mOk.conversationSlug}/image/${pendente.mediaPendente?.fileName}`,
+      );
     });
 
     it('sucesso no retry anexa media.jsonl (overlay) sem duplicar o messages.jsonl', async () => {

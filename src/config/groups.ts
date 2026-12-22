@@ -52,17 +52,22 @@ export class GroupConfig {
     // depois do último load deste processo, e o sync não pode sobrescrever isso.
     const merged = await serializarArquivo(this.path, async () => {
       const emDisco = new Map<string, GroupEntry>();
+      let temArquivo = false;
       try {
         const parsed = GroupsConfigSchema.parse(JSON.parse(await readFile(this.path, 'utf8')));
         for (const e of parsed) emDisco.set(e.id, e);
+        temArquivo = true;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
-      // Grupos que o painel montou/alterou e que não vieram nesta recarga
-      // (ex.: entrada que só existe em disco) precisam manter o `watch` atual.
-      for (const [id, e] of emDisco) this.entries.set(id, e);
+      // O arquivo em disco é a fonte fresca (o painel pode ter removido ou
+      // alterado entradas): parte-se dele, não da memória velha. Sem arquivo
+      // (ENOENT), mantém a memória como antes.
+      if (temArquivo) {
+        this.entries = new Map(emDisco);
+      }
       for (const g of groups) {
-        const existing = emDisco.get(g.id) ?? this.entries.get(g.id);
+        const existing = emDisco.get(g.id);
         const slug = existing?.slug ?? slugify(existing?.name ?? g.name);
         if (existing && existing.name !== g.name) {
           logger.info(

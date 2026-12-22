@@ -104,6 +104,12 @@ export function linhasPermitidas(linhas: string[], corteMs: number): RetencaoRes
  * o hook recomendado é rodar no boot (ver `aplicarRetencaoNoDataDir`) com
  * `WAC_RETENCAO_DIAS > 0`. O cache `seenByGroup` do FileStore deve estar vazio
  * (boot) para não incoar com ids removidos.
+ *
+ * A função lê o arquivo inteiro em memória sob o lock do grupo: o boot é o
+ * único momento seguro para rodar (antes de conectar/backfill). Se o arquivo
+ * for muito grande, recomenda-se rodar com o coletor parado; o disparo no boot
+ * é fire-and-forget e o backfill pode anexar linhas depois — não é uma janela
+ * transacional com o gateway.
  */
 export async function aplicarRetencaoJsonl(
   path: string,
@@ -132,9 +138,132 @@ export async function aplicarRetencaoJsonl(
 const PASTAS_MIDIA = ['image', 'video', 'audio', 'document', 'sticker', 'gif'];
 
 /**
+ * Extrai o timestamp de uma linha JSONL em ms, aceitando `timestamp`/`ts`/`em`/
+ * `criadoEm`/`inicio` (número ms ou string ISO). Retorna null se ausente/ilegível.
+ */
+function timestampDaSidecar(linha: string): number | null {
+  try {
+    const obj: unknown = JSON.parse(linha);
+    if (!obj || typeof obj !== 'object') return null;
+    const o = obj as Record<string, unknown>;
+    for (const campo of ['timestamp', 'ts', 'em', 'criadoEm', 'inicio']) {
+      const bruto = o[campo];
+      if (typeof bruto === 'number' && Number.isFinite(bruto)) return bruto;
+      if (typeof bruto === 'string') {
+        const n = Date.parse(bruto);
+        if (Number.isFinite(n)) return n;
+      }
+    }
+  } catch {
+    /* corrompida ou não-JSON */
+  }
+  return null;
+}
+
+/**
+ * Compacta um `media.jsonl`: remove linhas cujo `mediaPath` não aponta mais
+ * para um arquivo existente em `<dataDir>` (o caminho é relativo ao DATA_DIR,
+ * ex.: `grupo/image/foto.jpg`). Mantém last-wins por `targetId`, como o leitor
+ * do painel (`readMediaOverlays`). Reescreve atomicamente sob o lock do grupo.
+ * Se o arquivo não existir, no-op. Deve ser chamada sob `serializarArquivo(groupDir)`.
+ */
+export async function compactarOverlayMidia(groupDir: string): Promise<{ descartadas: number }> {
+  const path = join(groupDir, 'media.jsonl');
+  const dataDir = dirname(groupDir);
+  let bruto: string;
+  try {
+    bruto = await readFile(path, 'utf8');
+  } catch {
+    return { descartadas: 0 };
+  }
+  const ultima = new Map<string, { linha: string; mediaPath: string }>();
+  let invalidas = 0;
+  for (const linha of bruto.split('\n')) {
+    const t = linha.trim();
+    if (!t) continue;
+    let obj: { targetId?: unknown; mediaPath?: unknown };
+    try {
+      obj = JSON.parse(t) as { targetId?: unknown; mediaPath?: unknown };
+    } catch {
+      invalidas++;
+      continue;
+    }
+    if (
+      typeof obj.targetId !== 'string' ||
+      !obj.targetId ||
+      typeof obj.mediaPath !== 'string' ||
+      !obj.mediaPath
+    ) {
+      invalidas++;
+      continue;
+    }
+    const mediaPath = obj.mediaPath;
+    const existe = await stat(join(dataDir, mediaPath)).then(
+      (i) => i.isFile(),
+      () => false,
+    );
+    if (!existe) continue;
+    ultima.delete(obj.targetId);
+    ultima.set(obj.targetId, { linha: t, mediaPath });
+  }
+  const original = bruto.split('\n').filter((l) => l.trim()).length;
+  if (ultima.size === original && invalidas === 0) return { descartadas: 0 };
+  const linhas = [...ultima.values()].map((v) => v.linha);
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, linhas.length ? `${linhas.join('\n')}\n` : '', 'utf8');
+  await rename(tmp, path);
+  return { descartadas: original - linhas.length };
+}
+
+/**
+ * Poda linhas antigas de um sidecar JSONL append-only por timestamp (mtime/idade
+ * da própria linha via campos comuns: `timestamp`/`ts`/`em`/`criadoEm`/`inicio`,
+ * ISO ou ms). Linhas sem timestamp legível são preservadas. Reescreve atomicamente
+ * (tmp + rename) sob o lock do grupo; se o arquivo não existir ou nada for
+ * descartado, no-op. Deve ser chamada sob `serializarArquivo(groupDir)`.
+ */
+async function podarSidecarJsonlSemLock(
+  path: string,
+  corteMs: number,
+): Promise<{ descartadas: number }> {
+  let bruto: string;
+  try {
+    bruto = await readFile(path, 'utf8');
+  } catch {
+    return { descartadas: 0 };
+  }
+  const permitidas: string[] = [];
+  let descartadas = 0;
+  for (const linha of bruto.split('\n')) {
+    const t = linha.trim();
+    if (!t) continue;
+    const ts = timestampDaSidecar(t);
+    if (ts !== null && ts < corteMs) {
+      descartadas++;
+      continue;
+    }
+    permitidas.push(t);
+  }
+  if (descartadas === 0) return { descartadas: 0 };
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(tmp, permitidas.length ? `${permitidas.join('\n')}\n` : '', 'utf8');
+  await rename(tmp, path);
+  return { descartadas };
+}
+
+export async function podarSidecarJsonl(
+  path: string,
+  corteMs: number,
+): Promise<{ descartadas: number }> {
+  return serializarArquivo(dirname(path), () => podarSidecarJsonlSemLock(path, corteMs));
+}
+
+/**
  * Remove mídia (`<grupo>/<kind>/...`) e transcrições (`<grupo>/transcripts/*.txt`)
- * com mtime anterior a `corteMs`. Não toca sidecars (`*.jsonl`, `*.json`, `avatar.jpg`).
- * Deve ser chamada sob `serializarArquivo(groupDir)` (aplicarRetencaoNoDataDir faz isso).
+ * com mtime anterior a `corteMs`. Não toca sidecars (`*.jsonl`, `*.json`, `avatar.jpg`)
+ * exceto o overlay `media.jsonl`, que é compactado após a poda para não apontar
+ * para arquivos removidos. Deve ser chamada sob `serializarArquivo(groupDir)`
+ * (aplicarRetencaoNoDataDir faz isso).
  */
 export async function podarMidiaPorIdade(
   groupDir: string,
@@ -167,6 +296,7 @@ export async function podarMidiaPorIdade(
     await podarDir(join(groupDir, kind), (nome) => !ehSidecar(nome));
   }
   await podarDir(join(groupDir, 'transcripts'), (nome) => nome.endsWith('.txt'));
+  await compactarOverlayMidia(groupDir);
   return { removidos };
 }
 
@@ -192,7 +322,23 @@ export async function aplicarRetencaoNoDataDir(
       arquivos++;
       descartadas += r.descartadas;
     }
-    const m = await serializarArquivo(groupDir, () => podarMidiaPorIdade(groupDir, corteMs));
+    const m = await serializarArquivo(groupDir, async () => {
+      const removidos = await podarMidiaPorIdade(groupDir, corteMs);
+      // Sidecars append-only aplicam-se a mensagens ainda existentes; a retenção
+      // apaga mensagens antigas também, então podar com a mesma janela é coerente.
+      // `log.md` é markdown cronológico: não é podado (cresce linear, mantido para histórico).
+      for (const sidecar of [
+        'reactions.jsonl',
+        'receipts.jsonl',
+        'polls.jsonl',
+        'calls.jsonl',
+        'edits.jsonl',
+        'deletes.jsonl',
+      ]) {
+        await podarSidecarJsonlSemLock(join(groupDir, sidecar), corteMs);
+      }
+      return removidos;
+    });
     midiaRemovida += m.removidos;
   }
   return { arquivos, descartadas, midiaRemovida };

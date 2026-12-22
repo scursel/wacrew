@@ -360,7 +360,7 @@ describe('JobsStore', () => {
     expect((await a.registrarRecusa(j.id))?.estado).toBe('cancelada');
   });
 
-  it('carregar rebaixa enviando órfão (crash pós-marcar) para agendada', async () => {
+  it('carregar marca enviando órfão (crash pós-marcar) como falha terminal (não reenvia)', async () => {
     const a = new JobsStore(dir, () => agora);
     await a.carregar();
     const j = await a.criar({
@@ -375,6 +375,7 @@ describe('JobsStore', () => {
     await a.marcar(j.id, { estado: 'enviando' });
     const b = new JobsStore(dir, () => agora);
     await b.carregar();
-    expect(b.buscar(j.id)?.estado).toBe('agendada');
+    expect(b.buscar(j.id)?.estado).toBe('falha');
+    expect(b.buscar(j.id)?.motivoCancelamento).toBe('estado_incerto_apos_reinicio');
   });
 });

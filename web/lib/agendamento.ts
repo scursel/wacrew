@@ -168,7 +168,10 @@ export async function criarAgendamentoServico(
 
   const [contato, destinoJid] = await Promise.all([
     lerContatosCrm()
-      .then((crm) => crm[chaveNormalizada] ?? (slugPuro !== chaveNormalizada ? crm[slugPuro] : undefined) ?? null)
+      // CRM é indexado pela chave canônica (composta na linha secundária, slug
+      // puro na principal). Nunca cair no slug puro quando a chave é composta:
+      // leria a ficha da linha principal com o mesmo slug.
+      .then((crm) => crm[chaveNormalizada] ?? null)
       .catch(() => null),
     (deps.resolverJid ? deps.resolverJid(chaveNormalizada) : destinoDaChave(chaveNormalizada)).catch(() => null),
   ]);

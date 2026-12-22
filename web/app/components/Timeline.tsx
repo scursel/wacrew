@@ -663,7 +663,14 @@ export function Timeline({
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsub = tempoReal.assinar((ev) => {
       if (ev.slug !== slug) return;
-      if (ev.tipo === "message" || ev.tipo === "reaction" || ev.tipo === "receipt" || ev.tipo === "edit" || ev.tipo === "delete") {
+      if (
+        ev.tipo === "message" ||
+        ev.tipo === "reaction" ||
+        ev.tipo === "receipt" ||
+        ev.tipo === "edit" ||
+        ev.tipo === "delete" ||
+        ev.tipo === "media"
+      ) {
         if (timer) clearTimeout(timer);
         timer = setTimeout(() => void poll(true), 120);
       } else if (ev.tipo === "atribuicao") {

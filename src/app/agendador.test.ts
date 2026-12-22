@@ -166,4 +166,36 @@ describe('Agendador', () => {
     await agendador.tick();
     expect(enfileirar).toHaveBeenCalledTimes(1);
   });
+
+  it('job em enviando no disco após reinício vira falha incerta e não é reenviado', async () => {
+    const id = await novoJobCsat();
+    await jobs.marcar(id, { estado: 'enviando' });
+    // Simula novo JobsStore lendo o arquivo (o job em memória não é seriado com estado antigo)
+    const raw = JSON.parse(await readFile(join(dir, '.jobs.json'), 'utf8')) as Array<
+      Record<string, unknown>
+    >;
+    raw[0].estado = 'enviando';
+    await (await import('node:fs/promises')).writeFile(
+      join(dir, '.jobs.json'),
+      JSON.stringify(raw),
+    );
+
+    const novo = new JobsStore(dir, () => agora);
+    await novo.carregar();
+    expect(novo.buscar(id)).toMatchObject({
+      estado: 'falha',
+      motivoCancelamento: 'estado_incerto_apos_reinicio',
+    });
+
+    const enfileirar = vi.fn().mockResolvedValue({ ticket: { id: 't-1' } });
+    const agendador = new Agendador({
+      jobs: novo,
+      fila: { enfileirar } as never,
+      rechecar: (job) => csat.rechecar(job),
+      antesDeEnviar: (job) => csat.antesDeEnviar(job),
+      agora: () => agora,
+    });
+    await agendador.tick();
+    expect(enfileirar).not.toHaveBeenCalled();
+  });
 });

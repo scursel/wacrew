@@ -340,7 +340,15 @@ function parseJsonl(raw: string): MessageRecord[] {
  */
 export function transcriptPathFor(chaveOuSlug: string, mediaPath: string): string {
   const { linha, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()));
-  return safeDataPathLinha(linha, slug, 'transcripts', `${basename(mediaPath)}.txt`);
+  // Mídia do coletor é `${groupSlug}/${kind}/${fileName}`: quando o overlay veio
+  // de um irmão (DM), a transcrição mora na pasta do PRÓPRIO grupo da mídia.
+  const partes = mediaPath.split('/');
+  const slugMidia = partes.length >= 3 ? partes[0] : '';
+  const slugTrans =
+    slugMidia && slugMidia !== '.' && slugMidia !== '..' && !slugMidia.includes('\\')
+      ? slugMidia
+      : slug;
+  return safeDataPathLinha(linha, slugTrans, 'transcripts', `${basename(mediaPath)}.txt`);
 }
 
 async function readTranscript(chaveOuSlug: string, mediaPath: string | null): Promise<string | null> {
@@ -1001,7 +1009,16 @@ async function readCalls(
 export async function readGroupRecords(chaveOuSlug: string): Promise<MessageRecord[]> {
   const { linha, slug } = entradaDaConversa(chaveOuSlug, idDaLinhaPadrao(registroDeLinhas()));
   const records = await cachedByStat(safeDataPathLinha(linha, slug, 'messages.jsonl'), parseJsonl);
-  return records ?? [];
+  if (!records) return [];
+  const overlays = await readMediaOverlays([slug], linha);
+  if (overlays.size === 0) return records;
+  // O array vem do cache por mtime: nunca mutar os registros originais.
+  return records.map((r) => {
+    const overlay = overlays.get(r.id);
+    if (overlay === undefined) return r;
+    const { mediaPendente: _pendente, ...semPendente } = r;
+    return { ...semPendente, mediaPath: overlay };
+  });
 }
 
 /** Total de mensagens de um chat (parse cacheado por mtime — barato). */
@@ -1060,10 +1077,12 @@ export async function readGroupMessages(
       // Apagada: esconde conteúdo/mídia/transcrição, preserva autor+timestamp.
       // Editada: troca o texto pelo novo e marca o selo (não toca mídia).
       const text = deleted ? '' : (edit ? edit.newText : r.text);
-      const mediaPathBruto = r.mediaPath ?? mediaOverlays.get(r.id) ?? null;
-      // Mídia resolvida pelo overlay (ou nunca pendente): o marcador sai da view.
+      // Overlay é a resolução mais nova (vence mediaPath null e redelivery).
+      const mediaPathBruto = mediaOverlays.get(r.id) ?? r.mediaPath ?? null;
+      // Mídia resolvida pelo overlay (ou nunca pendente): o marcador sai da view;
+      // apagada também não mostra marcador.
       const { mediaPendente, ...semPendente } = r;
-      const midiaPendente = Boolean(mediaPendente) && !mediaOverlays.has(r.id);
+      const midiaPendente = Boolean(mediaPendente) && !deleted && !mediaOverlays.has(r.id);
       return {
         ...semPendente,
         ...(midiaPendente ? { mediaPendente } : {}),

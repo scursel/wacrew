@@ -24,7 +24,13 @@ function gatewayFalso(opts: { falhar?: boolean; demoraMs?: number } = {}) {
       let enviados = 0;
       for (const _ of textos) {
         if (signal?.aborted) return { enviados, total: textos.length, cancelado: true };
-        await new Promise((r) => setTimeout(r, opts.demoraMs ?? 0));
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, opts.demoraMs ?? 0);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(t);
+            resolve();
+          });
+        });
         if (signal?.aborted) return { enviados, total: textos.length, cancelado: true };
         enviados += 1;
         log.push(`balao${enviados}`);
@@ -357,6 +363,45 @@ describe('FilaEnvio', () => {
     ac.abort();
     expect((await p2).estado).toBe('cancelado');
     await f.parar();
+  });
+
+  it('parar aguarda a execução em voo abortada e persiste o estado interrompido', async () => {
+    let abortado = false;
+    const gw = {
+      async entregarHumano(_jid: string, _plano: Passo[], signal?: AbortSignal) {
+        await new Promise<void>((resolve) => {
+          signal?.addEventListener('abort', () => {
+            abortado = true;
+            resolve();
+          });
+        });
+        return { enviados: 0, total: 1, cancelado: abortado };
+      },
+      async marcarLido() {},
+      async sendPresence() {},
+    };
+    const f = await fila(gw);
+    const { ticket } = await f.enfileirar({
+      jid: JID,
+      baloes: ['a'],
+      origem: 'mcp',
+      urgencia: 'agora',
+    });
+    await avancar(8000);
+    expect(abortado).toBe(false);
+    // Simula o abort só quando parar() for chamado: o gateway fica pendurado.
+    let parouAntes = false;
+    const parar = f.parar().then(() => {
+      parouAntes = true;
+    });
+    await flush();
+    expect(abortado).toBe(true);
+    expect(parouAntes).toBe(true);
+    await parar;
+    const salvo = JSON.parse(await readFile(join(dataDir, '.fila-envio.json'), 'utf8')) as {
+      tickets: Array<{ id: string; estado: string }>;
+    };
+    expect(salvo.tickets.find((t) => t.id === ticket.id)?.estado).toBe('interrompido');
   });
 
   it('falha do gateway reagenda +60 s e depois de 3 tentativas interrompe(falha)', async () => {

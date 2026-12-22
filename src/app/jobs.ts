@@ -86,14 +86,15 @@ export class JobsStore {
     } catch {
       this.jobs = [];
     }
-    // Crash entre marcar 'enviando' e concluir: o job não pode ficar preso nesse
-    // estado para sempre (o agendador só pega 'agendada'). Volta para a fila —
-    // a entrega duplicada, se o crash foi depois do enfileirar, é barrada pela
-    // trava de repetição da fila humanizada.
+    // Crash entre marcar 'enviando' e concluir: o job está em estado INCERTO —
+    // pode ter sido aceito pela fila e a gravação de `enviada` pode ter falhado
+    // no disco. Reagendar reenviaria (duplicata pós-restart, fora da trava de
+    // 30min da fila); então vira falha terminal e o operador decide.
     let mudou = false;
     for (const j of this.jobs) {
       if (j.estado === 'enviando') {
-        j.estado = 'agendada';
+        j.estado = 'falha';
+        j.motivoCancelamento = 'estado_incerto_apos_reinicio';
         mudou = true;
       }
     }

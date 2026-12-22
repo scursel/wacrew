@@ -135,6 +135,8 @@ export class FilaEnvio extends EventEmitter {
   private estado: EstadoFila = novoEstado();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private readonly controllers = new Map<string, AbortController>();
+  /** Promessas de execução em voo; `parar()` aguarda todas assentarem. */
+  private readonly execucoes = new Set<Promise<void>>();
   private readonly presenca: Presenca;
   private equipe: { ids: Set<string>; lidoEm: number } = { ids: new Set(), lidoEm: 0 };
   private parado = false;
@@ -350,14 +352,18 @@ export class FilaEnvio extends EventEmitter {
     if (aoPresenca(this.estado, p, this.agora())) this.reagendar();
   }
 
-  /** Para timers e entregas em andamento; resolve quando a última gravação terminar. */
-  parar(): Promise<void> {
+  /**
+   * Para timers e entregas em andamento; resolve quando todas as execuções em
+   * voo terminarem de persistir seu estado final.
+   */
+  async parar(): Promise<void> {
     this.parado = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.presenca.parar();
     for (const ac of this.controllers.values()) ac.abort(new Error('coletor encerrando'));
-    return this.gravacao;
+    await Promise.allSettled([...this.execucoes]);
+    await this.gravacao;
   }
 
   // ---- internos ----
@@ -425,7 +431,11 @@ export class FilaEnvio extends EventEmitter {
         continue;
       }
       this.emitir(t);
-      void this.executar(t);
+      const exec = this.executar(t).finally(() => {
+        this.execucoes.delete(exec);
+      });
+      this.execucoes.add(exec);
+      void exec;
       break; // intervalo entre chats: o próximo tick decide
     }
     podar(this.estado, agora);
@@ -459,7 +469,11 @@ export class FilaEnvio extends EventEmitter {
         void this.persistir();
       });
       fechadoFora = terminal(t);
-      marcarEntregue(this.estado, t.id, r.enviados, this.agora());
+      if (this.parado && r.cancelado) {
+        interromper(this.estado, { ticket: t.id }, 'encerrando', this.agora());
+      } else {
+        marcarEntregue(this.estado, t.id, r.enviados, this.agora());
+      }
       logger.info(
         { ticket: t.id, jid: t.jid, enviados: r.enviados, total: r.total, estado: t.estado },
         r.cancelado ? '📵 Entrega interrompida.' : '📤🧍 Entrega concluída.',

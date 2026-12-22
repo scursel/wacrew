@@ -65,6 +65,13 @@ export const GET = rota("read", async ({ req }) => {
   });
 });
 
+const RE_DATA_ISO =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function dataIsoValida(valor: string): boolean {
+  return RE_DATA_ISO.test(valor) && !Number.isNaN(Date.parse(valor));
+}
+
 interface CorpoTriagem {
   mode?: "confirm" | "autonomous";
   muted?: boolean;
@@ -92,7 +99,7 @@ export const PATCH = rota("write", async ({ req }) => {
   if (
     corpo.resolvedAt !== undefined &&
     (typeof corpo.resolvedAt !== "string" ||
-      (corpo.resolvedAt !== "" && Number.isNaN(Date.parse(corpo.resolvedAt))))
+      (corpo.resolvedAt !== "" && !dataIsoValida(corpo.resolvedAt)))
   ) {
     throw new ErroApi("invalid_request", 'resolvedAt deve ser data ISO válida ou string vazia para reabrir');
   }

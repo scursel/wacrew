@@ -125,4 +125,49 @@ it("lembrete D-1: nasce aguardando aprovação (confirmar) quando há >24h; some
     expect(crm).toEqual({});
     await writeFile(join(dir, "marcador.txt"), "ok");
   });
+
+  it("CRM na linha secundária usa só a chave composta, nunca a ficha da principal", async () => {
+    const data = await mkdtemp(join(tmpdir(), "wac-agend-crm-"));
+    try {
+      await writeFile(
+        join(data, ".linhas.json"),
+        JSON.stringify({
+          versao: 1,
+          linhas: [
+            { id: "principal", rotulo: "Principal", cor: "accent", ultimos4: "1111", controlPort: 4310, dataDir: ".", authDir: "../auth", groupsConfig: "../groups.config.json", padrao: true, ativa: true },
+            { id: "oficina", rotulo: "Oficina", cor: "warn", ultimos4: "2222", controlPort: 4311, dataDir: "linhas/oficina", authDir: "../auth/oficina", groupsConfig: "../groups-oficina.config.json", padrao: false, ativa: true },
+          ],
+        }),
+      );
+      await writeFile(
+        join(data, ".contatos-crm.json"),
+        JSON.stringify({
+          "dm-x": { id: "dm-x", nome: "Principal", veiculos: [{ id: "v1", marca: "Fiat", modelo: "Uno", placa: "AAA1A11" }] },
+          "oficina--dm-x": { id: "oficina--dm-x", nome: "Oficina", veiculos: [{ id: "v2", marca: "VW", modelo: "Gol", placa: "BBB2B22" }] },
+        }),
+      );
+      const prev = process.env.WAC_DATA_DIR;
+      process.env.WAC_DATA_DIR = data;
+      vi.resetModules();
+      try {
+        const { criarAgendamentoServico: criar } = await import("./agendamento");
+        const deps = {
+          criarEventoGoogle: (async () => { throw new Error("sem google"); }) as never,
+          resolverJid: async () => null,
+          criarLembrete: async () => "job-1",
+          agora: () => Date.parse("2026-12-14T14:00:00Z"),
+          dataDir: data,
+        } as never;
+        const r = await criar({ chave: "oficina--dm-x", slug: "dm-x", servico: "revisão", inicio: "2026-12-16T14:00:00-03:00", por: "ana" }, deps);
+        expect(r.agendamento.chave).toBe("oficina--dm-x");
+        expect(r.agendamento.veiculoId).toBe("v2");
+      } finally {
+        if (prev === undefined) delete process.env.WAC_DATA_DIR;
+        else process.env.WAC_DATA_DIR = prev;
+        vi.resetModules();
+      }
+    } finally {
+      await rm(data, { recursive: true, force: true });
+    }
+  });
 });

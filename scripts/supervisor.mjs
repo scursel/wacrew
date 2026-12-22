@@ -458,7 +458,8 @@ export function main() {
   const ESTAVEL = inteiroDoAmbiente('SUPERVISOR_STABLE_MS', 10000);
   const POLL = inteiroDoAmbiente('SUPERVISOR_POLL_MS', 1000);
   const DEBOUNCE = inteiroDoAmbiente('SUPERVISOR_WATCH_DEBOUNCE_MS', 200);
-  const SHUTDOWN_TIMEOUT = inteiroDoAmbiente('SUPERVISOR_SHUTDOWN_TIMEOUT_MS', 10000);
+  // O coletor tem shutdown próprio de 10s; dar 15s evita SIGKILL antes do flush.
+  const SHUTDOWN_TIMEOUT = inteiroDoAmbiente('SUPERVISOR_SHUTDOWN_TIMEOUT_MS', 15000);
 
   let encerrando = false;
   /** key -> {spec, serial, child, tentativas, iniciadoEm, timer, intencional, pendente, resolverSaida} */

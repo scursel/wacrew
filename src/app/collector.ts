@@ -198,7 +198,21 @@ export class Collector {
 
     try {
       const gravado = await this.store.saveRecord(slug, record);
-      if (!gravado) return;
+      if (!gravado) {
+        // Redelivery/registro já existente (ex.: pendente anterior): o registro
+        // não é duplicado, mas a mídia baixada agora não pode ficar órfã.
+        if (mediaPath) {
+          try {
+            await this.store.saveMediaPath(slug, { targetId: msg.id, mediaPath });
+          } catch (err) {
+            logger.error(
+              { err, group: msg.groupName, id: msg.id },
+              'Falha ao gravar overlay de mídia.',
+            );
+          }
+        }
+        return;
+      }
       if (!msg.isDirect) this.hooks.onGrupoGravado?.(msg.groupJid);
       if (this.dataDir && !msg.historico) {
         void dispararWebhookCollector(

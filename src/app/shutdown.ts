@@ -101,7 +101,8 @@ export function criarShutdown(opcoes: OpcoesShutdown): (signal?: string) => Prom
     // consumir o prazo inteiro e deixar o processo sair sem gravar.
     const flushReservadoMs = Math.min(3_000, Math.floor(timeoutMs * 0.35));
     const deadlineFlushMs = deadlineMs - flushReservadoMs;
-    const prazoPararAsyncMs = Math.min(2_500, Math.floor(timeoutMs * 0.25));
+    // fila.parar() pode aguardar execuções em voo abortadas; precisa de folga.
+    const prazoPararAsyncMs = Math.min(4_000, Math.floor(timeoutMs * 0.35));
     const prazoFecharMs = Math.min(2_500, Math.floor(timeoutMs * 0.25));
 
     const trabalho = (async () => {
@@ -123,11 +124,19 @@ export function criarShutdown(opcoes: OpcoesShutdown): (signal?: string) => Prom
       }
       // (b) fecha o servidor com prazo curto, sem consumir o orçamento do flush.
       if (opcoes.fecharServidor) {
-        await comPrazo(opcoes.fecharServidor(), Math.min(deadlineMs, Date.now() + prazoFecharMs));
+        try {
+          await comPrazo(opcoes.fecharServidor(), Math.min(deadlineMs, Date.now() + prazoFecharMs));
+        } catch (err) {
+          log('Falha ao fechar o servidor no shutdown.', err);
+        }
       }
       // (c) drena promessas em voo só até o deadline de flush.
       if (opcoes.aguardarEmVoo) {
-        await comPrazo(opcoes.aguardarEmVoo(), Math.min(deadlineMs, deadlineFlushMs));
+        try {
+          await comPrazo(opcoes.aguardarEmVoo(), Math.min(deadlineMs, deadlineFlushMs));
+        } catch (err) {
+          log('Falha ao aguardar promessas em voo no shutdown.', err);
+        }
       }
       // (d) flush com o restante (inclusive a reserva).
       for (const flush of opcoes.flush ?? []) {

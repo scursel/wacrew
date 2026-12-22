@@ -2,7 +2,15 @@
 
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-export type TipoEventoTempoReal = "message" | "entrega" | "reaction" | "receipt" | "edit" | "delete" | "atribuicao";
+export type TipoEventoTempoReal =
+  | "message"
+  | "entrega"
+  | "reaction"
+  | "receipt"
+  | "edit"
+  | "delete"
+  | "media"
+  | "atribuicao";
 
 export interface EventoTempoReal {
   tipo: TipoEventoTempoReal;
@@ -41,7 +49,15 @@ export function ProvedorTempoReal({ children }: { children: ReactNode }) {
     es.onerror = () => setAtivo(false);
     es.onmessage = (e) => emitir("message", e.data);
 
-    const eventos: TipoEventoTempoReal[] = ["entrega", "reaction", "receipt", "edit", "delete", "atribuicao"];
+    const eventos: TipoEventoTempoReal[] = [
+      "entrega",
+      "reaction",
+      "receipt",
+      "edit",
+      "delete",
+      "media",
+      "atribuicao",
+    ];
     const handlers = eventos.map((tipo) => {
       const h = (e: MessageEvent) => emitir(tipo, String(e.data ?? "{}"));
       es.addEventListener(tipo, h as EventListener);

@@ -68,4 +68,33 @@ describe('GroupConfig — slug estável por jid', () => {
       '2@g.us': 'grupo-dois',
     });
   });
+
+  it('sync não ressuscita grupo removido do disco pelo painel', async () => {
+    const cfg = new GroupConfig(path);
+    await cfg.load();
+    await cfg.sync([
+      { id: '1@g.us', name: 'Grupo Um' },
+      { id: '2@g.us', name: 'Grupo Dois' },
+    ]);
+    // painel remove o grupo 2 do arquivo
+    const disk = JSON.parse(await readFile(path, 'utf8')).filter(
+      (e: { id: string }) => e.id !== '2@g.us',
+    );
+    await writeFile(path, JSON.stringify(disk));
+    await cfg.sync([{ id: '1@g.us', name: 'Grupo Um' }]);
+    const final = JSON.parse(await readFile(path, 'utf8'));
+    expect(final.map((e: { id: string }) => e.id)).toEqual(['1@g.us']);
+    expect(cfg.slugOf('2@g.us')).toBeUndefined();
+  });
+
+  it('sync preserva watch de grupo presente no disco que não veio na lista', async () => {
+    const cfg = new GroupConfig(path);
+    await cfg.load();
+    await cfg.sync([{ id: '1@g.us', name: 'Grupo Um' }]);
+    const disk = JSON.parse(await readFile(path, 'utf8'));
+    disk.push({ id: '9@g.us', name: 'Só no disco', watch: true, slug: 'so-no-disco' });
+    await writeFile(path, JSON.stringify(disk));
+    await cfg.sync([{ id: '1@g.us', name: 'Grupo Um' }]);
+    expect(cfg.isWatched('9@g.us')).toBe(true);
+  });
 });
