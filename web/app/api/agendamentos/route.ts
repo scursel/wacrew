@@ -9,9 +9,12 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const chave = (url.searchParams.get("chave") ?? url.searchParams.get("slug") ?? "").trim();
+  // Chave composta (`linha--slug`) casa só por `a.chave`; o fallback por slug
+  // puro é só para o legado de linha única e não cruza linhas quando composto.
+  const composta = chave.includes("--");
   const todos = await lerAgendamentos();
   const lista = Object.values(todos)
-    .filter((a) => !chave || a.chave === chave || a.slug === chave)
+    .filter((a) => !chave || a.chave === chave || (!composta && a.slug === chave))
     .sort((x, y) => (x.inicio < y.inicio ? -1 : 1));
   return NextResponse.json({ agendamentos: lista });
 }

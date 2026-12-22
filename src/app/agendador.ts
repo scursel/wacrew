@@ -119,14 +119,20 @@ export class Agendador {
         urgencia: 'agora',
         umBalao: true,
       });
-      // Só grava a marcação (ex.: envio do CSAT) depois do aceite na fila: se a
-      // fila recusar/cair, o retry ainda consegue enviar e marcar uma vez.
+      // Enviado à fila: a partir daqui o job NÃO pode voltar para `agendada`
+      // (um retry duplicaria o envio). Marcação e transição de estado são
+      // best-effort e logam em falha de disco.
       try {
         await this.deps.antesDeEnviar?.(job);
       } catch (err) {
         logger.warn({ err, jobId: job.id }, 'agendador: antesDeEnviar falhou após enfileirar');
       }
-      await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'enviada' });
+      try {
+        await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'enviada' });
+      } catch (err) {
+        logger.error({ err, jobId: job.id }, 'agendador: falha ao gravar estado enviada após enfileirar');
+      }
+      return;
     } catch (err) {
       if (err instanceof RecusaEnvio) {
         const atualizado = await this.deps.jobs.registrarRecusa(job.id);

@@ -58,6 +58,9 @@ export class GroupConfig {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       }
+      // Grupos que o painel montou/alterou e que não vieram nesta recarga
+      // (ex.: entrada que só existe em disco) precisam manter o `watch` atual.
+      for (const [id, e] of emDisco) this.entries.set(id, e);
       for (const g of groups) {
         const existing = emDisco.get(g.id) ?? this.entries.get(g.id);
         const slug = existing?.slug ?? slugify(existing?.name ?? g.name);
