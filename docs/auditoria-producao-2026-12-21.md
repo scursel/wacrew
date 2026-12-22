@@ -125,3 +125,23 @@ O Claude revisou a entrega em sessão persistente no Orca (worktree `auditoria-c
 | v1 sem revisão de texto | Documentado: v1 é API de integrador, não aplica bloqueios de estilo da equipe |
 
 Gate após as correções: `npm test` 306 arquivos / 2538 testes verdes; `typecheck` root/web verdes; `biome check src` verde; `git diff --check` limpo.
+
+---
+
+## Auditoria adversarial das correções (2026-12-22)
+
+3 revisores independentes atacaram os commits `d956eccb`/`851fe181`/`6a66e989` (diff `84b3ba66..HEAD`). Acharam 2 P1 e 7 P2 novos; tudo corrigido em `f2f122d1`.
+
+| Severidade | Achado | Correção |
+|---|---|---|
+| P1 | Reentrega de id pendente com download OK descartava a mídia (`saveRecord=false` retornava antes do overlay) | `gravarRegistro` grava `saveMediaPath` quando o registro já existia |
+| P1 | SSE emitia `event: media` mas `TempoRealProvider`/`Timeline` não escutavam | `"media"` no tipo e nos listeners SSE; Timeline organiza poll |
+| P2 | `readGroupRecords` (inbox/clientes/métricas/busca) não aplicava overlay | Aplica `readMediaOverlays` sem mutar o cache |
+| P2 | `mediaPendente` vazava em mensagem apagada; `??` incoerente | `midiaPendente` exige `!deleted`; overlay vence `mediaPath` |
+| P2 | Transcrição de irmão DM no slug errado | `transcriptPathFor` usa o slug do próprio `mediaPath` quando tem 3 segmentos |
+| P2 | Lock same-PID + PID reutilizado segurava 20s; retomada podia apagar lock fresco; testes passavam pela fila | `inicio` do `/proc/<pid>/stat` no lockfile; `conferirPosse`/`perdeu`; testes com 2 processos reais e ready-file |
+| P2 | Shutdown não aguardava execução em voo da fila; supervisor SIGKILL aos 10s sem margem; throws pulavam flush | `fila.parar()` aguarda `execucoes`+gravação; orçamento maior para `pararAsync`; supervisor 15s; try/catch nas fases |
+| P2 | Retenção deixava sidecars/`media.jsonl` órfãos | `compactarOverlayMidia` + `podarSidecarJsonl` sob o lock |
+| P1/P2 | Agendador: falha de gravação de `enviada` + restart reenviava; CRM cross-line; GET dono misturava linhas; `groups.sync` ressuscitava removido; `resolvedAt` aceitava data não-ISO | `enviando` órfão vira `falha` terminal; CRM só pela chave; GET normaliza chave; disco é fonte no sync; regex ISO estrita |
+
+Gate final: `npm test` **307 arquivos / 2557 testes** verdes; `typecheck` root/web; `biome check src`; `git diff --check` limpo.
