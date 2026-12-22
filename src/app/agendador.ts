@@ -130,7 +130,10 @@ export class Agendador {
       try {
         await this.deps.jobs.transicionar(job.id, ['enviando'], { estado: 'enviada' });
       } catch (err) {
-        logger.error({ err, jobId: job.id }, 'agendador: falha ao gravar estado enviada após enfileirar');
+        logger.error(
+          { err, jobId: job.id },
+          'agendador: falha ao gravar estado enviada após enfileirar',
+        );
       }
       return;
     } catch (err) {

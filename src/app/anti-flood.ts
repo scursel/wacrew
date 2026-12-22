@@ -146,19 +146,25 @@ export class AntiFlood {
     }
 
     logger.warn({ jid, regra: decisao.regra, regime: p.regime }, '🚦 Anti-flood recusou um envio.');
-    void appendFile(
-      join(this.deps.dataDir, '.anti-flood.jsonl'),
-      `${JSON.stringify({
-        em: new Date(agora).toISOString(),
-        jid,
-        ...(p.slug ? { slug: p.slug } : {}),
-        regime: p.regime,
-        regra: decisao.regra,
-        limite: decisao.limite,
-        atual: decisao.atual,
-        ...(p.texto ? { texto: p.texto.slice(0, 280) } : {}),
-      })}\n`,
-    ).catch(() => {});
+    // O log de recusas também entra na cadeia do `flush`: senão o shutdown (e
+    // testes) pode sair antes do append terminar.
+    this.gravando = this.gravando
+      .then(() =>
+        appendFile(
+          join(this.deps.dataDir, '.anti-flood.jsonl'),
+          `${JSON.stringify({
+            em: new Date(agora).toISOString(),
+            jid,
+            ...(p.slug ? { slug: p.slug } : {}),
+            regime: p.regime,
+            regra: decisao.regra,
+            limite: decisao.limite,
+            atual: decisao.atual,
+            ...(p.texto ? { texto: p.texto.slice(0, 280) } : {}),
+          })}\n`,
+        ),
+      )
+      .catch(() => {});
 
     const citada = p.citar ? chat.find((m) => m.id === p.citar) : undefined;
     if (

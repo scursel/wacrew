@@ -45,9 +45,19 @@ beforeEach(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'wac-antiflood-'));
 });
 afterEach(async () => {
-  server?.close();
-  server = null;
-  await rm(dataDir, { recursive: true, force: true });
+  // O handler de /send dispara o log de recusa com appendFile fire-and-forget:
+  // feche o socket e espere a escrita drenar antes de apagar o diretório, senão
+  // rm() corre com o append e falha com ENOTEMPTY (flake da suíte completa).
+  if (server) {
+    const s = server;
+    server = null;
+    await new Promise<void>((resolve) => {
+      s.close(() => resolve());
+      s.closeAllConnections?.();
+    });
+  }
+  await new Promise((r) => setTimeout(r, 25));
+  await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
 describe('anti-flood na API de controle', () => {
