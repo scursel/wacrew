@@ -102,3 +102,26 @@ Pendências conhecidas para o go-live (não bloqueiam o gate de código, exigem 
 - definir `WAC_RETENCAO_DIAS > 0` e agendar backup do volume (item 28 — retenção desligada por padrão; alerta de disco é no boot);
 - uploads de mídia até 64 MB ainda bufferizados em RAM (item 42 parcial);
 - validar `CONTROL_TOKEN` no `.env` de produção (o compose agora exige).
+
+---
+
+## Revisão independente do Claude (2026-12-22) e correções
+
+O Claude revisou a entrega em sessão persistente no Orca (worktree `auditoria-claude`). Veredito: a maior parte das correções é real, mas 3 P1, 7 P2 e 4 P3 passaram pelos gates. Todos foram corrigidos em `d956eccb`, `851fe181` e `ca6...` (flake do anti-flood):
+
+| Item | Correção |
+|---|---|
+| P1-1 mídia pendente só em memória | Registro gravado na hora com `mediaPendente` durável; download bem-sucedido anexa `media.jsonl` (overlay por id lido em `readGroupMessages`); reinício não perde a mensagem (`collector.midia.test.ts`, `data-midia-overlay.test.ts`) |
+| P1-2 retenção sem lock e só jsonl | `aplicarRetencaoJsonl` sob `serializarArquivo(groupDir)`; `podarMidiaPorIdade` cobre mídia e `transcripts/`; teste de 200 appends concorrentes sem perda |
+| P1-3 shutdown saía sem flush | `pararAsync` (fila) antes de fechar; orçamento por fase com reserva de 35% para flush; `flush` sempre executa (testes de servidor travado e parar rejeitando) |
+| P2-1 slug composto no agendamento quebrava lembrete | `agendamento` grava `chave` completa e `slug` puro; testes de colisão ajustados |
+| P2-2 lock same-PID / corrida de retomada | `donoVivo(pid próprio)=true`; TTL configurável (`WAC_LOCK_TTL_MS`); restauração se o descarte não era o obsoleto; heartbeat de renovação |
+| P2-3 timeout 15s em mídia MCP | `timeoutEnvioMidiaMs` (30s + 1s/MB, até 5min) e erro orientando conferir o chat antes de reenviar; rotas do painel 60s |
+| P2-4 CI não barra Coolify | Documentado no README/compose: `build: .` não passa pelo gate; pinar imagem GHCR por sha |
+| P2-5 backup não cobre `/data` | `BACKUP_ROOT` no script (inclui `auth/`, `groups.config.json`), exclusões seguras, teste de restauração |
+| P2-6 backfill infinito bloqueando fila | Retry fora da fila com `setTimeout`/backoff e `stop` cancelando timers; teste A falha/B sucede |
+| P2-7 (P3) `resolvedAt: ""` no v1 | Aceito (reabre); ISO só para não vazio; doc atualizado |
+| P3 groups.sync, agendador pós-fila, agenda dono | `sync` preserva entradas fora da recarga; agendador não reenvia após aceite; filtro por chave composta sem fallback cruzando linhas |
+| v1 sem revisão de texto | Documentado: v1 é API de integrador, não aplica bloqueios de estilo da equipe |
+
+Gate após as correções: `npm test` 306 arquivos / 2538 testes verdes; `typecheck` root/web verdes; `biome check src` verde; `git diff --check` limpo.
