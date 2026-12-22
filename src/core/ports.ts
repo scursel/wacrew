@@ -15,6 +15,7 @@ import type {
   InboundReaction,
   InboundReceipt,
   MediaKind,
+  MediaOverlayRecord,
   MessageRecord,
   MetaEnvio,
   OutboundMedia,
@@ -165,6 +166,8 @@ export interface MessageStore {
   saveEdit(groupSlug: string, edit: EditRecord): Promise<void>;
   /** Anexa uma revogação ao deletes.jsonl (append-only; aplicada na leitura). */
   saveDelete(groupSlug: string, del: DeleteRecord): Promise<void>;
+  /** Anexa um overlay de mídia ao media.jsonl (append-only; último por targetId vence). */
+  saveMediaPath(groupSlug: string, overlay: MediaOverlayRecord): Promise<void>;
   /** Salva (sobrescreve) a foto do grupo em <slug>/avatar.jpg a partir de um stream. */
   saveAvatar(groupSlug: string, data: Readable): Promise<void>;
 }

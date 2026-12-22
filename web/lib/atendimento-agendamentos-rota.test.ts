@@ -53,13 +53,13 @@ describe('atendimento/agendamentos — chave completa por linha', () => {
     expect((await res.json()).agendamentos).toEqual([]);
   });
 
-  it('POST grava a chave completa no slug, não o slug puro da outra linha', async () => {
+  it('POST grava a chave completa em chave e o slug puro em slug', async () => {
     const res = await POST(pedido({
       chave: 'oficina--dm-1', servico: 'óleo', inicio: '2026-12-22T14:00:00.000Z',
     }));
     expect(res.status).toBe(200);
     expect(criarAgendamentoServico).toHaveBeenCalledWith(
-      expect.objectContaining({ chave: 'oficina--dm-1', slug: 'oficina--dm-1' }),
+      expect.objectContaining({ chave: 'oficina--dm-1', slug: 'dm-1' }),
     );
   });
 });

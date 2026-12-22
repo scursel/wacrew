@@ -263,6 +263,21 @@ export interface InboundReaction {
 }
 
 /** Registro persistido (uma linha do messages.jsonl). */
+/** Mídia que ainda não foi baixada (registro gravado na hora, overlay depois). */
+export interface MediaPendente {
+  kind: MediaKind;
+  mimetype: string | null;
+  fileExtension: string;
+  fileName: string;
+  tentativas: number;
+}
+
+/** Overlay append-only (media.jsonl): mídia que chegou DEPOIS do registro. */
+export interface MediaOverlayRecord {
+  targetId: string;
+  mediaPath: string;
+}
+
 export interface MessageRecord {
   id: string;
   /** ISO 8601. */
@@ -282,6 +297,12 @@ export interface MessageRecord {
   contactName?: string | null;
   /** Caminho relativo do arquivo de mídia (a partir de DATA_DIR), ou null. */
   mediaPath: string | null;
+  /**
+   * Marcador durável de mídia ainda pendente. O registro é gravado NA HORA
+   * (mediaPath null) para a mensagem/caption não sumirem se o coletor cair;
+   * quando o download resolve, o caminho real entra no sidecar media.jsonl.
+   */
+  mediaPendente?: MediaPendente;
   duracao_s?: number;
   paginas?: number;
   /** Só em mensagem da própria conta (ou de bot). Ver `Origem`. */

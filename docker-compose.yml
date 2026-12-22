@@ -13,6 +13,8 @@
 services:
   wacrew:
     build: .
+    # Produção (ex.: Coolify): prefira imagem GHCR fixada por sha em vez de build: .
+    # Troque `build: .` por `image: ghcr.io/sumioshi/wacrew:sha-<commit>`.
     restart: unless-stopped
     init: true
     logging:

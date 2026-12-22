@@ -55,7 +55,7 @@ Códigos: `unauthorized` (401), `forbidden` (403), `invalid_request` (400),
 | GET | `/health` | read | conexão do WhatsApp; serve de teste de credencial |
 | GET | `/chats` | read | lista os chats (`?q`, `?linha`, `?limit`, `?offset`) |
 | GET | `/chats/{slug}` | read | detalhe do chat e estado de triagem (aceita chave `<linha>--<slug>` ou `?linha=`) |
-| PATCH | `/chats/{slug}` | write | `mode`, `muted`, `note`, `tags`, `resolvedAt` (mesma chave/`?linha=`) |
+| PATCH | `/chats/{slug}` | write | `mode`, `muted`, `note`, `tags`, `resolvedAt` (ISO ou `""` para reabrir; mesma chave/`?linha=`) |
 | GET | `/chats/{slug}/messages` | read | histórico (`?limit`, `?before`) |
 | POST | `/chats/{slug}/messages` | write | envia texto ou mídia por URL |
 | GET | `/chats/{slug}/events` | read | SSE das mensagens novas |
@@ -118,9 +118,19 @@ curl -X POST https://<host>/api/v1/chats/meu-chat/messages \
 Sem a chave, cada chamada envia. Um retry cego já duplicou mensagem em chat de
 cliente aqui; a chave existe para isso não se repetir.
 
+Em mídia, o envio local espera de 30s até 5min (proporcional ao tamanho do
+arquivo). Se esse prazo estourar, o erro avisa que **a entrega pode estar em
+andamento** — confira o chat antes de reenviar para não duplicar o arquivo.
+
 A resposta traz o `mode` do chat: `confirm` significa que a convenção interna pede
 aprovação humana antes de mandar. A API **não bloqueia** — quem decide é o
 integrador, mas o dado está lá.
+
+A v1 é superfície de integração (token de API), não de atendente: **não aplica a
+revisão de conduta/estilo da equipe** (`motivoDeRecusa`, bloqueios de escrita da
+UI de atendimento). Esses bloqueios valem para mensagens enviadas pelo painel de
+atendimento; a API valida apenas formato e destino. Chame a revisão do lado do
+integrador se quiser o mesmo filtro.
 
 Por padrão o envio é humanizado (visto, digitando, pausas) e entra como entrega
 agendada. Nesse caso a resposta também traz:

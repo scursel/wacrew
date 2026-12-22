@@ -72,7 +72,7 @@ interface Conversa {
   file: string;
   /** Nome do arquivo vigiado dentro do diretório (fs.watch no diretório). */
   arquivo: string;
-  tipo: 'mensagem' | 'entrega' | 'reaction' | 'receipt' | 'edit' | 'delete' | 'atribuicao' | 'presence';
+  tipo: 'mensagem' | 'entrega' | 'reaction' | 'receipt' | 'edit' | 'delete' | 'media' | 'atribuicao' | 'presence';
   /** Offset do primeiro byte ainda não consumido como linha completa. */
   base: number;
   carry: Buffer;
@@ -161,6 +161,7 @@ export function abrirStreamEventos(
         ['receipt', 'receipts.jsonl'],
         ['edit', 'edits.jsonl'],
         ['delete', 'deletes.jsonl'],
+        ['media', 'media.jsonl'],
       ];
       for (const [tipo, arquivo] of sidecars) {
         novas.push({

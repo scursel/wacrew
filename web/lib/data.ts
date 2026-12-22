@@ -42,6 +42,8 @@ export interface MessageRecord {
   vcard?: string | null;
   contactName?: string | null;
   mediaPath: string | null;
+  /** Marcador durável de mídia ainda pendente (gravado na hora pelo coletor). */
+  mediaPendente?: MediaPendente;
   /** Só em mensagem da própria conta (ou de bot). Ver `Origem`. */
   origem?: Origem;
   /** Envio feito por uma pessoa no painel; `usuario` é o login dela. */
@@ -146,6 +148,20 @@ interface CallRecord {
   status: string;
   outcome: 'missed' | 'accepted' | 'rejected' | 'ongoing';
   timestamp: string;
+}
+
+export interface MediaPendente {
+  kind: 'audio' | 'video' | 'image' | 'document' | 'sticker' | 'gif';
+  mimetype: string | null;
+  fileExtension: string;
+  fileName: string;
+  tentativas: number;
+}
+
+/** Overlay de mídia (media.jsonl) — último por targetId vence. */
+interface MediaOverlay {
+  targetId: string;
+  mediaPath: string;
 }
 
 /** Edição persistida (edits.jsonl) — última por targetId vence. */
@@ -863,6 +879,33 @@ async function readEdits(slugs: string | string[], linhaContexto: string): Promi
   return byTarget;
 }
 
+/** Lê overlays de mídia (media.jsonl) — último por targetId vence. */
+async function readMediaOverlays(
+  slugs: string | string[],
+  linhaContexto: string,
+): Promise<Map<string, string>> {
+  const lista = Array.isArray(slugs) ? slugs : [slugs];
+  const byTarget = new Map<string, string>();
+  for (const slug of lista) {
+    const path = caminhoSidecar(slug, linhaContexto, 'media.jsonl');
+    if (!(await exists(path))) continue;
+    const linhas = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
+    for await (const line of linhas) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const o = JSON.parse(trimmed) as MediaOverlay;
+        if (o.targetId && typeof o.mediaPath === 'string' && o.mediaPath) {
+          byTarget.set(o.targetId, o.mediaPath);
+        }
+      } catch {
+        // linha corrompida
+      }
+    }
+  }
+  return byTarget;
+}
+
 /** Lê revogações (deletes.jsonl) — presença do targetId basta p/ marcar apagada. */
 async function readDeletes(slugs: string | string[], linhaContexto: string): Promise<Set<string>> {
   const lista = Array.isArray(slugs) ? slugs : [slugs];
@@ -1002,12 +1045,13 @@ export async function readGroupMessages(
     readReactions(sidecarSlugs, linhaId),
     opts.contatos ?? buildContacts(),
   ]);
-  const [receipts, polls, edits, deletes, calls] = await Promise.all([
+  const [receipts, polls, edits, deletes, calls, mediaOverlays] = await Promise.all([
     readReceipts(sidecarSlugs, contacts, linhaId),
     readPolls(chaveOuSlug, contacts),
     readEdits(sidecarSlugs, linhaId),
     readDeletes(sidecarSlugs, linhaId),
     readCalls(chaveOuSlug, contacts),
+    readMediaOverlays(sidecarSlugs, linhaId),
   ]);
   const views = await Promise.all(
     records.map(async (r) => {
@@ -1016,16 +1060,21 @@ export async function readGroupMessages(
       // Apagada: esconde conteúdo/mídia/transcrição, preserva autor+timestamp.
       // Editada: troca o texto pelo novo e marca o selo (não toca mídia).
       const text = deleted ? '' : (edit ? edit.newText : r.text);
+      const mediaPathBruto = r.mediaPath ?? mediaOverlays.get(r.id) ?? null;
+      // Mídia resolvida pelo overlay (ou nunca pendente): o marcador sai da view.
+      const { mediaPendente, ...semPendente } = r;
+      const midiaPendente = Boolean(mediaPendente) && !mediaOverlays.has(r.id);
       return {
-        ...r,
+        ...semPendente,
+        ...(midiaPendente ? { mediaPendente } : {}),
         text,
         // mediaPath devolvido à UI é relativo à raiz do painel: nas linhas
         // não-principais ganha o prefixo do dataDir dela (a mídia em disco
         // continua relativa à linha; a transcrição lê pelo caminho cru).
-        mediaPath: deleted || !r.mediaPath ? null : caminhoMediaNaLinha(linhaRec, r.mediaPath),
+        mediaPath: deleted || !mediaPathBruto ? null : caminhoMediaNaLinha(linhaRec, mediaPathBruto),
         location: deleted ? undefined : r.location,
         vcard: deleted ? undefined : r.vcard,
-        transcript: deleted ? null : await readTranscript(chaveOuSlug, r.mediaPath),
+        transcript: deleted ? null : await readTranscript(chaveOuSlug, mediaPathBruto),
         reactions: reactions.get(r.id) ?? [],
         receipt: r.fromMe ? (receipts.get(r.id) ?? null) : null,
         poll: r.type === 'poll' ? (polls.get(r.id) ?? null) : null,

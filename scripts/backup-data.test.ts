@@ -57,4 +57,36 @@ describe('scripts/backup-data.sh', () => {
     expect(await readFile(join(extraido, 'image', 'foto.jpg'), 'utf8')).toBe('bin');
     expect(await readdir(join(extraido, 'image'))).toEqual(['foto.jpg']);
   });
+
+  it('BACKUP_ROOT inclui auth (sessão) e groups.config.json e restaura o volume', async () => {
+    const root = join(raiz, 'volume');
+    const destino = join(raiz, 'backups-root');
+    await mkdir(join(root, 'data', 'grupo-a'), { recursive: true });
+    await mkdir(join(root, 'auth', 'oficina'), { recursive: true });
+    await writeFile(join(root, 'auth', 'creds.json'), '{"me":{}}');
+    await writeFile(join(root, 'auth', 'oficina', 'creds.json'), '{"oficina":true}');
+    await writeFile(join(root, 'groups.config.json'), '[{"jid":"x@g.us"}]');
+    await writeFile(join(root, 'data', 'grupo-a', 'messages.jsonl'), '{"id":"1"}\n');
+    await writeFile(join(root, 'groups.config.json.tmp'), 'lixo');
+    await mkdir(join(root, 'tailscale'), { recursive: true });
+    await writeFile(join(root, 'tailscale', 'state.json'), 'nao');
+
+    execFileSync('bash', [SCRIPT, destino, '3'], {
+      env: { ...process.env, BACKUP_ROOT: root, DATA_DIR: join(root, 'data') },
+    });
+    const backups = (await readdir(destino)).filter((f) => f.startsWith('backup-'));
+    expect(backups).toHaveLength(1);
+
+    const restore = join(raiz, 'restore-root');
+    await mkdir(restore, { recursive: true });
+    execFileSync('tar', ['-xzf', join(destino, backups[0]), '-C', restore]);
+
+    const base = join(restore, 'volume');
+    expect(await readFile(join(base, 'auth', 'creds.json'), 'utf8')).toBe('{"me":{}}');
+    expect(await readFile(join(base, 'auth', 'oficina', 'creds.json'), 'utf8')).toBe('{"oficina":true}');
+    expect(await readFile(join(base, 'groups.config.json'), 'utf8')).toBe('[{"jid":"x@g.us"}]');
+    expect(await readFile(join(base, 'data', 'grupo-a', 'messages.jsonl'), 'utf8')).toContain('"id":"1"');
+    await expect(readFile(join(base, 'groups.config.json.tmp'), 'utf8')).rejects.toThrow();
+    await expect(readFile(join(base, 'tailscale', 'state.json'), 'utf8')).rejects.toThrow();
+  });
 });

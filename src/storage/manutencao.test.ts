@@ -1,12 +1,24 @@
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { serializarArquivo } from './atomic.js';
 import {
   alertarDiscoSeCheio,
   aplicarRetencaoJsonl,
+  aplicarRetencaoNoDataDir,
   limparTemporariosOrfaos,
   linhasPermitidas,
+  podarMidiaPorIdade,
   verificarDisco,
 } from './manutencao.js';
 
@@ -99,5 +111,76 @@ describe('verificarDisco / alertarDiscoSeCheio', () => {
     const warn = vi.fn();
     await alertarDiscoSeCheio('/qualquer', { warn }, { limitePct: 90, statfsFn });
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('retenção concorrente e mídia', () => {
+  it('não perde mensagens novas quando retenção e appends concorrem no mesmo groupDir', async () => {
+    const groupDir = join(dir, 'grupo');
+    await mkdir(groupDir, { recursive: true });
+    const jsonl = join(groupDir, 'messages.jsonl');
+    const corte = Date.parse('2026-12-01T00:00:00.000Z');
+    await writeFile(
+      jsonl,
+      `${JSON.stringify({ id: 'velha', timestamp: '2026-11-01T00:00:00.000Z' })}\n`,
+    );
+
+    const TOTAL = 200;
+    const agora = Date.now();
+    const escritor = (async () => {
+      for (let i = 0; i < TOTAL; i++) {
+        await serializarArquivo(groupDir, async () => {
+          const rec = { id: `nova-${i}`, timestamp: new Date(agora + i).toISOString() };
+          await appendFile(jsonl, `${JSON.stringify(rec)}\n`, 'utf8');
+        });
+      }
+    })();
+    const retencao = aplicarRetencaoNoDataDir(dir, corte);
+    await Promise.all([escritor, retencao]);
+
+    const linhas = (await readFile(jsonl, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    expect(linhas.some((l) => l.id === 'velha')).toBe(false);
+    expect(linhas).toHaveLength(TOTAL);
+    expect(new Set(linhas.map((l) => l.id)).size).toBe(TOTAL);
+  });
+
+  it('remove mídia e transcripts antigos por idade e preserva recentes e sidecars', async () => {
+    const groupDir = join(dir, 'grupo');
+    const antigo = new Date(Date.now() - 10 * 86_400_000);
+    const nomesAntigos: string[] = [];
+    for (const kind of ['image', 'video', 'audio', 'document', 'sticker', 'gif']) {
+      await mkdir(join(groupDir, kind), { recursive: true });
+      const f = join(groupDir, kind, 'velho.bin');
+      await writeFile(f, 'x');
+      await utimes(f, antigo, antigo);
+      nomesAntigos.push(f);
+    }
+    await mkdir(join(groupDir, 'transcripts'), { recursive: true });
+    const txtAntigo = join(groupDir, 'transcripts', 'velho.txt');
+    await writeFile(txtAntigo, 'x');
+    await utimes(txtAntigo, antigo, antigo);
+    nomesAntigos.push(txtAntigo);
+
+    const recente = join(groupDir, 'image', 'novo.jpg');
+    await writeFile(recente, 'x');
+    const sidecarJson = join(groupDir, 'image', 'meta.json');
+    const sidecarJsonl = join(groupDir, 'image', 'meta.jsonl');
+    const avatar = join(groupDir, 'avatar.jpg');
+    for (const f of [sidecarJson, sidecarJsonl]) {
+      await writeFile(f, 'x');
+      await utimes(f, antigo, antigo);
+    }
+    await writeFile(avatar, 'x');
+    await utimes(avatar, antigo, antigo);
+
+    const r = await podarMidiaPorIdade(groupDir, Date.now() - 5 * 86_400_000);
+    expect(r.removidos).toBe(nomesAntigos.length);
+    for (const f of nomesAntigos) await expect(stat(f)).rejects.toThrow();
+    for (const f of [recente, sidecarJson, sidecarJsonl, avatar]) {
+      await expect(stat(f)).resolves.toBeTruthy();
+    }
   });
 });

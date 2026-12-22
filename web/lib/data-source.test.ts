@@ -640,3 +640,34 @@ describe('timeout nas chamadas locais ao control server e teto de mídia', () =>
     expect(() => validarTamanhoMidia(join(dir, 'nao-existe.bin'), 64)).not.toThrow();
   });
 });
+
+describe('dsSendMedia LOCAL — timeout proporcional e aviso contra duplicata', () => {
+  beforeEach(() => {
+    vi.stubEnv('WAC_MCP_REMOTE', '');
+    vi.stubEnv('WAC_CLOUD_URL', '');
+  });
+
+  it('timeoutEnvioMidiaMs cresce com o tamanho do arquivo e respeita o teto de 5min', async () => {
+    const { mkdtemp: md, writeFile: wf, truncate } = await import('node:fs/promises');
+    const dir = await md(join(tmpdir(), 'wac-timeout-'));
+    const pequeno = join(dir, 'a.bin');
+    await wf(pequeno, Buffer.alloc(1024 * 1024));
+    const grande = join(dir, 'grande.bin');
+    await wf(grande, '');
+    await truncate(grande, 400 * 1024 * 1024);
+    const { timeoutEnvioMidiaMs } = await import('./data-source');
+    expect(timeoutEnvioMidiaMs(undefined)).toBe(30_000);
+    expect(timeoutEnvioMidiaMs('/nao/existe/aqui.bin')).toBe(30_000);
+    expect(timeoutEnvioMidiaMs(pequeno)).toBe(31_000);
+    expect(timeoutEnvioMidiaMs(grande)).toBe(5 * 60_000);
+  });
+
+  it('timeout no envio local avisa que a entrega pode estar em andamento (não reenviar às cegas)', async () => {
+    const erroTimeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(erroTimeout);
+    const { dsSendMedia } = await import('./data-source');
+    await expect(
+      dsSendMedia({ jid: 'x@g.us', kind: 'video', path: '/nao/existe/video.mp4' }),
+    ).rejects.toThrow(/pode estar em andamento/);
+  });
+});

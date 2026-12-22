@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { criarAgendamentoServico, lerAgendamentos } from "@/lib/agendamento";
 import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
-import { normalizarChave } from "@/lib/linhas";
+import { normalizarChave, slugDeChave } from "@/lib/linhas";
 import { registroDeLinhas } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
     }
     const resultado = await criarAgendamentoServico({
       chave,
-      slug: chave,
+      slug: slugDeChave(chave, registroDeLinhas()),
       servico,
       inicio,
       fim: typeof corpo.fim === "string" && corpo.fim.trim() ? corpo.fim.trim() : null,

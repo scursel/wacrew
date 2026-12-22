@@ -195,7 +195,7 @@ describe('agendamentos: mesmo slug nas duas linhas', () => {
         inicio: '2026-12-22T14:00:00.000Z', estado: 'local', criadoEm: '2026-12-21T14:00:00.000Z', criadoPor: 'b',
       },
       o: {
-        id: 'o', chave: CHAVE_OFICINA_DM, slug: CHAVE_OFICINA_DM, servico: 'oficina',
+        id: 'o', chave: CHAVE_OFICINA_DM, slug: 'dm-1', servico: 'oficina',
         inicio: '2026-12-22T15:00:00.000Z', estado: 'local', criadoEm: '2026-12-21T15:00:00.000Z', criadoPor: 'b',
       },
     } as never);
@@ -214,14 +214,14 @@ describe('agendamentos: mesmo slug nas duas linhas', () => {
     expect((await ro.json()).agendamentos.map((a: { id: string }) => a.id)).toEqual(['o']);
   });
 
-  it('POST grava a chave completa da linha, não o slug nu', async () => {
+  it('POST grava a chave completa da linha e o slug puro', async () => {
     const res = await POST(new Request('http://localhost/api/atendimento/agendamentos', {
       method: 'POST',
       body: JSON.stringify({ chave: CHAVE_OFICINA_DM, servico: 'óleo', inicio: '2026-12-22T14:00:00.000Z' }),
     }));
     expect(res.status).toBe(200);
     expect(agendamento.criarAgendamentoServico).toHaveBeenCalledWith(
-      expect.objectContaining({ chave: CHAVE_OFICINA_DM, slug: CHAVE_OFICINA_DM }),
+      expect.objectContaining({ chave: CHAVE_OFICINA_DM, slug: DM }),
     );
   });
 });

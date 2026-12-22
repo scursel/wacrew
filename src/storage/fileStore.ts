@@ -10,6 +10,7 @@ import type {
   DeleteRecord,
   EditRecord,
   MediaKind,
+  MediaOverlayRecord,
   MessageRecord,
   PollRecord,
   PollVoteRecord,
@@ -258,6 +259,14 @@ export class FileStore implements MessageStore {
       const dir = this.groupDir(groupSlug);
       await mkdir(dir, { recursive: true });
       await appendFile(join(dir, 'deletes.jsonl'), `${JSON.stringify(del)}\n`, 'utf8');
+    });
+  }
+
+  async saveMediaPath(groupSlug: string, overlay: MediaOverlayRecord): Promise<void> {
+    return serializarArquivo(this.groupDir(groupSlug), async () => {
+      const dir = this.groupDir(groupSlug);
+      await mkdir(dir, { recursive: true });
+      await appendFile(join(dir, 'media.jsonl'), `${JSON.stringify(overlay)}\n`, 'utf8');
     });
   }
 

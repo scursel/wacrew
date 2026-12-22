@@ -1,6 +1,7 @@
 import type { Dirent } from 'node:fs';
 import { readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { serializarArquivo } from './atomic.js';
 
 /** TTL padrão para arquivos temporários órfãos (`.tmp`/`.part`). */
 export const TTL_TEMPORARIOS_MS = 60 * 60 * 1000;
@@ -108,43 +109,93 @@ export async function aplicarRetencaoJsonl(
   path: string,
   corteMs: number,
 ): Promise<{ descartadas: number }> {
-  let bruto: string;
-  try {
-    bruto = await readFile(path, 'utf8');
-  } catch {
-    return { descartadas: 0 };
-  }
-  const linhas = bruto.split('\n').filter((l) => l.trim());
-  const { permitidas, descartadas } = linhasPermitidas(linhas, corteMs);
-  if (descartadas === 0) return { descartadas: 0 };
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(tmp, permitidas.length ? `${permitidas.join('\n')}\n` : '', 'utf8');
-  await rename(tmp, path);
-  return { descartadas };
+  // Lock por groupDir (o mesmo do FileStore.saveRecord) para não disputar com
+  // o append de mensagens novas durante leitura+filtro+rename.
+  const groupDir = dirname(path);
+  return serializarArquivo(groupDir, async () => {
+    let bruto: string;
+    try {
+      bruto = await readFile(path, 'utf8');
+    } catch {
+      return { descartadas: 0 };
+    }
+    const linhas = bruto.split('\n').filter((l) => l.trim());
+    const { permitidas, descartadas } = linhasPermitidas(linhas, corteMs);
+    if (descartadas === 0) return { descartadas: 0 };
+    const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+    await writeFile(tmp, permitidas.length ? `${permitidas.join('\n')}\n` : '', 'utf8');
+    await rename(tmp, path);
+    return { descartadas };
+  });
 }
 
-/** Aplica retenção a todos os `messages.jsonl` sob `<dataDir>/<slug>/`. */
+const PASTAS_MIDIA = ['image', 'video', 'audio', 'document', 'sticker', 'gif'];
+
+/**
+ * Remove mídia (`<grupo>/<kind>/...`) e transcrições (`<grupo>/transcripts/*.txt`)
+ * com mtime anterior a `corteMs`. Não toca sidecars (`*.jsonl`, `*.json`, `avatar.jpg`).
+ * Deve ser chamada sob `serializarArquivo(groupDir)` (aplicarRetencaoNoDataDir faz isso).
+ */
+export async function podarMidiaPorIdade(
+  groupDir: string,
+  corteMs: number,
+): Promise<{ removidos: number }> {
+  let removidos = 0;
+  const podarDir = async (pasta: string, filtro: (nome: string) => boolean): Promise<void> => {
+    let entradas: Dirent[];
+    try {
+      entradas = await readdir(pasta, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entradas) {
+      if (!e.isFile() || !filtro(e.name)) continue;
+      const caminho = join(pasta, e.name);
+      try {
+        const info = await stat(caminho);
+        if (info.mtimeMs >= corteMs) continue;
+        await rm(caminho, { force: true });
+        removidos++;
+      } catch {
+        /* sumiu: segue */
+      }
+    }
+  };
+  const ehSidecar = (nome: string): boolean =>
+    nome.endsWith('.json') || nome.endsWith('.jsonl') || nome === 'avatar.jpg';
+  for (const kind of PASTAS_MIDIA) {
+    await podarDir(join(groupDir, kind), (nome) => !ehSidecar(nome));
+  }
+  await podarDir(join(groupDir, 'transcripts'), (nome) => nome.endsWith('.txt'));
+  return { removidos };
+}
+
+/** Aplica retenção a todos os grupos sob `<dataDir>/<slug>/`. */
 export async function aplicarRetencaoNoDataDir(
   dataDir: string,
   corteMs: number,
-): Promise<{ arquivos: number; descartadas: number }> {
+): Promise<{ arquivos: number; descartadas: number; midiaRemovida: number }> {
   let arquivos = 0;
   let descartadas = 0;
+  let midiaRemovida = 0;
   let grupos: Dirent[];
   try {
     grupos = await readdir(dataDir, { withFileTypes: true });
   } catch {
-    return { arquivos, descartadas };
+    return { arquivos, descartadas, midiaRemovida };
   }
   for (const g of grupos) {
     if (!g.isDirectory()) continue;
-    const r = await aplicarRetencaoJsonl(join(dataDir, g.name, 'messages.jsonl'), corteMs);
+    const groupDir = join(dataDir, g.name);
+    const r = await aplicarRetencaoJsonl(join(groupDir, 'messages.jsonl'), corteMs);
     if (r.descartadas > 0) {
       arquivos++;
       descartadas += r.descartadas;
     }
+    const m = await serializarArquivo(groupDir, () => podarMidiaPorIdade(groupDir, corteMs));
+    midiaRemovida += m.removidos;
   }
-  return { arquivos, descartadas };
+  return { arquivos, descartadas, midiaRemovida };
 }
 
 export interface DiscoStatus {

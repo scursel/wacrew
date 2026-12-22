@@ -128,7 +128,11 @@ Then open `http://localhost:3000/config` to scan the QR code.
 
 <sub>Referral link: you get a discount, and the project earns a commission that helps keep it maintained.</sub>
 
-**Other clouds.** Run the prebuilt image `ghcr.io/sumioshi/wacrew` or build the `Dockerfile` on any host with a volume at `/data`. Set `PANEL_USER` and `PANEL_PASS` to protect the panel with login; without them the panel is open, which is only fine on localhost.
+**Other clouds.** Run the prebuilt image `ghcr.io/sumioshi/wacrew` or build the `Dockerfile` on any host with a volume at `/data`.
+
+> **Deploy gate (Coolify/`build: .`).** Platforms that build from the `main` branch (as the compose file's `build: .` does) do **not** go through the GHCR CI gate: a broken commit can reach production before the image is published. For production, deploy the GHCR image pinned by sha (`ghcr.io/sumioshi/wacrew:sha-<commit>`); switch `build: .` to `image:` with that tag.
+
+> **Backup includes the whole volume.** The WhatsApp session lives in `/data/auth`, not only `/data/data`; also run `BACKUP_ROOT=/data scripts/backup-data.sh` so auth and `groups.config.json` are restorable. Set `PANEL_USER` and `PANEL_PASS` to protect the panel with login; without them the panel is open, which is only fine on localhost.
 
 ## MCP tools
 

@@ -29,6 +29,7 @@ import type {
   InboundPresence,
   InboundReaction,
   InboundReceipt,
+  MediaPendente,
   MessageRecord,
   PollRecord,
   PollVoteRecord,
@@ -142,13 +143,24 @@ export class Collector {
       msg.id,
       msg.media.fileExtension,
     );
+    const media = msg.media;
     const midia = await this.baixarESalvarMidia(msg, slug, fileName);
     if (midia.ok) {
       await this.gravarRegistro(msg, slug, midia.path);
       return;
     }
-    // Falha/timeout: não grava `mediaPath:null` permanente — enfileira para
-    // reenvio e só grava o registro quando a mídia resolver (ou esgotar).
+    // Falha/timeout: grava o registro JÁ (mediaPath null + marcador durável)
+    // para a mensagem/legenda não sumirem se o coletor reiniciar; o retry
+    // anexa o mediaPath no sidecar media.jsonl (overlay na leitura).
+    // Limitação conhecida no boot: sem o download() do Baileys ao vivo não há
+    // como rebaixar a mídia — o registro aparece com midia_pendente=true.
+    await this.gravarRegistro(msg, slug, null, {
+      kind: media.kind,
+      mimetype: media.mimetype,
+      fileExtension: media.fileExtension,
+      fileName,
+      tentativas: 0,
+    });
     this.enfileirarMidiaPendente(msg, slug, fileName);
   }
 
@@ -157,6 +169,7 @@ export class Collector {
     msg: InboundMessage,
     slug: string,
     mediaPath: string | null,
+    mediaPendente?: MediaPendente,
   ): Promise<void> {
     const record: MessageRecord = {
       id: msg.id,
@@ -175,6 +188,7 @@ export class Collector {
       ...(msg.vcard ? { vcard: msg.vcard } : {}),
       ...(msg.contactName ? { contactName: msg.contactName } : {}),
       mediaPath,
+      ...(mediaPendente ? { mediaPendente } : {}),
       ...(msg.duracao_s ? { duracao_s: msg.duracao_s } : {}),
       ...(msg.paginas ? { paginas: msg.paginas } : {}),
       ...(msg.origem ? { origem: msg.origem } : {}),
@@ -457,7 +471,7 @@ export class Collector {
     if (tentativas > max) {
       this.midiasPendentes.delete(chave);
       logger.error({ group: msg.groupName, id: msg.id }, 'Mídia pendente esgotou tentativas.');
-      void this.gravarRegistro(msg, slug, null);
+      // O registro já existe com mediaPendente; fica midia_pendente=true.
       return;
     }
     const retryMs = this.mediaOpts.midiaRetryMs ?? 30_000;
@@ -475,7 +489,17 @@ export class Collector {
     this.midiasPendentes.delete(chave);
     const midia = await this.baixarESalvarMidia(pendente.msg, pendente.slug, pendente.fileName);
     if (midia.ok) {
-      await this.gravarRegistro(pendente.msg, pendente.slug, midia.path);
+      try {
+        await this.store.saveMediaPath(pendente.slug, {
+          targetId: pendente.msg.id,
+          mediaPath: midia.path,
+        });
+      } catch (err) {
+        logger.error(
+          { err, group: pendente.msg.groupName, id: pendente.msg.id },
+          'Falha ao gravar overlay de mídia.',
+        );
+      }
       return;
     }
     this.midiasPendentes.set(chave, pendente);

@@ -72,6 +72,8 @@ export class BackfillGrupos {
   /** jids em aguardando_ancora — liberados quando chega a 1ª msg gravada. */
   private readonly esperandoAncora = new Set<string>();
   private readonly falhas = new Map<string, number>();
+  /** Timers de retry (backoff) por jid — fora da fila, não bloqueiam os demais. */
+  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly deps: BackfillGruposDeps) {
     this.path = join(deps.dataDir, SIDECAR_NAME);
@@ -169,6 +171,22 @@ export class BackfillGrupos {
 
   stop(): void {
     this.parado = true;
+    for (const t of this.retries.values()) clearTimeout(t);
+    this.retries.clear();
+  }
+
+  private agendarRetry(jid: string, ms: number): void {
+    if (this.parado) return;
+    const anterior = this.retries.get(jid);
+    if (anterior) clearTimeout(anterior);
+    const t = setTimeout(() => {
+      this.retries.delete(jid);
+      if (this.parado) return;
+      this.enfileirar(jid);
+      void this.bombear();
+    }, ms);
+    t.unref?.();
+    this.retries.set(jid, t);
   }
 
   private enfileirar(jid: string): void {
@@ -279,8 +297,8 @@ export class BackfillGrupos {
         this.estados.set(jid, { ...estado, status: 'pendente' });
         await this.persistir();
       }
-      await delay(Math.min(30_000, 1_000 * 2 ** Math.min(falhas - 1, 4)));
-      if (!this.parado) this.enfileirar(jid);
+      // Reagenda fora da fila: um grupo que falha sempre não segura os demais.
+      this.agendarRetry(jid, Math.min(30_000, 1_000 * 2 ** Math.min(falhas - 1, 5)));
       return;
     }
 

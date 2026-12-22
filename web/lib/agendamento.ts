@@ -5,7 +5,7 @@ import { dsAgendaCriar, dsAgendaEstado } from "./data-source";
 import type { EntradaEvento, Evento } from "./google/evento";
 import { writeJsonAtomic } from "./json-store";
 import { aprovarJob, criarJob, type JobPainel } from "./jobs";
-import { normalizarChave } from "./linhas";
+import { normalizarChave, slugDeChave } from "./linhas";
 import { DATA_DIR, registroDeLinhas } from "./paths";
 import { readTriage } from "./triage";
 import { veiculosEfetivos, type Veiculo } from "./veiculos";
@@ -153,17 +153,24 @@ export async function criarAgendamentoServico(
 ): Promise<{ agendamento: AgendamentoRecord; confirmacaoTexto: string; destinoJid: string | null }> {
   const agora = deps.agora?.() ?? Date.now();
   const agoraIso = new Date(agora).toISOString();
-  const chaveNormalizada = (() => {
+  const registro = (() => {
     try {
-      return normalizarChave(opts.chave, registroDeLinhas());
+      return registroDeLinhas();
     } catch {
-      return normalizarChave(opts.chave);
+      return undefined;
     }
   })();
+  const chaveNormalizada = normalizarChave(opts.chave, registro);
+  // O coletor procura a conversa pelo SLUG PURO (diretório em DATA_DIR);
+  // a chave composta só identifica a linha. Nunca passar a chave composta
+  // como slug (quebra lembrete/ausência em linha secundária).
+  const slugPuro = slugDeChave(chaveNormalizada, registro);
 
-const [contato, destinoJid] = await Promise.all([
-    lerContatosCrm().then((crm) => crm[chaveNormalizada] ?? (chaveNormalizada === opts.slug ? crm[opts.slug] : undefined) ?? null).catch(() => null),
-    (deps.resolverJid ? deps.resolverJid(opts.chave) : destinoDaChave(opts.chave)).catch(() => null),
+  const [contato, destinoJid] = await Promise.all([
+    lerContatosCrm()
+      .then((crm) => crm[chaveNormalizada] ?? (slugPuro !== chaveNormalizada ? crm[slugPuro] : undefined) ?? null)
+      .catch(() => null),
+    (deps.resolverJid ? deps.resolverJid(chaveNormalizada) : destinoDaChave(chaveNormalizada)).catch(() => null),
   ]);
   const veiculo: Veiculo | null = contato
     ? (veiculosEfetivos(contato).find((v) => v.id === opts.veiculoId) ??
@@ -194,7 +201,7 @@ const [contato, destinoJid] = await Promise.all([
   const base: AgendamentoRecord = {
     id: randomUUID(),
     chave: chaveNormalizada,
-    slug: opts.slug,
+    slug: slugPuro,
     servico: opts.servico,
     ...(veiculo?.id ? { veiculoId: veiculo.id } : {}),
     inicio: opts.inicio,
@@ -228,7 +235,7 @@ const [contato, destinoJid] = await Promise.all([
     const autonomo = triage?.autonomo?.[chaveNormalizada] === true;
     lembreteJobId = await criarLembrete({
       chave: chaveNormalizada,
-      slug: opts.slug,
+      slug: slugPuro,
       jid: destinoJid,
       texto: textoLembreteAgendamento({ servico: opts.servico, inicio: opts.inicio, veiculoRotulo }),
       executarEm: executarLembrete.toISOString(),

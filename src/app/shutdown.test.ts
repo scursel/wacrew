@@ -45,12 +45,17 @@ it('aguarda promessas em voo antes de sair (mensagem pendente é concluída)', a
   expect(ordem).toEqual(['drenando', 'drenado', 'flush']);
 });
 
-it('não sai antes do prazo quando o server.close trava, e sai depois dele', async () => {
+it('server.close travado não consome todo o prazo e o flush ainda roda', async () => {
   let exitCode: number | null = null;
+  let flushRodou = false;
   const iniciado = Date.now();
   const shutdown = criarShutdown({
     fecharServidor: () => fecharServidorComPrazo({ close: () => {} }, 120),
-    flush: [async () => {}],
+    flush: [
+      async () => {
+        flushRodou = true;
+      },
+    ],
     exit: (c) => {
       exitCode = c;
     },
@@ -58,7 +63,103 @@ it('não sai antes do prazo quando o server.close trava, e sai depois dele', asy
   });
   await shutdown('SIGTERM');
   expect(exitCode).toBe(0);
-  expect(Date.now() - iniciado).toBeGreaterThanOrEqual(100);
+  expect(flushRodou).toBe(true);
+  expect(Date.now() - iniciado).toBeGreaterThanOrEqual(20);
+  expect(Date.now() - iniciado).toBeLessThan(120);
+});
+
+it('servidor que nunca fecha não impede o flush de rodar', async () => {
+  let exitCode: number | null = null;
+  let flushRodou = false;
+  const iniciado = Date.now();
+  const shutdown = criarShutdown({
+    fecharServidor: () => new Promise<void>(() => {}),
+    flush: [
+      async () => {
+        flushRodou = true;
+      },
+    ],
+    exit: (c) => {
+      exitCode = c;
+    },
+    timeoutMs: 400,
+  });
+  await shutdown('SIGTERM');
+  expect(exitCode).toBe(0);
+  expect(flushRodou).toBe(true);
+  // O servidor travado não pode estourar o prazo total.
+  expect(Date.now() - iniciado).toBeLessThan(400);
+});
+
+it('parar síncrono que lança e pararAsync que rejeita não impedem o flush', async () => {
+  let exitCode: number | null = null;
+  let asyncChamado = false;
+  let flushRodou = false;
+  const ordem: string[] = [];
+  const shutdown = criarShutdown({
+    parar: [
+      () => {
+        ordem.push('parar-sync');
+        throw new Error('falha sync');
+      },
+    ],
+    pararAsync: [
+      async () => {
+        ordem.push('parar-async');
+        asyncChamado = true;
+        throw new Error('falha async');
+      },
+    ],
+    fecharServidor: async () => {
+      ordem.push('fechar');
+    },
+    flush: [
+      async () => {
+        ordem.push('flush');
+        flushRodou = true;
+      },
+    ],
+    exit: (c) => {
+      exitCode = c;
+    },
+    timeoutMs: 500,
+  });
+  await shutdown('SIGTERM');
+  expect(exitCode).toBe(0);
+  expect(asyncChamado).toBe(true);
+  expect(flushRodou).toBe(true);
+  expect(ordem).toEqual(['parar-sync', 'parar-async', 'fechar', 'flush']);
+});
+
+it('respeita o timeout total mesmo com fases travadas, mas ainda executa o flush', async () => {
+  let exitCode: number | null = null;
+  let flushRodou = false;
+  const iniciado = Date.now();
+  const shutdown = criarShutdown({
+    pararAsync: [
+      () => {
+        setTimeout(() => {}, 100);
+        return new Promise<void>(() => {});
+      },
+    ],
+    fecharServidor: () => new Promise<void>(() => {}),
+    aguardarEmVoo: () => new Promise<void>(() => {}),
+    flush: [
+      async () => {
+        flushRodou = true;
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      },
+    ],
+    exit: (c) => {
+      exitCode = c;
+    },
+    timeoutMs: 500,
+  });
+  await shutdown('SIGTERM');
+  const decorrido = Date.now() - iniciado;
+  expect(exitCode).toBe(0);
+  expect(flushRodou).toBe(true);
+  expect(decorrido).toBeLessThan(800);
 });
 
 it('flush grava o debounce pendente de AncorasGruposStore e a fila do StatusStore', async () => {

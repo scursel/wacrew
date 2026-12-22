@@ -152,6 +152,25 @@ describe("GET/PATCH /chats/{slug} com chave composta e ?linha=", () => {
     expect(data.triage.note).toBeNull();
     expect(data.triage.resolvedAt).toBeNull();
   });
+
+  it("PATCH com resolvedAt vazio reabre o chat (remove a resolução)", async () => {
+    const marca = await PATCH_CHAT(
+      req(`/chats/${SLUG}`, {
+        method: "PATCH",
+        body: JSON.stringify({ resolvedAt: "2026-10-08T12:30:00Z" }),
+      }),
+    );
+    expect(marca.status).toBe(200);
+    const marcado = (await marca.json()) as { data: { triage: { resolvedAt: string | null } } };
+    expect(marcado.data.triage.resolvedAt).toBe("2026-10-08T12:30:00Z");
+
+    const reabre = await PATCH_CHAT(
+      req(`/chats/${SLUG}`, { method: "PATCH", body: JSON.stringify({ resolvedAt: "" }) }),
+    );
+    expect(reabre.status).toBe(200);
+    const { data } = (await reabre.json()) as { data: { triage: { resolvedAt: string | null } } };
+    expect(data.triage.resolvedAt).toBeNull();
+  });
 });
 
 describe("jidDoSlug propaga a linha explícita", () => {

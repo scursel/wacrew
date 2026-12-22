@@ -277,6 +277,17 @@ export function validarTamanhoMidia(path: string, teto: number = TETO_MIDIA_BYTE
 
 const TIMEOUT_CONTROLE_MS = 15_000;
 const TIMEOUT_CONTROLE_AGUARDAR_MS = 15 * 60_000;
+/** Envio de mídia: base 30s + 1s/MB (arquivo grande demora), com teto de 5min. */
+const TIMEOUT_ENVIO_MIDIA_BASE_MS = 30_000;
+const TIMEOUT_ENVIO_MIDIA_POR_MB_MS = 1_000;
+const TIMEOUT_ENVIO_MIDIA_MAX_MS = 5 * 60_000;
+
+/** Quanto esperar o `/send-media` local antes de desistir (proporcional ao tamanho do arquivo). */
+export function timeoutEnvioMidiaMs(path: string | undefined): number {
+  if (!path || !existsSync(path)) return TIMEOUT_ENVIO_MIDIA_BASE_MS;
+  const mb = Math.ceil(statSync(path).size / (1024 * 1024));
+  return Math.min(TIMEOUT_ENVIO_MIDIA_BASE_MS + mb * TIMEOUT_ENVIO_MIDIA_POR_MB_MS, TIMEOUT_ENVIO_MIDIA_MAX_MS);
+}
 
 /**
  * fetch ao control server local com timeout (o proxy /api/control usa os mesmos
@@ -294,7 +305,7 @@ async function fetchControle(
     return await fetch(url, { ...init, signal });
   } catch (e) {
     if (opts.sinal?.aborted) throw e;
-    if (timeout.aborted) {
+    if (timeout.aborted || (e instanceof Error && e.name === 'TimeoutError')) {
       throw new Error(`coletor não respondeu em ${Math.round(timeoutMs / 1000)}s (${opts.acao})`);
     }
     throw e;
@@ -547,8 +558,20 @@ export async function dsSendMedia(args: SendMediaArgs, extra: SendExtra = {}): P
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...args, slug: args.slug ? slugPuroDoPedido(args.slug) : undefined, linha: undefined }),
     },
-    { sinal: extra.signal, acao: 'enviar mídia' },
-  );
+    {
+      timeoutMs: timeoutEnvioMidiaMs(args.path),
+      sinal: extra.signal,
+      acao: 'enviar mídia',
+    },
+  ).catch((e: unknown) => {
+    if (e instanceof Error && e.message.startsWith('coletor não respondeu em')) {
+      throw new ErroColetor(
+        `${e.message}: a entrega pode estar em andamento — confira no chat antes de reenviar`,
+        504,
+      );
+    }
+    throw e;
+  });
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) {
     const message = data.error ?? 'falha no envio';

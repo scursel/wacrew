@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import {
+  link,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  stat,
+  unlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /**
@@ -16,7 +26,10 @@ export async function writeJsonAtomicNode(path: string, data: unknown): Promise<
 
 const filas = new Map<string, Promise<void>>();
 
-const LOCK_TTL_MS = 30_000;
+function ttlDoLock(): number {
+  const bruto = Number(process.env.WAC_LOCK_TTL_MS);
+  return Number.isFinite(bruto) && bruto > 0 ? bruto : 30_000;
+}
 const LOCK_ESPERA_MS = 20_000;
 const LOCK_POLL_MS = 10;
 
@@ -27,7 +40,9 @@ function caminhoDoLock(path: string): string {
 
 async function donoVivo(pid: number): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  if (pid === process.pid) return false;
+  // Outra instância do módulo no mesmo processo também é dono vivo: o lock
+  // entre elas é decidido pelo arquivo (open 'wx') e pelo TTL, não pelo PID.
+  if (pid === process.pid) return true;
   try {
     process.kill(pid, 0);
     return true;
@@ -36,7 +51,7 @@ async function donoVivo(pid: number): Promise<boolean> {
   }
 }
 
-async function lockObsoleto(lock: string): Promise<boolean> {
+async function lockObsoleto(lock: string): Promise<string | null> {
   let conteudo: string;
   let idade: number;
   try {
@@ -44,18 +59,20 @@ async function lockObsoleto(lock: string): Promise<boolean> {
     idade = Date.now() - info.mtimeMs;
     conteudo = await readFile(lock, 'utf8');
   } catch {
-    return false; // sumiu: próximo laço tenta de novo
+    return null; // sumiu: próximo laço tenta de novo
   }
-  if (idade > LOCK_TTL_MS) return true;
+  if (idade > ttlDoLock()) return conteudo;
   try {
     const { pid } = JSON.parse(conteudo) as { pid?: number };
-    return typeof pid === 'number' ? !(await donoVivo(pid)) : false;
+    return typeof pid === 'number' && !(await donoVivo(pid)) ? conteudo : null;
   } catch {
-    return false; // escrito agora há pouco por outro processo
+    return null; // escrito agora há pouco por outro processo
   }
 }
 
-async function adquirirLockDeArquivo(lock: string): Promise<() => Promise<void>> {
+async function adquirirLockDeArquivo(
+  lock: string,
+): Promise<{ liberar: () => Promise<void>; renovar: () => Promise<void> }> {
   await mkdir(dirname(lock), { recursive: true });
   const token = `${process.pid} ${randomUUID()}`;
   const limite = Date.now() + LOCK_ESPERA_MS;
@@ -67,7 +84,17 @@ async function adquirirLockDeArquivo(lock: string): Promise<() => Promise<void>>
       } finally {
         await fd.close();
       }
-      return async () => {
+      const renovar = async () => {
+        try {
+          const atual = await readFile(lock, 'utf8');
+          if (JSON.parse(atual).token !== token) return;
+          const agora = new Date();
+          await utimes(lock, agora, agora);
+        } catch {
+          /* lock sumiu ou foi substituído */
+        }
+      };
+      const liberar = async () => {
         try {
           const atual = await readFile(lock, 'utf8');
           if (JSON.parse(atual).token === token) await unlink(lock);
@@ -75,17 +102,36 @@ async function adquirirLockDeArquivo(lock: string): Promise<() => Promise<void>>
           /* já liberado ou substituído */
         }
       };
+      return { liberar, renovar };
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
     }
-    if (await lockObsoleto(lock)) {
+    const obsoleto = await lockObsoleto(lock);
+    if (obsoleto !== null) {
       // Renomear antes de apagar: só um concorrente vence a corrida pelo lock obsoleto.
       const descarte = `${lock}.obsoleto-${process.pid}-${randomUUID()}`;
       try {
         await rename(lock, descarte);
-        await unlink(descarte);
       } catch {
-        /* outro concorrente já limpou */
+        continue; /* outro concorrente já limpou */
+      }
+      let lido: string | null = null;
+      try {
+        lido = await readFile(descarte, 'utf8');
+      } catch {
+        /* sumiu */
+      }
+      if (lido !== obsoleto) {
+        // Entre verificar e renomear, um concorrente pode ter criado um lock
+        // novo e o rename o roubou: devolve sem sobrescrever o caminho ocupado.
+        try {
+          await link(descarte, lock);
+        } catch {
+          /* caminho já ocupado por outro lock */
+        }
+        await unlink(descarte).catch(() => {});
+      } else {
+        await unlink(descarte).catch(() => {});
       }
       continue;
     }
@@ -102,10 +148,17 @@ async function adquirirLockDeArquivo(lock: string): Promise<() => Promise<void>>
 export function serializarArquivo<T>(path: string, fn: () => Promise<T>): Promise<T> {
   const anterior = filas.get(path) ?? Promise.resolve();
   const resultado = anterior.then(async () => {
-    const liberar = await adquirirLockDeArquivo(caminhoDoLock(path));
+    const { liberar, renovar } = await adquirirLockDeArquivo(caminhoDoLock(path));
+    const heartbeat = setInterval(
+      () => {
+        void renovar();
+      },
+      Math.max(10, Math.floor(ttlDoLock() / 3)),
+    );
     try {
       return await fn();
     } finally {
+      clearInterval(heartbeat);
       await liberar();
     }
   });

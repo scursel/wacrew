@@ -91,9 +91,10 @@ export const PATCH = rota("write", async ({ req }) => {
   }
   if (
     corpo.resolvedAt !== undefined &&
-    (typeof corpo.resolvedAt !== "string" || Number.isNaN(Date.parse(corpo.resolvedAt)))
+    (typeof corpo.resolvedAt !== "string" ||
+      (corpo.resolvedAt !== "" && Number.isNaN(Date.parse(corpo.resolvedAt))))
   ) {
-    throw new ErroApi("invalid_request", "resolvedAt deve ser data ISO válida");
+    throw new ErroApi("invalid_request", 'resolvedAt deve ser data ISO válida ou string vazia para reabrir');
   }
   if (corpo.note !== undefined && typeof corpo.note !== "string") {
     throw new ErroApi("invalid_request", "note deve ser string");
@@ -104,6 +105,7 @@ export const PATCH = rota("write", async ({ req }) => {
 
   if (corpo.mode !== undefined) await dsSetAutonomo(chave, corpo.mode === "autonomous");
   if (corpo.muted !== undefined) await dsSetMuted(chave, corpo.muted);
+  // '' remove a resolução (reabre), como o setResolved do triage.
   if (corpo.resolvedAt !== undefined) await dsSetResolved(chave, corpo.resolvedAt);
   if (corpo.note !== undefined) await dsSetNote(chave, corpo.note);
   if (corpo.tags !== undefined) await dsSetEtiquetas(chave, corpo.tags!.map(String));

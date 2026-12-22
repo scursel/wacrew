@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { exportarContatosCsv } from './contatos-crm';
-import { alterarJsonAtomico, writeJsonAtomic } from './json-store';
+import { alterarJsonAtomico, serializarPorArquivo, writeJsonAtomic } from './json-store';
 
 describe('writeJsonAtomic', () => {
   it('grava com o modo pedido (o temporário já nasce restrito)', async () => {
@@ -45,5 +45,36 @@ describe('CSV formula injection', () => {
     expect(csv).toContain("'+5511999");
     expect(csv).toContain("'@evil");
     expect(csv).toContain("'-1+1");
+  });
+});
+
+describe('lock de arquivo do painel', () => {
+  it('retoma lock obsoleto de pid morto e não trata o próprio pid como morto', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'wac-json-lock-'));
+    const path = join(dir, 'dados.json');
+    const lockDir = join(dir, '.wac-locks');
+    const lock = join(lockDir, `${Buffer.from(path).toString('hex').slice(-64)}.lock`);
+    await import('node:fs/promises').then((fs) => fs.mkdir(lockDir, { recursive: true }));
+    await writeFile(lock, JSON.stringify({ pid: 999999, token: '999999 morto', at: Date.now() }));
+    expect(await serializarPorArquivo(path, async () => 'ok')).toBe('ok');
+
+    const anterior = process.env.WAC_LOCK_TTL_MS;
+    process.env.WAC_LOCK_TTL_MS = '80';
+    try {
+      const ordem: string[] = [];
+      const a = serializarPorArquivo(path, async () => {
+        ordem.push('a-inicio');
+        await new Promise((r) => setTimeout(r, 200));
+        ordem.push('a-fim');
+      });
+      const b = serializarPorArquivo(path, async () => {
+        ordem.push('b');
+      });
+      await Promise.all([a, b]);
+      expect(ordem).toEqual(['a-inicio', 'a-fim', 'b']);
+    } finally {
+      if (anterior === undefined) delete process.env.WAC_LOCK_TTL_MS;
+      else process.env.WAC_LOCK_TTL_MS = anterior;
+    }
   });
 });

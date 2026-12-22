@@ -37,6 +37,11 @@ export function criarRastreador(): Rastreador {
 export interface OpcoesShutdown {
   /** Para timers/pollers de cada módulo (síncrono). */
   parar?: Array<() => void>;
+  /**
+   * Para módulos assíncronos (ex.: `fila.parar()`), antes de fechar o
+   * servidor — aborta tickets e libera requests abertos. Recebe prazo curto.
+   */
+  pararAsync?: Array<() => Promise<void>>;
   /** Fecha o servidor aceitando conexões (pode travar se houver keep-alive). */
   fecharServidor?: () => Promise<void>;
   /** Drena promessas em voo (collector, handlers). */
@@ -92,8 +97,16 @@ export function criarShutdown(opcoes: OpcoesShutdown): (signal?: string) => Prom
     fechando = true;
     log(`🛑 Encerrando (${signal})...`);
     const deadlineMs = Date.now() + timeoutMs;
+    // Sempre reserva tempo para o flush: o resto do trabalho nunca pode
+    // consumir o prazo inteiro e deixar o processo sair sem gravar.
+    const flushReservadoMs = Math.min(3_000, Math.floor(timeoutMs * 0.35));
+    const deadlineFlushMs = deadlineMs - flushReservadoMs;
+    const prazoPararAsyncMs = Math.min(2_500, Math.floor(timeoutMs * 0.25));
+    const prazoFecharMs = Math.min(2_500, Math.floor(timeoutMs * 0.25));
 
     const trabalho = (async () => {
+      // (a) para módulos: síncronos e assíncronos (ex.: fila.parar() aborta
+      // tickets e libera requests abertos, para o server.close resolver rápido).
       for (const parar of opcoes.parar ?? []) {
         try {
           parar();
@@ -101,15 +114,25 @@ export function criarShutdown(opcoes: OpcoesShutdown): (signal?: string) => Prom
           log('Falha ao parar módulo no shutdown.', err);
         }
       }
+      for (const pararAsync of opcoes.pararAsync ?? []) {
+        try {
+          await comPrazo(pararAsync(), Math.min(deadlineMs, Date.now() + prazoPararAsyncMs));
+        } catch (err) {
+          log('Falha ao parar módulo assíncrono no shutdown.', err);
+        }
+      }
+      // (b) fecha o servidor com prazo curto, sem consumir o orçamento do flush.
       if (opcoes.fecharServidor) {
-        await comPrazo(opcoes.fecharServidor(), deadlineMs);
+        await comPrazo(opcoes.fecharServidor(), Math.min(deadlineMs, Date.now() + prazoFecharMs));
       }
+      // (c) drena promessas em voo só até o deadline de flush.
       if (opcoes.aguardarEmVoo) {
-        await comPrazo(opcoes.aguardarEmVoo(), deadlineMs);
+        await comPrazo(opcoes.aguardarEmVoo(), Math.min(deadlineMs, deadlineFlushMs));
       }
+      // (d) flush com o restante (inclusive a reserva).
       for (const flush of opcoes.flush ?? []) {
         if (Date.now() >= deadlineMs) {
-          log('Prazo de encerramento esgotado antes do flush completo.');
+          log('⚠️ Prazo de encerramento esgotado antes do flush completo.');
           break;
         }
         try {

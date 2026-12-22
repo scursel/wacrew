@@ -85,6 +85,10 @@ interface CorpoEnvio {
  * Envia no chat: texto ou mídia por URL. A resposta devolve o `mode` do chat —
  * `confirm` significa que a convenção interna pede aprovação humana antes de
  * mandar; a API não bloqueia, mas informa para o integrador decidir.
+ *
+ * A v1 é token de API/integrador, não um atendente logado: NÃO aplica os
+ * bloqueios de estilo da equipe (`motivoDeRecusa` / recentesDaConta), que valem
+ * só para a UI de atendimento. Validação de formato fica aqui; conduta, não.
  */
 export const POST = rota("write", async ({ req }) => {
   const { linha, slug, chave } = conversaDaUrl(req);

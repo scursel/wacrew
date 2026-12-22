@@ -1,8 +1,12 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { GroupConfig } from '../config/groups.js';
 import type { InboundMessage, MessageRecord } from '../core/message.js';
 import type { MessageStore } from '../core/ports.js';
+import { FileStore } from '../storage/fileStore.js';
 import type { PresenceStore } from '../storage/presenceStore.js';
 import { Collector } from './collector.js';
 
@@ -34,6 +38,7 @@ function msg(over: Partial<InboundMessage> = {}): InboundMessage {
 function fakeStore(onSaveRecord?: (r: MessageRecord) => void) {
   const gravados: MessageRecord[] = [];
   const salvas: string[] = [];
+  const overlays: Array<{ slug: string; targetId: string; mediaPath: string }> = [];
   const store = {
     hasMedia: async () => false,
     saveMedia: async (slug: string, kind: string, file: string, data: Readable) => {
@@ -48,17 +53,20 @@ function fakeStore(onSaveRecord?: (r: MessageRecord) => void) {
       onSaveRecord?.(r);
       return true;
     },
+    saveMediaPath: async (slug: string, o: { targetId: string; mediaPath: string }) => {
+      overlays.push({ slug, ...o });
+    },
   } as unknown as MessageStore;
   const groups = { isWatched: () => true } as unknown as GroupConfig;
-  return { store, groups, gravados, salvas };
+  return { store, groups, gravados, salvas, overlays };
 }
 
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe('Collector mídia com timeout e retry', () => {
-  it('download pendurado não é salvo como mediaPath null permanente e é reenviado', async () => {
+  it('download pendurado grava o registro na hora com marcador e reenvia para o overlay', async () => {
     let tentativas = 0;
-    const { store, groups, gravados } = fakeStore();
+    const { store, groups, gravados, overlays } = fakeStore();
     const c = new Collector(store, groups, {} as PresenceStore, undefined, {
       midiaTimeoutMs: 20,
       midiaRetryMs: 5,
@@ -77,16 +85,23 @@ describe('Collector mídia com timeout e retry', () => {
       },
     });
     await c.handle(m);
-    expect(gravados).toHaveLength(0); // pendente, não gravou null
-    for (let i = 0; i < 50 && gravados.length === 0; i += 1) await espera(10);
+    // Registro JÁ gravado (mensagem/caption não somem num reinício), sem mediaPath.
+    expect(gravados).toHaveLength(1);
+    expect(gravados[0]?.mediaPath).toBeNull();
+    expect(gravados[0]?.mediaPendente).toMatchObject({
+      kind: 'image',
+      fileName: expect.stringContaining('.jpg'),
+    });
+    for (let i = 0; i < 50 && overlays.length === 0; i += 1) await espera(10);
     expect(tentativas).toBeGreaterThanOrEqual(2);
-    expect(gravados[0]?.mediaPath).toContain('/image/');
-    expect(gravados[0]?.mediaPath).not.toBeNull();
+    expect(overlays).toHaveLength(1);
+    expect(overlays[0]?.mediaPath).toContain('/image/');
+    expect(gravados).toHaveLength(1); // retry não duplica o registro
   });
 
-  it('falha no download fica pendente e ao reenviar grava com a mídia', async () => {
+  it('falha no download grava pendente e ao reenviar anexa overlay com a mídia', async () => {
     let tentativas = 0;
-    const { store, groups, gravados } = fakeStore();
+    const { store, groups, gravados, overlays } = fakeStore();
     const c = new Collector(store, groups, {} as PresenceStore, undefined, {
       midiaRetryMs: 10,
     });
@@ -103,8 +118,79 @@ describe('Collector mídia com timeout e retry', () => {
       },
     });
     await c.handle(m);
-    expect(gravados).toHaveLength(0);
-    for (let i = 0; i < 50 && gravados.length === 0; i += 1) await espera(10);
-    expect(gravados[0]?.mediaPath).toContain('/image/');
+    expect(gravados).toHaveLength(1);
+    expect(gravados[0]?.mediaPath).toBeNull();
+    for (let i = 0; i < 50 && overlays.length === 0; i += 1) await espera(10);
+    expect(overlays[0]?.mediaPath).toContain('/image/');
+  });
+
+  describe('reinício simulado em disco real', () => {
+    const dirs: string[] = [];
+    afterEach(async () => {
+      while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
+    });
+
+    it('falha grava registro durável; FileStore/Collector novos ainda leem a mensagem pendente', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'wac-midia-restart-'));
+      dirs.push(dir);
+      const groups = { isWatched: () => true } as unknown as GroupConfig;
+      const tempos = { midiaTimeoutMs: 50, midiaRetryMs: 30_000 };
+      const c1 = new Collector(new FileStore(dir), groups, {} as PresenceStore, undefined, tempos);
+      const m = msg({
+        media: {
+          kind: 'image',
+          mimetype: 'image/jpeg',
+          fileExtension: 'jpg',
+          download: async () => {
+            throw new Error('rede');
+          },
+        },
+      });
+      await c1.handle(m);
+      // "Reinício": instâncias novas, sem memória do retry pendente.
+      const store2 = new FileStore(dir);
+      const c2 = new Collector(store2, groups, {} as PresenceStore, undefined, tempos);
+      void c2;
+      const raw = await readFile(join(dir, m.conversationSlug, 'messages.jsonl'), 'utf8');
+      const rec = JSON.parse(raw.trim()) as MessageRecord;
+      expect(rec.id).toBe(m.id);
+      expect(rec.text).toBe('foto');
+      expect(rec.mediaPath).toBeNull();
+      expect(rec.mediaPendente?.fileName).toContain('.jpg');
+    });
+
+    it('sucesso no retry anexa media.jsonl (overlay) sem duplicar o messages.jsonl', async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'wac-midia-restart-'));
+      dirs.push(dir);
+      const groups = { isWatched: () => true } as unknown as GroupConfig;
+      let tentativas = 0;
+      const c = new Collector(new FileStore(dir), groups, {} as PresenceStore, undefined, {
+        midiaRetryMs: 5,
+      });
+      const m = msg({
+        media: {
+          kind: 'image',
+          mimetype: 'image/jpeg',
+          fileExtension: 'jpg',
+          download: async () => {
+            tentativas += 1;
+            if (tentativas === 1) throw new Error('rede');
+            return Readable.from([Buffer.from('ok')]);
+          },
+        },
+      });
+      await c.handle(m);
+      const sidecar = join(dir, m.conversationSlug, 'media.jsonl');
+      let linha = '';
+      for (let i = 0; i < 50 && !linha; i += 1) {
+        await espera(10);
+        linha = await readFile(sidecar, 'utf8').catch(() => '');
+      }
+      const overlay = JSON.parse(linha.trim()) as { targetId: string; mediaPath: string };
+      expect(overlay.targetId).toBe(m.id);
+      expect(overlay.mediaPath).toContain('/image/');
+      const raw = await readFile(join(dir, m.conversationSlug, 'messages.jsonl'), 'utf8');
+      expect(raw.trim().split('\n')).toHaveLength(1);
+    });
   });
 });

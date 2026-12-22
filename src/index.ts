@@ -77,7 +77,7 @@ async function main(): Promise<void> {
   if (env.WAC_RETENCAO_DIAS > 0) {
     void aplicarRetencaoNoDataDir(env.DATA_DIR, Date.now() - env.WAC_RETENCAO_DIAS * 86_400_000)
       .then((r) => {
-        if (r.descartadas > 0) logger.info(r, 'Retenção aplicou descarte de mensagens antigas');
+        logger.info(r, 'Retenção aplicada');
       })
       .catch((err) => logger.warn({ err }, 'Falha ao aplicar retenção.'));
   }
@@ -553,10 +553,10 @@ function registerShutdown(deps: {
       () => deps.agendador?.stop(),
       () => deps.resolverResposta?.parar(),
     ],
-    fecharServidor: () => fecharServidorComPrazo(deps.server),
+    pararAsync: [() => deps.fila.parar()],
+    fecharServidor: () => fecharServidorComPrazo(deps.server, 2_500),
     aguardarEmVoo: () => deps.rastreador.aguardar(),
     flush: [
-      () => deps.fila.parar(),
       () => deps.gateway.stop(),
       () => deps.presence.flush(),
       () => deps.antiFlood.flush(),
