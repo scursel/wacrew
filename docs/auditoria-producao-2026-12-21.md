@@ -111,7 +111,7 @@ O Claude revisou a entrega em sessão persistente no Orca (worktree `auditoria-c
 
 | Item | Correção |
 |---|---|
-| P1-1 mídia pendente só em memória | Registro gravado na hora com `mediaPendente` durável; download bem-sucedido anexa `media.jsonl` (overlay por id lido em `readGroupMessages`); reinício não perde a mensagem (`collector.midia.test.ts`, `data-midia-overlay.test.ts`) |
+| P1-1 mídia pendente só em memória | Registro gravado na hora com `mediaPendente` durável; download bem-sucedido anexa `media.jsonl` (overlay por id lido em `readGroupMessages`); reinício não perde a mensagem (`collector.midia.test.ts`, `data-midia-overlay.test.ts`). **Limitação:** o registro/legenda sobrevivem a reinício; o arquivo só se resolve com reentrega do WhatsApp; sem reinício desiste após 5 tentativas de 30s; varredura pós-boot é pendência |
 | P1-2 retenção sem lock e só jsonl | `aplicarRetencaoJsonl` sob `serializarArquivo(groupDir)`; `podarMidiaPorIdade` cobre mídia e `transcripts/`; teste de 200 appends concorrentes sem perda |
 | P1-3 shutdown saía sem flush | `pararAsync` (fila) antes de fechar; orçamento por fase com reserva de 35% para flush; `flush` sempre executa (testes de servidor travado e parar rejeitando) |
 | P2-1 slug composto no agendamento quebrava lembrete | `agendamento` grava `chave` completa e `slug` puro; testes de colisão ajustados |
@@ -145,3 +145,38 @@ Gate após as correções: `npm test` 306 arquivos / 2538 testes verdes; `typech
 | P1/P2 | Agendador: falha de gravação de `enviada` + restart reenviava; CRM cross-line; GET dono misturava linhas; `groups.sync` ressuscitava removido; `resolvedAt` aceitava data não-ISO | `enviando` órfão vira `falha` terminal; CRM só pela chave; GET normaliza chave; disco é fonte no sync; regex ISO estrita |
 
 Gate final: `npm test` **307 arquivos / 2557 testes** verdes; `typecheck` root/web; `biome check src`; `git diff --check` limpo.
+
+---
+
+## Segunda rodada de auditoria (2026-12-22) — P2/P3
+
+Achados novos da auditoria independente da rodada 2, corrigidos nesta árvore:
+
+| Severidade | Achado | Correção |
+|---|---|---|
+| P2 | Compose sem `stop_grace_period` (default 10s) matava o supervisor (shutdown 15s) antes do flush | `stop_grace_period: 20s` no serviço `wacrew` (o STOP do Compose dá 20s; o supervisor interno segue com 15s) |
+| P2 | Mídia pendente sobrevive ao reinício só como registro/legenda; o arquivo não é baixado retroativamente e a varredura pós-boot é pendência | **Limitação documentada:** o registro/legenda sobrevivem a reinício; o arquivo só se resolve com reentrega do WhatsApp; sem reinício desiste após 5 tentativas de 30s; varredura pós-boot é pendência |
+| P2 | Jobs marcados como `falha` no `carregar()` (`enviando` → `falha`, `estado_incerto_apos_reinicio`) não logavam nem chamavam `aoFalhar` (janela de ausência ficava consumida) | `JobsStore.carregar()` loga cada job marcado (jobId, tipo, slug) e chama o callback opcional `aoFalhar`; `src/index.ts` liga `aoFalhar: (job) => ausencia.aoFalhar(job)`; `?estado=falha` na rota de jobs continua listando falhas para o operador |
+| P3 | Falso "lock perdido" em `src/storage/atomic.ts`: `heartbeat` renovava fire-and-forget e `liberar()` podia rodar antes da renovação em voo | Renovação encadeada em `renovando`; `finally` aguarda a renovação pendente antes de `liberar()`; teste com TTL baixo sem falso positivo |
+| P3 | `poll-votes.jsonl` ficou fora da poda de sidecars | Incluído em `aplicarRetencaoNoDataDir` |
+| P3 | Retenção no Mac: `compactarOverlayMidia` descarta overlays sem arquivo local (sync nuvem→Mac baixa mídia sob demanda) | Aviso adicionado em comentário de `aplicarRetencaoNoDataDir` e no `.env.example`: não ligar `WAC_RETENCAO_DIAS` no Mac (lógica inalterada) |
+
+---
+
+## Rodada 2 do Claude (2026-12-22) — correções aplicadas
+
+Parecer do Claude (sessão `auditoria-claude-2`, veredito "ainda não pronto", 2 P1 + 3 P2 + 4 P3). Tudo corrigido em `e6d3aa71`:
+
+| Severidade | Achado | Correção |
+|---|---|---|
+| P1-A | `backup-data.sh` abortava (`set -e`) com `tar` exit 1 quando `messages.jsonl` mudava durante a cópia; deixava `.tmp` órfão | `--warning=no-file-changed`, aceita 0/1 (avisa no stderr), falha >1, `trap` limpa o parcial, rotação remove `.backup-*.tar.gz.tmp`; teste com `appendFile` concorrente |
+| P1-B | `parar()` não aguardava `tick()`: ticket podia ser entregue depois do shutdown | `ticks` rastreados, `parar()` aguarda ticks → execuções → persistir; recheck de `parado` em cada `await` do `tick`; teste com `marcarLido` pendente |
+| P2-A | `stop_grace_period` ausente (default Compose 10s < supervisor 15s) | `stop_grace_period: 20s` no compose + comentário |
+| P2-B | Mídia pendente só se recupera por reentrega (não há varredura no boot) | Documentado explicitamente; varredura pós-boot ficou como pendência |
+| P2-C | `enviando`→`falha` silencioso no `carregar()` | `logger.warn` por job + callback `aoFalhar` no `JobsStore` (wired a `ausencia.aoFalhar` no index, liberando a janela) + testes |
+| Regressão P2 | `groups.sync` sem arquivo em disco zerava `watch` e trocava slug | `existing = (temArquivo ? emDisco : this.entries).get(id)`; teste com arquivo apagado |
+| P3 | Falso "lock perdido" com TTL curto (heartbeat fire-and-forget) | Renovação encadeada e aguardada antes de `liberar()`; teste com TTL 30ms × 150 |
+| P3 | `poll-votes.jsonl` fora da poda | Incluído na retenção |
+| P3 | Retenção no Mac descarta overlay de mídia sob demanda | Aviso no `.env.example` e comentário (não ligar `WAC_RETENCAO_DIAS` no Mac) |
+
+Gate após as correções: `npm test` 307 arquivos / **2562 testes**; `typecheck` root/web; `biome check src` (0 erros); `git diff --check`.

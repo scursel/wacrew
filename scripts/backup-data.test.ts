@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -89,4 +89,55 @@ describe('scripts/backup-data.sh', () => {
     await expect(readFile(join(base, 'groups.config.json.tmp'), 'utf8')).rejects.toThrow();
     await expect(readFile(join(base, 'tailscale', 'state.json'), 'utf8')).rejects.toThrow();
   });
+
+  it('não aborta quando messages.jsonl muda durante o tar e ainda gera backup válido', async () => {
+    const dataDir = join(raiz, 'data');
+    const destino = join(raiz, 'backups');
+    const grupo = join(dataDir, 'grupo-a');
+    await mkdir(grupo, { recursive: true });
+    const arquivo = join(grupo, 'messages.jsonl');
+    // Arquivo com alguns MB para o tar levar tempo suficiente e um append
+    // acontecer durante a leitura.
+    const linha = `${JSON.stringify({ id: 'base', text: 'x'.repeat(200) })}\n`;
+    await writeFile(arquivo, linha.repeat(20000));
+
+    const proc = spawn('bash', [SCRIPT, destino, '7'], {
+      env: { ...process.env, DATA_DIR: dataDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    proc.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString();
+    });
+
+    let anexando = true;
+    let n = 0;
+    const escritor = (async () => {
+      while (anexando) {
+        await appendFile(arquivo, `${JSON.stringify({ id: `nova-${n++}`, text: 'y'.repeat(200) })}\n`);
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    })();
+
+    const resultado = await new Promise<{ code: number | null; sinal: NodeJS.Signals | null }>(
+      (resolvePromise) => {
+        proc.on('close', (code, sinal) => resolvePromise({ code, sinal }));
+      },
+    );
+    anexando = false;
+    await escritor;
+
+    expect(resultado.sinal).toBeNull();
+    expect(resultado.code).toBe(0);
+
+    const arquivos = await readdir(destino);
+    const backups = arquivos.filter((f) => /^backup-.*\.tar\.gz$/.test(f));
+    expect(backups).toHaveLength(1);
+    expect(arquivos.filter((f) => f.endsWith('.tmp'))).toEqual([]);
+
+    const listagem = execFileSync('tar', ['-tzf', join(destino, backups[0])], { encoding: 'utf8' });
+    expect(listagem).toContain('data/grupo-a/messages.jsonl');
+    // Se o tar reportou arquivo alterado, emitimos aviso em stderr sem sujar stdout.
+    expect(stderr).not.toContain('erro:');
+  }, 10_000);
 });

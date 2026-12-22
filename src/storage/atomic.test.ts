@@ -204,6 +204,22 @@ await serializarArquivo(path, async () => {
     expect(linhas[2].replace('in-', '')).toBe(linhas[3].replace('out-', ''));
   });
 
+  it('TTL baixo com várias operações seguidas não gera falso "lock perdido"', async () => {
+    process.env.WAC_LOCK_TTL_MS = '30';
+    const path = join(dir, 'curto.json');
+    // Reproduz a corrida: heartbeat renova em voo enquanto fn termina e liberar()
+    // apaga o lock; a renovação tardia lia o lock ausente e marcava perdeu=true.
+    // O atraso real é deliberado: o heartbeat precisa disparar durante cada fn
+    // (cronômetro determinístico não interage com fs/promises reais).
+    for (let i = 0; i < 150; i++) {
+      await serializarArquivo(path, async () => {
+        await writeFile(path, JSON.stringify({ i }));
+        await new Promise((r) => setTimeout(r, 5));
+      });
+      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ i });
+    }
+  }, 10_000);
+
   it('não remove nem rouba lock fresco de outro processo vivo', async () => {
     process.env.WAC_LOCK_TTL_MS = '150';
     const path = join(dir, 'novo.json');

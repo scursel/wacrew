@@ -404,6 +404,35 @@ describe('FilaEnvio', () => {
     expect(salvo.tickets.find((t) => t.id === ticket.id)?.estado).toBe('interrompido');
   });
 
+  it('parar aguarda o tick pendente e não inicia a entrega depois', async () => {
+    const { promise: lidoPendente, resolve: liberarLido } = Promise.withResolvers<void>();
+    let entregou = false;
+    const gw = {
+      async entregarHumano() {
+        entregou = true;
+        return { enviados: 1, total: 1, cancelado: false };
+      },
+      async marcarLido() {
+        await lidoPendente;
+      },
+      async sendPresence() {},
+    };
+    const f = await fila(gw);
+    const { ticket } = await f.enfileirar({
+      jid: JID,
+      baloes: ['a'],
+      origem: 'mcp',
+      urgencia: 'agora',
+    });
+    expect(ticket.lerEm).toBe(Date.now());
+    await avancar(100);
+    const parar = f.parar();
+    liberarLido();
+    await parar;
+    expect(entregou).toBe(false);
+    expect(f.status({ ticket: ticket.id })?.estado).not.toBe('entregue');
+  });
+
   it('falha do gateway reagenda +60 s e depois de 3 tentativas interrompe(falha)', async () => {
     const { gw } = gatewayFalso({ falhar: true });
     const f = await fila(gw);

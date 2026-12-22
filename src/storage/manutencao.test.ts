@@ -276,6 +276,10 @@ describe('retenção de sidecars e overlay de mídia', () => {
       `${JSON.stringify({ id: 'p1', timestamp: velhoIso })}\n`,
     );
     await writeFile(
+      join(groupDir, 'poll-votes.jsonl'),
+      `${JSON.stringify({ pollId: 'p1', timestamp: velhoIso })}\n`,
+    );
+    await writeFile(
       join(groupDir, 'receipts.jsonl'),
       `${JSON.stringify({ targetId: 't1', timestamp: velhoIso })}\n`,
     );
@@ -293,6 +297,7 @@ describe('retenção de sidecars e overlay de mídia', () => {
     for (const nome of [
       'calls.jsonl',
       'polls.jsonl',
+      'poll-votes.jsonl',
       'receipts.jsonl',
       'edits.jsonl',
       'deletes.jsonl',

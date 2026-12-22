@@ -220,15 +220,22 @@ async function main(): Promise<void> {
 
   // Jobs agendáveis/aprováveis (ausência/boas-vindas): store + agendador no
   // padrão do Radar; a ausência decide na mensagem ao vivo e recheca na execução.
-  const jobs = new JobsStore(env.DATA_DIR);
-  await jobs.carregar();
-  const ausencia = new Ausencia({
+  // `aoFalhar` no store libera a janela de ausência consumida quando um job
+  // `enviando` órfão vira `falha` no carregar (estado incerto após reinício).
+  // A Ausencia é construída antes do carregar para o callback já estar ligado
+  // (o construtor não lê disco; o estado é carregado sob demanda).
+  let ausencia!: Ausencia;
+  const jobs = new JobsStore(env.DATA_DIR, undefined, {
+    aoFalhar: (job) => ausencia.aoFalhar(job),
+  });
+  ausencia = new Ausencia({
     dataDir: env.DATA_DIR,
     jobs,
     linhaId: env.WAC_LINHA_ID,
     triageFile: env.WAC_TRIAGE_FILE,
     equipeFile: env.WAC_TEAM_FILE,
   });
+  await jobs.carregar();
   const csat = new CsatColetor({
     dataDir: env.DATA_DIR,
     triageFile: env.WAC_TRIAGE_FILE,

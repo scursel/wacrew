@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -96,5 +96,25 @@ describe('GroupConfig — slug estável por jid', () => {
     await writeFile(path, JSON.stringify(disk));
     await cfg.sync([{ id: '1@g.us', name: 'Grupo Um' }]);
     expect(cfg.isWatched('9@g.us')).toBe(true);
+  });
+
+  it('sync sem arquivo em disco (ENOENT) preserva watch e slug da memória', async () => {
+    const cfg = new GroupConfig(path);
+    await cfg.load();
+    await cfg.sync([{ id: '1@g.us', name: 'Grupo Um' }]);
+    const disk = JSON.parse(await readFile(path, 'utf8'));
+    const entry = disk.find((e: { id: string }) => e.id === '1@g.us');
+    entry.watch = true;
+    entry.slug = 'antigo';
+    await writeFile(path, JSON.stringify(disk));
+    await cfg.load();
+    await unlink(path);
+
+    await cfg.sync([{ id: '1@g.us', name: 'Nome Novo' }]);
+
+    expect(cfg.isWatched('1@g.us')).toBe(true);
+    expect(cfg.slugOf('1@g.us')).toBe('antigo');
+    const final = JSON.parse(await readFile(path, 'utf8'));
+    expect(final).toEqual([{ id: '1@g.us', name: 'Nome Novo', watch: true, slug: 'antigo' }]);
   });
 });

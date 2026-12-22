@@ -17,6 +17,10 @@ services:
     # Troque `build: .` por `image: ghcr.io/sumioshi/wacrew:sha-<commit>`.
     restart: unless-stopped
     init: true
+    # O supervisor espera até 15s (SUPERVISOR_SHUTDOWN_TIMEOUT_MS) para o coletor
+    # drenar fila/flush no SIGTERM; o padrão do Compose é 10s e mandaria SIGKILL
+    # antes. 20s dá margem para o shutdown do supervisor terminar.
+    stop_grace_period: 20s
     logging:
       driver: json-file
       options:

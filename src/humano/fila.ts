@@ -137,6 +137,8 @@ export class FilaEnvio extends EventEmitter {
   private readonly controllers = new Map<string, AbortController>();
   /** Promessas de execução em voo; `parar()` aguarda todas assentarem. */
   private readonly execucoes = new Set<Promise<void>>();
+  /** Promessas de tick em voo; `parar()` aguarda antes das execuções. */
+  private readonly ticks = new Set<Promise<void>>();
   private readonly presenca: Presenca;
   private equipe: { ids: Set<string>; lidoEm: number } = { ids: new Set(), lidoEm: 0 };
   private parado = false;
@@ -362,8 +364,13 @@ export class FilaEnvio extends EventEmitter {
     this.timer = null;
     this.presenca.parar();
     for (const ac of this.controllers.values()) ac.abort(new Error('coletor encerrando'));
+    // Ticks em voo podem iniciar execuções; deixe-os assentar antes de esperar as execuções.
+    await Promise.allSettled([...this.ticks]);
     await Promise.allSettled([...this.execucoes]);
     await this.gravacao;
+    // Um tick interrompido por `parado` pode ter marcado visto em memória sem
+    // persistir; grava o estado final antes de resolver o shutdown.
+    await this.persistir();
   }
 
   // ---- internos ----
@@ -400,21 +407,33 @@ export class FilaEnvio extends EventEmitter {
     ) {
       return;
     }
-    this.timer = setTimeout(() => void this.tick(), Math.max(0, alvo - agora));
+    this.timer = setTimeout(
+      () => {
+        const tick = this.tick().finally(() => {
+          this.ticks.delete(tick);
+        });
+        this.ticks.add(tick);
+      },
+      Math.max(0, alvo - agora),
+    );
   }
 
   private async tick(): Promise<void> {
     if (this.parado) return;
     const agora = this.agora();
     for (const t of proximosParaLer(this.estado, agora)) {
+      if (this.parado) return;
       marcarLido(this.estado, t.id, agora);
       if (this.deps.conectado()) {
         await this.deps.gateway.marcarLido(t.jid);
+        if (this.parado) return;
         this.presenca.aoLer();
       }
     }
+    if (this.parado) return;
     let t: Ticket | null = proximo(this.estado, agora);
     while (t) {
+      if (this.parado) return;
       if (t.mensagensNovas > 0) {
         // O cliente falou depois que a resposta foi escrita: não sai nada,
         // o agente regenera com o contexto novo.
@@ -423,6 +442,7 @@ export class FilaEnvio extends EventEmitter {
         t = proximo(this.estado, agora);
         continue;
       }
+      if (this.parado) return;
       marcarEntregando(this.estado, t.id, agora);
       if (!this.deps.conectado()) {
         marcarFalha(this.estado, t.id, 0, agora);

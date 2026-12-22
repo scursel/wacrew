@@ -373,9 +373,50 @@ describe('JobsStore', () => {
       estado: 'agendada',
     });
     await a.marcar(j.id, { estado: 'enviando' });
-    const b = new JobsStore(dir, () => agora);
+    const aoFalhar = vi.fn(async () => {});
+    const b = new JobsStore(dir, () => agora, { aoFalhar });
     await b.carregar();
     expect(b.buscar(j.id)?.estado).toBe('falha');
     expect(b.buscar(j.id)?.motivoCancelamento).toBe('estado_incerto_apos_reinicio');
+    expect(aoFalhar).toHaveBeenCalledTimes(1);
+    expect(aoFalhar.mock.calls[0]?.[0]).toMatchObject({
+      id: j.id,
+      tipo: 'ausencia',
+      slug: 'c1',
+      estado: 'falha',
+      motivoCancelamento: 'estado_incerto_apos_reinicio',
+    });
+  });
+
+  it('carregar chama aoFalhar só para jobs enviando órfãos e não derruba o boot se o callback lançar', async () => {
+    const a = new JobsStore(dir, () => agora);
+    await a.carregar();
+    const orfao = await a.criar({
+      tipo: 'ausencia',
+      chave: 'c1',
+      slug: 'c1',
+      jid: '5511@s.whatsapp.net',
+      texto: 'oi',
+      executarEm: new Date(agora).toISOString(),
+      estado: 'enviando',
+    });
+    const saudavel = await a.criar({
+      tipo: 'ausencia',
+      chave: 'c2',
+      slug: 'c2',
+      jid: '5512@s.whatsapp.net',
+      texto: 'oi',
+      executarEm: new Date(agora).toISOString(),
+      estado: 'agendada',
+    });
+    const aoFalhar = vi.fn(async () => {
+      throw new Error('falha no callback');
+    });
+    const b = new JobsStore(dir, () => agora, { aoFalhar });
+    await expect(b.carregar()).resolves.toBeUndefined();
+    expect(aoFalhar).toHaveBeenCalledTimes(1);
+    expect(aoFalhar.mock.calls[0]?.[0]).toMatchObject({ id: orfao.id, slug: 'c1' });
+    expect(b.buscar(orfao.id)?.estado).toBe('falha');
+    expect(b.buscar(saudavel.id)?.estado).toBe('agendada');
   });
 });

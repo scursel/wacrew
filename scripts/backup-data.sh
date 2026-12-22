@@ -37,16 +37,43 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 NOME="backup-${STAMP}.tar.gz"
 PARCIAL="$DESTINO/.$NOME.tmp"
 
+# Nunca deixa o .tmp parcial para trás se algo falhar no meio do caminho.
+limpar_parcial() {
+  if [ -n "${PARCIAL:-}" ] && [ -e "$PARCIAL" ]; then
+    rm -f -- "$PARCIAL"
+  fi
+}
+trap limpar_parcial EXIT
+
 # Exclui temporários/locks órfãos (e o tailscale, que não pertence ao app):
 # não precisam voltar num restore.
+#
+# O coletor anexa em messages.jsonl enquanto o backup roda: o tar retorna 1
+# ("file changed as we read it"). Aceitamos 0 e 1; qualquer outro código falha.
+set +e
 tar -czf "$PARCIAL" -C "$(dirname "$(cd "$ORIGEM" && pwd)")" \
+  --warning=no-file-changed \
   --exclude='*.tmp' --exclude='*.part' \
   --exclude='.wac-locks' --exclude='*/tailscale' --exclude='tailscale' "$BASE"
-mv "$PARCIAL" "$DESTINO/$NOME"
+TAR_RC=$?
+set -e
 
-# Retenção: mantém só as MAX_COPIAS mais recentes.
+if [ "$TAR_RC" -eq 1 ]; then
+  echo "aviso: arquivos mudaram durante o backup; cópia gerada mesmo assim: $DESTINO/$NOME" >&2
+elif [ "$TAR_RC" -ne 0 ]; then
+  echo "erro: tar falhou com código $TAR_RC" >&2
+  exit "$TAR_RC"
+fi
+
+mv "$PARCIAL" "$DESTINO/$NOME"
+PARCIAL=""
+
+# Retenção: mantém só as MAX_COPIAS mais recentes (arquivos backup-*.tar.gz).
 ls -1t "$DESTINO"/backup-*.tar.gz 2>/dev/null | tail -n +"$((MAX_COPIAS + 1))" | while read -r velho; do
   rm -f -- "$velho"
 done
+
+# Remove temporários órfãos de execuções anteriores (não contam como cópia).
+rm -f -- "$DESTINO"/.backup-*.tar.gz.tmp
 
 echo "backup: $DESTINO/$NOME"

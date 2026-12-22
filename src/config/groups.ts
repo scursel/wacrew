@@ -67,7 +67,7 @@ export class GroupConfig {
         this.entries = new Map(emDisco);
       }
       for (const g of groups) {
-        const existing = emDisco.get(g.id);
+        const existing = (temArquivo ? emDisco : this.entries).get(g.id);
         const slug = existing?.slug ?? slugify(existing?.name ?? g.name);
         if (existing && existing.name !== g.name) {
           logger.info(

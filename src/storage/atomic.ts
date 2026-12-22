@@ -195,9 +195,14 @@ export function serializarArquivo<T>(path: string, fn: () => Promise<T>): Promis
       await liberar();
       throw new Error(`lock de arquivo perdido antes da operação: ${path}`);
     }
+    // Renovação em voo encadeada: o heartbeat não pode sobrepor renovações nem
+    // deixar uma em voo terminar depois de `liberar()` (com TTL curto a
+    // renovação lia o lock já apagado/substituído e marcava "lock perdido"
+    // numa operação que escreveu com sucesso).
+    let renovando: Promise<void> = Promise.resolve();
     const heartbeat = setInterval(
       () => {
-        void renovar();
+        renovando = renovando.then(renovar).catch(() => {});
       },
       Math.max(10, Math.floor(ttlDoLock() / 3)),
     );
@@ -211,6 +216,7 @@ export function serializarArquivo<T>(path: string, fn: () => Promise<T>): Promis
       falhou = true;
     } finally {
       clearInterval(heartbeat);
+      await renovando;
       await liberar();
     }
     if (perdeu()) throw new Error(`lock de arquivo perdido durante a operação: ${path}`);

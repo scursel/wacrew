@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { logger } from '../logger.js';
 import { writeJsonAtomicNode } from '../storage/atomic.js';
 
 /**
@@ -65,6 +66,15 @@ export function executarEmValido(valor: string): boolean {
   return Number.isFinite(Date.parse(valor));
 }
 
+export interface JobsStoreOpcoes {
+  /**
+   * Chamado para cada job que `carregar()` marca como `falha` (estado incerto
+   * após reinício). O wiring fica fora do store (ex.: `ausencia.aoFalhar`)
+   * para liberar janela consumida por job de ausência.
+   */
+  aoFalhar?: (job: JobEnvio) => Promise<void> | void;
+}
+
 export class JobsStore {
   private jobs: JobEnvio[] = [];
   private filaEscrita: Promise<void> = Promise.resolve();
@@ -73,6 +83,7 @@ export class JobsStore {
   constructor(
     dataDir: string,
     private readonly agora: () => number = () => Date.now(),
+    private readonly opcoes: JobsStoreOpcoes = {},
   ) {
     this.caminho = join(dataDir, '.jobs.json');
   }
@@ -90,15 +101,30 @@ export class JobsStore {
     // pode ter sido aceito pela fila e a gravação de `enviada` pode ter falhado
     // no disco. Reagendar reenviaria (duplicata pós-restart, fora da trava de
     // 30min da fila); então vira falha terminal e o operador decide.
-    let mudou = false;
+    const falhados: JobEnvio[] = [];
     for (const j of this.jobs) {
       if (j.estado === 'enviando') {
         j.estado = 'falha';
         j.motivoCancelamento = 'estado_incerto_apos_reinicio';
-        mudou = true;
+        falhados.push(j);
       }
     }
-    if (mudou) await this.persistir();
+    if (falhados.length > 0) await this.persistir();
+    for (const j of falhados) {
+      logger.warn(
+        { jobId: j.id, tipo: j.tipo, slug: j.slug },
+        'jobs: enviando órfão após reinício marcado como falha (estado_incerto_apos_reinicio)',
+      );
+      if (!this.opcoes.aoFalhar) continue;
+      try {
+        await this.opcoes.aoFalhar({ ...j });
+      } catch (err) {
+        logger.error(
+          { err, jobId: j.id, tipo: j.tipo, slug: j.slug },
+          'jobs: aoFalhar falhou para job marcado como falha no carregar',
+        );
+      }
+    }
   }
 
   private persistir(): Promise<void> {

@@ -327,10 +327,15 @@ export async function aplicarRetencaoNoDataDir(
       // Sidecars append-only aplicam-se a mensagens ainda existentes; a retenção
       // apaga mensagens antigas também, então podar com a mesma janela é coerente.
       // `log.md` é markdown cronológico: não é podado (cresce linear, mantido para histórico).
+      // ATENÇÃO (Mac): `podarMidiaPorIdade` → `compactarOverlayMidia` descarta
+      // overlays cujo `mediaPath` não existe localmente. Num Mac sincronizado da
+      // nuvem (mídia baixada sob demanda), o arquivo pode ainda não estar no
+      // disco e o overlay seria perdido. Não ligue `WAC_RETENCAO_DIAS` no Mac.
       for (const sidecar of [
         'reactions.jsonl',
         'receipts.jsonl',
         'polls.jsonl',
+        'poll-votes.jsonl',
         'calls.jsonl',
         'edits.jsonl',
         'deletes.jsonl',
