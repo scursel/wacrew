@@ -44,16 +44,17 @@ export async function dadosDoPainel(
     ? [...new Set(candidatosCrm)].map((id) => crm[id]).find(Boolean) ?? null
     : null;
   const veiculos = veiculosEfetivos(contatoVeiculos);
+  const dm = slugDeChave(b.slug).startsWith('dm-');
   const pessoas = pessoasDaConversa(b.registros, {
     papel: (id) => roleOf(contatos, id),
-    nome: (senderName, id) => displayNameOf(contatos, senderName, id),
+    nome: (senderName, id) => dm ? b.nome : displayNameOf(contatos, senderName, id),
     // LID e telefone da mesma pessoa viram uma linha só.
     chave: (id) => pessoaDe(contatos, id),
   });
   const base = {
     slug: b.slug,
     nome: b.nome,
-    tipo: b.slug.startsWith('dm-') ? ('dm' as const) : ('grupo' as const),
+    tipo: dm ? ('dm' as const) : ('grupo' as const),
     avatarPath: b.avatarPath,
     pessoas,
     midia: midiaDaConversa(b.registros),

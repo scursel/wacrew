@@ -16,3 +16,29 @@ it('funde entradas previamente independentes de LID e telefone', async () => {
   await store.flush();
   await rm(dir, { recursive: true, force: true });
 });
+
+it('o nome da agenda substitui o apelido, acompanha renomeações e vence nos dois identificadores', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'contatos-'));
+  try {
+    const store = new ContactStore(dir);
+    store.merge({ phone: '5511', name: 'M' });
+    store.mergeContact({ id: '123@lid', notify: 'Mari' });
+    store.mergeContact({ id: '123@lid', name: 'Maria Oficina' });
+    expect(store.snapshot().contacts['123']?.name).toBe('Maria Oficina');
+    await store.flush();
+
+    const restored = new ContactStore(dir);
+    await restored.load();
+    restored.mergeLidPn('123@lid', '5511@s.whatsapp.net');
+    expect(restored.snapshot().contacts['5511']?.name).toBe('Maria Oficina');
+    restored.mergeContact({ id: '5511@s.whatsapp.net', name: 'Maria Recepção' });
+    restored.mergeContact({ id: '123@lid', notify: 'M', verifiedName: 'Loja' });
+    restored.mergeContact({ id: '123@lid', name: '123@lid' });
+    restored.mergeContact({ id: '5511@s.whatsapp.net', name: '+55 (11) 98888-1234' });
+    expect(restored.snapshot().contacts['123']?.name).toBe('Maria Recepção');
+    expect(restored.snapshot().contacts['5511']?.name).toBe('Maria Recepção');
+    await restored.flush();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

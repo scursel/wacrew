@@ -22,6 +22,8 @@ export interface ContactEntry {
   lid?: string;
   /** Melhor nome conhecido (name salvo > notify/pushName). */
   name?: string;
+  /** Mantém a prioridade da agenda ao juntar telefone e LID depois de reiniciar. */
+  nameSaved?: boolean;
 }
 
 /** Formato do arquivo `.contacts.json`. */
@@ -73,9 +75,7 @@ export class ContactStore {
       const raw = await readFile(this.path, 'utf8');
       const data = JSON.parse(raw) as ContactSidecar;
       if (data?.contacts) {
-        for (const [, entry] of Object.entries(data.contacts)) {
-          this.merge({ phone: entry.phone, lid: entry.lid, name: entry.name });
-        }
+        for (const entry of Object.values(data.contacts)) this.merge(entry);
       }
     } catch {
       // Sem sidecar ainda (coletor novo) — começa vazio.
@@ -86,10 +86,9 @@ export class ContactStore {
    * Mescla uma observação de contato. Aceita qualquer combinação de
    * lid/phone/name; vincula os aliases e funde com o que já se sabe.
    */
-  merge(obs: { lid?: string; phone?: string; name?: string }): void {
+  merge(obs: ContactEntry): void {
     const lid = obs.lid?.trim() || undefined;
     const phone = obs.phone?.trim() || undefined;
-    const name = obs.name?.trim() || undefined;
     if (!lid && !phone) return;
 
     const phoneKey = phone ? this.aliasToKey.get(phone) : undefined;
@@ -99,11 +98,7 @@ export class ContactStore {
     if (lidKey && lidKey !== key) {
       const old = this.people.get(lidKey);
       if (old) {
-        if (
-          !entry.name ||
-          (old.name && isMeaningfulName(old.name) && !isMeaningfulName(entry.name))
-        )
-          entry.name = old.name;
+        mergeName(entry, old);
         entry.phone ??= old.phone;
         entry.lid ??= old.lid;
         this.people.delete(lidKey);
@@ -113,8 +108,7 @@ export class ContactStore {
     }
     if (phone) entry.phone = phone;
     if (lid) entry.lid = lid;
-    if (name && (!entry.name || (isMeaningfulName(name) && !isMeaningfulName(entry.name))))
-      entry.name = name;
+    mergeName(entry, obs);
     this.people.set(key, entry);
     if (entry.phone) this.aliasToKey.set(entry.phone, key);
     if (entry.lid) this.aliasToKey.set(entry.lid, key);
@@ -140,8 +134,10 @@ export class ContactStore {
       if (isLid(c.id) && !lid) lid = userPart(c.id);
       else if (isPhone(c.id) && !phone) phone = userPart(c.id);
     }
-    const name = c.name?.trim() || c.verifiedName?.trim() || c.notify?.trim() || undefined;
-    this.merge({ lid, phone, name });
+    const saved = c.name?.trim();
+    const nameSaved = !!saved && isMeaningfulName(saved);
+    const name = nameSaved ? saved : c.verifiedName?.trim() || c.notify?.trim();
+    this.merge({ lid, phone, name, nameSaved });
   }
 
   /** Vincula explicitamente um LID a um telefone (vindo do lid-mapping). */
@@ -176,6 +172,7 @@ export class ContactStore {
       if (entry.phone) out.phone = entry.phone;
       if (entry.lid) out.lid = entry.lid;
       if (entry.name) out.name = entry.name;
+      if (entry.nameSaved) out.nameSaved = true;
       // Indexa por telefone E por LID (ambas user-parts resolvem a mesma info).
       if (entry.phone) contacts[entry.phone] = out;
       if (entry.lid) contacts[entry.lid] = out;
@@ -210,7 +207,23 @@ export class ContactStore {
   }
 }
 
-/** Um nome é "significativo" se não for só dígitos/JID (ex.: pushName real). */
+function mergeName(entry: ContactEntry, incoming: ContactEntry): void {
+  const name = incoming.name?.trim();
+  if (!name) return;
+  if (
+    entry.name &&
+    (!isMeaningfulName(name) || (!incoming.nameSaved && isMeaningfulName(entry.name)))
+  )
+    return;
+  entry.name = name;
+  if (incoming.nameSaved) entry.nameSaved = true;
+}
+
 function isMeaningfulName(name: string): boolean {
-  return !/^\d+$/.test(name) && name !== 'Você';
+  return (
+    !/^\d+(?::\d+)?(?:@(?:lid|s\.whatsapp\.net))?$/.test(name) &&
+    !(/^[+\d\s().-]+$/.test(name) && name.replace(/\D/g, '').length >= 6) &&
+    name !== 'Você' &&
+    name !== 'desconhecido'
+  );
 }

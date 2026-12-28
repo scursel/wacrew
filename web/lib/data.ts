@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ultimoGroupJid } from './caixa';
 import { readGroupsConfig } from './config';
-import { buildContacts, contatosDaConversa, type Contacts, displayNameOf, numberFromJid } from './contacts';
+import { buildContacts, contatosDaConversa, type Contacts, displayNameOf, nomeDaDm, numberFromJid } from './contacts';
 import { chaveDe, idDaLinhaPadrao, linhaPadrao, linhaPorId, linhasAtivas, separarChave, type Linha, type RegistroLinhas } from './linhas';
 import { chatsFileDaLinha, dirDaLinha, registroDeLinhas, safeDataPathLinha } from './paths';
 import { remetenteDaLinha } from './remetente';
@@ -301,11 +301,16 @@ const TYPE_LABEL: Record<string, string> = {
   event: "evento",
 };
 
-/** Monta a prévia "Quem: texto" da última mensagem pra sidebar. */
-function previewOf(r: MessageRecord, contacts: Contacts): string {
-  const who = r.fromMe ? "Você" : displayNameOf(contacts, r.senderName, numberFromJid(r.sender));
-  const body = r.text?.trim() || (r.type !== "text" ? `[${TYPE_LABEL[r.type] ?? r.type}]` : "");
-  return body ? `${who}: ${body}` : who;
+/** Lista e conversa aberta usam a mesma agenda e o mesmo título. */
+function nomeEPrevia(linha: string, slug: string, records: MessageRecord[], contacts: Contacts) {
+  const last = records.at(-1);
+  const raw = conversationName(slug, last?.group ?? slug, records);
+  const dm = slug.startsWith('dm-');
+  const name = dm ? nomeDaDm(contacts, linha, slug.slice(3), raw === slug ? '' : raw) : raw;
+  if (!last) return { name, lastPreview: null };
+  const who = last.fromMe ? 'Você' : dm ? name : displayNameOf(contacts, last.senderName, numberFromJid(last.sender));
+  const body = last.text?.trim() || (last.type !== 'text' ? `[${TYPE_LABEL[last.type] ?? last.type}]` : '');
+  return { name, lastPreview: body ? `${who}: ${body}` : who };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -491,16 +496,10 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
       linha: linha.id,
       chave,
       jid: jidDoResumo(slug, records),
-      name: (() => {
-        const raw = conversationName(slug, last?.group ?? slug, records);
-        if (!slug.startsWith('dm-')) return raw;
-        // DM: nunca exibir slug/id cru — resolve pelo índice de contatos.
-        return displayNameOf(contacts, raw === slug ? '' : raw, slug.slice(3));
-      })(),
+      ...nomeEPrevia(linha.id, slug, records, contacts),
       messageCount: records.length,
       lastTimestamp: last?.timestamp ?? null,
       avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
-      lastPreview: last ? previewOf(last, contacts) : null,
       unread,
       pinned: state?.pinned ?? false,
       pinnedAt: state?.pinnedAt ?? null,
@@ -660,15 +659,10 @@ export async function resumoDoGrupo(
     linha: linha.id,
     chave,
     jid: jidDoResumo(slug, records),
-    name: (() => {
-      const raw = conversationName(slug, last?.group ?? slug, records);
-      if (!slug.startsWith('dm-')) return raw;
-      return displayNameOf(contacts, raw === slug ? '' : raw, slug.slice(3));
-    })(),
+    ...nomeEPrevia(linha.id, slug, records, contacts),
     messageCount: records.length,
     lastTimestamp: last?.timestamp ?? null,
     avatarPath: hasAvatar ? caminhoRelativoNaLinha(linha, slug, 'avatar.jpg') : null,
-    lastPreview: last ? previewOf(last, contacts) : null,
     unread: contarNaoLidas(records, seen),
     pinned: state?.pinned ?? false,
     pinnedAt: state?.pinnedAt ?? null,

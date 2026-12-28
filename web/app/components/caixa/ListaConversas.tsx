@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
-import { type AguardandoOk, type DadosFila, type EntregaViva, type SecaoFila, montarFila, vistaSalva } from "@/lib/caixa";
+import { type AguardandoOk, type DadosFila, type EntregaViva, type SecaoFila, montarFila, tipoPadrao, vistaSalva } from "@/lib/caixa";
 import {
   aplicarAlteracoes,
   confirmacoesDeAtribuicao,
@@ -392,7 +392,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const fila = useMemo(() => calcularFila(selecionados), [calcularFila, selecionados]);
   const contar = useCallback((opcoes: FiltrosFila) =>
     calcularFila(opcoes).secoes.reduce((total, secao) => total + secao.total, 0), [calcularFila]);
-  const temExtras = selecionados.tipo !== "todos" || selecionados.etiquetas.length > 0 || linhaAtiva !== "todas";
+  const temExtras = selecionados.tipo !== tipoPadrao(vista) || selecionados.etiquetas.length > 0 || linhaAtiva !== "todas";
 
   useEffect(() => {
     setLimiteRender(PAGE_SIZE);

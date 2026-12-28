@@ -228,7 +228,11 @@ export function Timeline({
   /** Gestão da conversa (responsável/departamento): logo abaixo do cabeçalho, nunca acima da identidade. */
   gestao?: ReactNode;
 }) {
-  const [messages, setMessages] = useState<MessageView[]>(initial);
+  const [registros, setMessages] = useState<MessageView[]>(initial);
+  // Apresenta também as citações e respostas com o nome atual da DM.
+  const messages = useMemo(() => cabecalho.tipo === "dm"
+    ? registros.map((m) => m.fromMe || m.senderName === groupName ? m : { ...m, senderName: groupName })
+    : registros, [registros, cabecalho.tipo, groupName]);
   const [ultimoAtendimento, setUltimoAtendimento] = useState(ultimoAtendimentoInicial);
   useEffect(() => setUltimoAtendimento(ultimoAtendimentoInicial), [ultimoAtendimentoInicial]);
   const [totalCount, setTotalCount] = useState(total ?? initial.length);
@@ -980,7 +984,7 @@ export function Timeline({
                         className="flex w-full items-baseline justify-between gap-2 px-3 py-2 text-left text-[12.5px] hover:bg-elevated"
                       >
                         <span className="min-w-0 flex-1 truncate text-fg">
-                          <strong className="font-medium">{r.senderName}: </strong>
+                          <strong className="font-medium">{cabecalho.tipo === "dm" && !r.fromMe ? groupName : r.senderName}: </strong>
                           {r.trecho}
                         </span>
                         <span className="shrink-0 font-mono text-[11px] text-fg-faint">

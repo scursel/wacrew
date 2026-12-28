@@ -1,4 +1,4 @@
-import { VISTAS_FILA, vistaSalva, type DadosFila, type VistaFila, type FiltroTipoConversa, type OrdenacaoFila } from './caixa';
+import { VISTAS_FILA, tipoPadrao, vistaSalva, type DadosFila, type VistaFila, type FiltroTipoConversa, type OrdenacaoFila } from './caixa';
 
 export const atalhosFila = ['todas', 'fila', 'esperando', 'nao_lidas', 'minhas'] as const;
 export type AtalhoFila = (typeof atalhosFila)[number];
@@ -33,7 +33,12 @@ export function podeOrdenar(vista: VistaFila) {
 }
 
 export function semFiltros(vista: VistaFila = 'todas', departamento = ''): FiltrosFila {
-  return { vista, tipo: 'todos', etiquetas: [], ordenacao: 'recente', departamento, linha: 'todas' };
+  return { vista, tipo: tipoPadrao(vista), etiquetas: [], ordenacao: 'recente', departamento, linha: 'todas' };
+}
+
+export function trocarVista(s: FiltrosFila, vista: VistaFila): FiltrosFila {
+  const tipo = vista === 'todas' || s.tipo === tipoPadrao(s.vista) ? tipoPadrao(vista) : s.tipo;
+  return { ...s, vista, tipo, ordenacao: podeOrdenar(vista) ? s.ordenacao : 'recente' };
 }
 
 export function filtrosAtivos(
@@ -47,13 +52,14 @@ export function filtrosAtivos(
     const rotulo = s.vista === 'departamento'
       ? departamentos.find((d) => d.id === s.departamento)?.nome || 'Meus departamentos'
       : nomesVistas[s.vista];
-    itens.push({ rotulo, remover: { vista: padrao.vista, ordenacao: 'recente' } });
+    const tipo = s.tipo === 'todos' ? padrao.tipo : s.tipo;
+    itens.push({ rotulo, remover: { vista: padrao.vista, tipo, ordenacao: 'recente' } });
   }
   if (linhas.length > 1 && s.linha !== 'todas') {
     const nome = linhas.find((l) => l.id === s.linha)?.rotulo || s.linha;
     itens.push({ rotulo: `Linha ${nome}`, remover: { linha: 'todas' } });
   }
-  if (s.tipo !== 'todos') itens.push({ rotulo: tiposConversa[s.tipo], remover: { tipo: 'todos' } });
+  if (s.tipo !== tipoPadrao(s.vista)) itens.push({ rotulo: tiposConversa[s.tipo], remover: { tipo: tipoPadrao(s.vista) } });
   if (podeOrdenar(s.vista) && s.ordenacao !== 'recente') {
     itens.push({ rotulo: ordenacoes[s.ordenacao], remover: { ordenacao: 'recente' } });
   }

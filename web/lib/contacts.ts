@@ -1,4 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
+import { looksLikeRawId } from "./chat-contacts";
 import { readTeam } from "./config";
 import { linhasAtivas, type Linha } from "./linhas";
 import { CONTACTS_FILE, TEAM_FILE, contactsFileDaLinha, dirDaLinha, registroDeLinhas, safeDataPathLinha } from "./paths";
@@ -9,6 +10,8 @@ export type Role = "me" | "team" | "client";
 export interface Contacts {
   /** id (LID/número) -> nome. */
   names: Map<string, string>;
+  /** O mesmo número pode ter nomes salvos diferentes em cada conta. */
+  agendas?: ReadonlyMap<string, Agenda>;
   /** ids que são "você" (detectados pelas mensagens fromMe). */
   ownIds: Set<string>;
   /** ids marcados como time. */
@@ -23,6 +26,8 @@ export interface Contacts {
   /** True se o sidecar `.contacts.json` foi carregado (coletor novo). */
   hasSidecar: boolean;
 }
+
+type Agenda = Pick<Contacts, "names" | "phones" | "lids">;
 
 /** Entrada do sidecar de contatos escrito pelo coletor. */
 interface SidecarEntry {
@@ -55,8 +60,15 @@ export async function readContactSidecar(linha?: string): Promise<{
     const raw = await readFile(arquivo, "utf8");
     const data = JSON.parse(raw) as ContactSidecar;
     for (const [key, entry] of Object.entries(data.contacts ?? {})) {
+      if (!entry) continue;
       if (entry.phone) phones.set(key, entry.phone);
-      if (entry.name) names.set(key, entry.name);
+      if (isNomeLegivel(entry.name) && entry.name.trim() !== "Você") {
+        const name = entry.name.trim();
+        names.set(key, name);
+        // Índices antigos podem ter só uma das chaves do contato.
+        if (entry.phone && !names.has(entry.phone)) names.set(entry.phone, name);
+        if (entry.lid && !names.has(entry.lid)) names.set(entry.lid, name);
+      }
       // A chave é um LID quando o coletor a registrou como tal (entry.lid === key).
       if (entry.lid && entry.lid === key) lids.add(key);
     }
@@ -216,6 +228,7 @@ export function resolveMentions(text: string, c: Contacts): string {
 interface BaseContactsCache {
   assinaturaBase: string;
   names: Map<string, string>;
+  agendas: Map<string, Agenda>;
   ownIds: Set<string>;
   sidecar: Awaited<ReturnType<typeof readContactSidecar>>;
 }
@@ -374,9 +387,11 @@ export async function buildContacts(): Promise<Contacts> {
       lids: new Set<string>(),
       hasSidecar: false,
     };
+    const agendas = new Map<string, Agenda>();
     const ordemFusao = [...linhasAtivas(registro).filter((l) => !l.padrao), ...linhasAtivas(registro).filter((l) => l.padrao)];
     for (const linha of ordemFusao) {
       const sc = await readContactSidecar(linha.id);
+      agendas.set(linha.id, sc);
       for (const [id, phone] of sc.phones) fundido.phones.set(id, phone);
       for (const [id, name] of sc.names) fundido.names.set(id, name);
       for (const id of sc.lids) fundido.lids.add(id);
@@ -384,12 +399,9 @@ export async function buildContacts(): Promise<Contacts> {
     }
     const sidecar = fundido;
     // Nomes do sidecar têm prioridade (vêm de name/notify/verifiedName do WhatsApp).
-    for (const [id, name] of sidecar.names) {
-      if (name && name !== "Você") names.set(id, name);
-      else if (!names.has(id)) names.set(id, name);
-    }
+    for (const [id, name] of sidecar.names) names.set(id, name);
 
-    base = { assinaturaBase, names, ownIds, sidecar };
+    base = { assinaturaBase, names, ownIds, sidecar, agendas };
     memoBase = base;
   }
 
@@ -397,6 +409,7 @@ export async function buildContacts(): Promise<Contacts> {
   const teamIds = timeExpandido(base.sidecar, await readTeam());
   const valor: Contacts = {
     names: base.names,
+    agendas: base.agendas,
     ownIds: base.ownIds,
     teamIds,
     phones: base.sidecar.phones,
@@ -431,12 +444,10 @@ export async function contatosDaConversa(
     if (r.fromMe) ownIds.add(num);
   }
   const sidecar = await readContactSidecar(linhaId);
-  for (const [id, name] of sidecar.names) {
-    if (name && name !== "Você") names.set(id, name);
-    else if (!names.has(id)) names.set(id, name);
-  }
+  for (const [id, name] of sidecar.names) names.set(id, name);
   return {
     names,
+    agendas: new Map([[linhaId, sidecar]]),
     ownIds,
     teamIds: timeExpandido(sidecar, await readTeam()),
     phones: sidecar.phones,
@@ -452,14 +463,9 @@ export function formatPhoneBR(digits: string): string {
   return `+${digits}`;
 }
 
-/** true se o texto parece um id numérico cru (LID/telefone), não um nome. */
-function looksLikeRawId(s: string): boolean {
-  return /^\d{6,}$/.test(s.trim());
-}
-
 /** true se o texto serve como nome de exibição (não é placeholder nem id). */
 function isNomeLegivel(s: string | undefined | null): s is string {
-  const t = s?.trim() ?? '';
+  const t = typeof s === 'string' ? s.trim() : '';
   return t.length > 0 && t !== 'desconhecido' && !looksLikeRawId(t);
 }
 
@@ -468,7 +474,7 @@ function isNomeLegivel(s: string | undefined | null): s is string {
  * senderName legível → nome do índice de contatos → telefone formatado →
  * "Contato". Usar em card, preview e sidebar.
  */
-export function displayNameOf(c: Contacts, senderName: string, id: string): string {
+export function displayNameOf(c: Agenda, senderName: string, id: string): string {
   if (isNomeLegivel(senderName)) return senderName.trim();
 
   // O índice é montado das mensagens — pode estar contaminado com o mesmo
@@ -484,8 +490,15 @@ export function displayNameOf(c: Contacts, senderName: string, id: string): stri
     return formatPhoneBR(phone);
   }
   // id que já é um telefone plausível (não LID): mostra formatado.
-  if (looksLikeRawId(id) && !c.lids.has(id) && id.length >= 10 && id.length <= 15) {
+  if (/^\d{10,15}$/.test(id) && !c.lids.has(id)) {
     return formatPhoneBR(id);
   }
   return 'Contato';
+}
+
+/** O perfil da mensagem é a reserva quando a agenda desta linha não conhece a DM. */
+export function nomeDaDm(c: Contacts, linha: string, id: string, perfil: string): string {
+  const agenda = c.agendas?.get(linha) ?? c;
+  const nome = agenda.names.get(id) ?? agenda.names.get(agenda.phones.get(id) ?? "");
+  return displayNameOf(agenda, nome ?? (perfil === 'Você' ? '' : perfil), id);
 }

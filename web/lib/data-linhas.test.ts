@@ -56,6 +56,11 @@ beforeAll(async () => {
     version: 1, updatedAt: '',
     chats: { [SLUG_DM]: { pinned: false, pinnedAt: null, muted: true, archived: true, markedAsUnread: false } },
   }));
+  for (const [pasta, name] of [[dir, 'Maria Matriz'], [oficina, 'Maria Oficina']] as const) {
+    await writeFile(join(pasta, '.contacts.json'), JSON.stringify({
+      version: 1, contacts: { '5511999999999': { phone: '5511999999999', name } },
+    }));
+  }
 
   // groups.config por linha (na raiz do volume = pai de DATA_DIR).
   await writeFile(join(tmp, 'groups.config.json'), JSON.stringify([
@@ -78,6 +83,21 @@ afterAll(async () => {
 });
 
 describe('listGroups com 2 linhas', () => {
+  it('usa a agenda de cada linha na lista, na prévia e na ficha da mesma DM', async () => {
+    const { dadosDoPainel } = await import('./painel-cliente');
+    const groups = await data.listGroups();
+    for (const [chave, nome] of [[SLUG_DM, 'Maria Matriz'], [`oficina--${SLUG_DM}`, 'Maria Oficina']] as const) {
+      const resumo = await data.resumoDoGrupo(chave);
+      expect(resumo?.name).toBe(nome);
+      expect(resumo?.lastPreview).toMatch(new RegExp(`^${nome}: `));
+      expect(groups.find((g) => g.chave === chave)).toMatchObject({ name: nome, lastPreview: resumo?.lastPreview });
+      const registros = await data.readGroupRecords(chave);
+      const painel = await dadosDoPainel({ slug: chave, nome, registros, avatarPath: null }, null);
+      expect(painel).toMatchObject({ tipo: 'dm', pessoas: [{ nome }] });
+    }
+    expect(groups.find((g) => g.slug === 'grupo-x')?.name).toBe('Grupo X');
+  });
+
   it('o encaminhamento mantém a chave e o destino do histórico ou da configuração da linha', async () => {
     const { GET } = await import('../app/api/groups/summary/route');
     const grupos = await (await GET()).json();

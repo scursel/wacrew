@@ -17,6 +17,7 @@ import {
   ordenacoes,
   podeOrdenar,
   tiposConversa,
+  trocarVista,
   vistasDisponiveis,
   type FiltrosFila,
 } from "@/lib/filtros-caixa";
@@ -42,7 +43,7 @@ interface Props {
 }
 
 const explicacao = {
-  todas: "Todas as conversas",
+  todas: "Todas as conversas diretas",
   fila: "Conversas aguardando atendimento sem responsável",
   esperando: "Conversas que aguardam uma resposta, mesmo as já lidas",
   nao_lidas: "Conversas com mensagens novas ou marcadas como não lidas",
@@ -95,6 +96,7 @@ function PainelFiltros({
   const [tagBusca, setTagBusca] = useState("");
   const [todas, setTodas] = useState(false);
   const opcoes = vistasDisponiveis(dono);
+  const tipos = Object.entries(tiposConversa).filter(([tipo]) => filtros.vista !== "todas" || tipo !== "todos");
   const disponiveis = [
     ...new Set(
       todasEtiquetas.length > 8
@@ -176,7 +178,7 @@ function PainelFiltros({
             label="Mostrar"
             value={filtros.vista}
             options={opcoes.map((v) => [v, nomesVistas[v] + (contagens[v] != null ? ` (${contagens[v]})` : "")])}
-            change={(vista) => mudar({ vista, ordenacao: podeOrdenar(vista) ? filtros.ordenacao : "recente" })}
+            change={(vista) => setFiltros(trocarVista(filtros, vista))}
           />
           {filtros.vista === "departamento" &&
             (departamentos.length ? (
@@ -219,7 +221,7 @@ function PainelFiltros({
           <fieldset className="wf-types">
             <legend>Tipo de conversa</legend>
             <div>
-              {Object.entries(tiposConversa).map(([k, label]) => (
+              {tipos.map(([k, label]) => (
                 <label key={k} data-on={k === filtros.tipo}>
                   <input
                     type="radio"
@@ -426,10 +428,10 @@ export function FiltrosCaixa(props: Props) {
             <button
               key={v}
               type="button"
-              aria-pressed={filtros.vista === v}
+              aria-pressed={filtros.vista === v && !(v === "todas" && filtros.tipo === "grupo")}
               title={explicacao[v] + total}
               aria-label={nomesVistas[v] + total}
-              onClick={() => aplicar(v === "todas" ? padrao : { ...filtros, vista: v })}
+              onClick={() => aplicar(v === "todas" ? padrao : trocarVista(filtros, v))}
             >
               {nomesVistas[v]} {n != null && n > 0 && <span>{curta(n)}</span>}
             </button>

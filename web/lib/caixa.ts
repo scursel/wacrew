@@ -31,12 +31,16 @@ const DIA_MS = 24 * 60 * 60_000;
 /**
  * Vistas da Caixa. Fila: espera sem responsável. Esperando: a espera de qualquer um.
  * Departamento: conversas dos departamentos escolhidos (ou dos da pessoa). Minhas: as de
- * quem olha. Com a IA: só o dono. Todas: a lista inteira.
+ * quem olha. Com a IA: só o dono. Todas: conversas diretas, com grupos disponíveis pelo filtro de tipo.
  */
 export type VistaFila = 'fila' | 'esperando' | 'departamento' | 'minhas' | 'ia' | 'resolvidas' | 'adiadas' | 'nao_lidas' | 'todas';
 export type StatusConversa = 'aberta' | 'pendente' | 'adiada' | 'resolvida';
 export type FiltroTipoConversa = 'todos' | 'dm' | 'grupo';
 export type OrdenacaoFila = 'recente' | 'espera' | 'nome';
+
+export function tipoPadrao(vista: VistaFila): FiltroTipoConversa {
+  return vista === 'todas' ? 'dm' : 'todos';
+}
 
 /** Departamento e responsável de uma conversa (vêm da atribuição; sem dados, ficam vazios). */
 export interface AtribuicaoFila {
@@ -284,9 +288,9 @@ function semColchetes(texto: string): string {
 }
 
 /** "Fulano: texto" (a prévia da lista de conversas) → quem e o quê. */
-export function dividirPrevia(previa: string | null | undefined): { de: string | null; texto: string } | null {
+export function dividirPrevia(previa: string | null | undefined, nome?: string): { de: string | null; texto: string } | null {
   if (!previa) return null;
-  const i = previa.indexOf(': ');
+  const i = nome && previa.startsWith(`${nome}: `) ? nome.length : previa.indexOf(': ');
   const de = i > 0 ? previa.slice(0, i) : null;
   const resto = i > 0 ? previa.slice(i + 2) : previa;
   return { de, texto: semColchetes(resto) };
@@ -383,7 +387,7 @@ export function montarFila(
       esperaDesde: null,
       ia: null,
       aguardaOk: null,
-      previa: dividirPrevia(c?.previa),
+      previa: dividirPrevia(c?.previa, c?.nome),
       naoLidas: c?.markedUnread ? Math.max(1, c.naoLidas) : c?.naoLidas ?? 0,
       silenciada: Boolean(c?.silenciada || c?.silenciadaNoPainel),
       ultimaEm: c?.ultimaEm ?? c?.capturaDesde ?? null,
@@ -463,7 +467,7 @@ export function montarFila(
   const novasPorSlug = new Set(esperaViva.filter((e) => e.temNova).map((e) => e.slug));
 
   const q = normalizar(opts.filtro ?? '');
-  const tipoFiltro = opts.tipo ?? 'todos';
+  const tipoFiltro = !opts.tipo || opts.tipo === 'todos' ? tipoPadrao(opts.vista) : opts.tipo;
   const tagsFiltro = (opts.etiquetas ?? []).map(normalizar).filter(Boolean);
   const casa = (l: LinhaFila) => {
     if (opts.linha && opts.linha !== 'todas' && (l.linha ?? 'principal') !== opts.linha) return false;
