@@ -2,7 +2,9 @@
 
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DadosFila } from "@/lib/caixa";
-import { confirmarEm, type AlteracaoConfirmada } from "@/lib/caixa-atualizacao";
+import type { RotasPainel } from "@/lib/rotas-painel";
+import { checarSessao } from "../RotasPainel";
+import { confirmacoesDeVisto, confirmarEm, type AlteracaoConfirmada } from "@/lib/caixa-atualizacao";
 
 /**
  * Confirmações persistidas da Caixa, por chave (etapa 1 do plano de latência):
@@ -69,4 +71,17 @@ export function CaixaConfirmacaoProvider({ children }: { children: ReactNode }) 
     [overlays, confirmar, confirmarVarias, aposentar, ultimaFila, publicarFila],
   );
   return <CaixaContexto.Provider value={valor}>{children}</CaixaContexto.Provider>;
+}
+
+/** Mesmo contrato de visto no menu, no re-clique e ao abrir a conversa. */
+export async function registrarVisto(slug: string, rotas: RotasPainel) {
+  const v = rotas.visto(slug, new Date().toISOString());
+  const res = checarSessao(await fetch(v.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(v.body),
+  }), rotas);
+  const confs = res.ok && confirmacoesDeVisto(await res.json().catch(() => null), slug);
+  if (!confs) throw new Error("Não foi possível marcar a conversa como lida.");
+  return confs;
 }

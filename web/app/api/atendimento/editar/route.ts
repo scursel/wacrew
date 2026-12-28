@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { atendenteDoPedido, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
-import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
-import { destinoDaChave } from "@/lib/equipe/destino";
+import { assinar, deveAssinar, nomeDeQuemEnvia, semAssinatura } from "@/lib/equipe/assinatura";
+import { alvoMensagem } from "@/lib/equipe/alvo-mensagem";
 import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -17,10 +17,9 @@ export async function POST(req: Request) {
     if (!msgId || !texto) {
       return NextResponse.json({ error: "msgId e texto são obrigatórios" }, { status: 400 });
     }
-    const jid = await destinoDaChave(slug);
-    if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
+    const { groupJid: jid } = await alvoMensagem(a, slug, msgId, "editar");
     const assinado = (await deveAssinar(a.usuario.login))
-      ? assinar(texto, await nomeDeQuemEnvia(a.usuario.login))
+      ? assinar(semAssinatura(texto), await nomeDeQuemEnvia(a.usuario.login))
       : texto;
     const res = await fetch(`${urlDeControleDoPedido(slug)}/edit`, {
       method: "POST",

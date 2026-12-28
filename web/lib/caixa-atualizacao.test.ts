@@ -104,6 +104,17 @@ describe('resolver/reabrir confirmados (O1/O2, riscos 1 e 2)', () => {
     expect(confs[0].atribuicao).toEqual({ responsavel: null, departamento: 'suporte' });
   });
 
+  it('ao delegar, mostra os nomes atuais sem esperar a próxima leitura da fila', () => {
+    const fila = dados([conversa({ departamentoSugerido: true })], {
+      equipe: [{ id: 'ana', nome: 'Ana Souza' }],
+      departamentos: [{ id: 'loja', nome: 'Loja' }],
+    });
+    const alt = { chave: 'dm-5511', confirmadoEmMs: 10, atribuicao: { responsavel: 'ana', departamento: 'loja' } };
+    expect(aplicarAlteracoes(fila, { [alt.chave]: alt }).dados.conversas[0]).toMatchObject({
+      responsavelNome: 'Ana Souza', departamentoNome: 'Loja', departamentoSugerido: false,
+    });
+  });
+
   it('aplicar resolver marca resolvida e solta o responsável na linha certa', () => {
     const alt = confirmacoesDeAtribuicao('resolver', 'dm-5511', respResolver, Date.now())[0];
     const c = aplicarConfirmacaoNaConversa(conversa({}), alt);

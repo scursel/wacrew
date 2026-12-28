@@ -6,7 +6,6 @@ import { podeAssumirConversa, type AtribuicaoFila, type PainelCliente as DadosPa
 import {
   atribuicaoConfirmadaDe,
   confirmadoDeConversa,
-  confirmacoesDeAtribuicao,
   resolvidaAposConfirmacao,
 } from "@/lib/caixa-atualizacao";
 import type { MessageView } from "@/lib/data";
@@ -14,9 +13,10 @@ import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
 import { ErroAtribuicao, mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { variaveisDeResposta } from "@/lib/veiculos";
-import { AtribuicaoConversa, enviarAtribuicao } from "./caixa/AtribuicaoConversa";
+import { AtribuicaoConversa, useAtribuir } from "./caixa/AtribuicaoConversa";
 import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
-import { invalidarLeituras } from "./caixa/leitura-compartilhada";
+import { MenuConversa } from "./caixa/MenuConversa";
+import { BotaoOpcoes, type AncoraMenu } from "./ui/MenuContexto";
 import { PainelCliente } from "./caixa/PainelCliente";
 import { useRotas } from "./RotasPainel";
 import { Timeline } from "./Timeline";
@@ -138,12 +138,13 @@ export function GroupWorkspace({
 
   const fecharSobreposto = useCallback(() => setSobreposto(false), []);
 
-  const [silenciado, setSilenciado] = useState(dono?.silenciado ?? false);
+  const [menu, setMenu] = useState<AncoraMenu | null>(null);
   const [autonomo, setAutonomo] = useState(autonomoInicial ?? dono?.autonomo ?? false);
   const [resolucao, setResolucao] = useState<Resolucao>("parada");
   const [assumindo, setAssumindo] = useState<"parada" | "salvando" | "erro">("parada");
   const [assumidoLocal, setAssumidoLocal] = useState(false);
   const caixaCtx = useCaixaConfirmacao();
+  const atribuir = useAtribuir(slug);
 
   const confirmadoDasProps = useCallback(
     (): ConfirmadoConversa => ({
@@ -302,81 +303,26 @@ export function GroupWorkspace({
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [propsSig]);
-  const [snoozeAberto, setSnoozeAberto] = useState(false);
-  const [snoozeAte, setSnoozeAte] = useState<string | null>(snoozedUntilInicial);
-  const [snoozeCustom, setSnoozeCustom] = useState("");
-  const [menuMaisAberto, setMenuMaisAberto] = useState(false);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
-  const snoozeRef = useRef<HTMLDivElement | null>(null);
-  const menuMaisRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!snoozeAberto && !menuMaisAberto) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSnoozeAberto(false);
-        setMenuMaisAberto(false);
-      }
-    };
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (snoozeAberto && snoozeRef.current && target && !snoozeRef.current.contains(target)) {
-        setSnoozeAberto(false);
-      }
-      if (menuMaisAberto && menuMaisRef.current && target && !menuMaisRef.current.contains(target)) {
-        setMenuMaisAberto(false);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, [snoozeAberto, menuMaisAberto]);
-
-  useEffect(() => {
-    setSnoozeAte(snoozedUntilInicial);
+    setMenu(null);
     setAutonomo(autonomoInicial ?? dono?.autonomo ?? false);
     setAssumidoLocal(false);
     setAssumindo("parada");
-  }, [slug, resolvida, snoozedUntilInicial, autonomoInicial, dono?.autonomo, atribuicao.inicial.responsavel]);
+  }, [slug, autonomoInicial, dono?.autonomo]);
 
-  const triagem = useCallback(async (action: "muted" | "snooze" | "markedUnread", value: boolean | string | null) => {
-    const res = await fetch("/api/triage", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, slug, value }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean };
-    if (!res.ok || !data.ok) throw new Error("falha");
+  // A delegação também pode partir da fila, sem navegar para esta conversa.
+  useEffect(() => {
+    const mudou = (evento: Event) => {
+      const dados = (evento as CustomEvent<{ chaves: string[]; acao: string | null }>).detail;
+      if (!dados?.chaves?.includes(slug) || !dados.acao) return;
+      if (dados.acao === "assumir" || dados.acao === "delegar") setAutonomo(false);
+      if (dados.acao !== "departamento") setAssumidoLocal(false);
+    };
+    window.addEventListener("atribuicao:mudou", mudou);
+    return () => window.removeEventListener("atribuicao:mudou", mudou);
   }, [slug]);
-
-  const aplicarSnooze = useCallback(async (untilIso: string | null) => {
-    setErroAcao(null);
-    setSnoozeAte(untilIso);
-    setSnoozeAberto(false);
-    setMenuMaisAberto(false);
-    try {
-      await triagem("snooze", untilIso);
-      router.refresh();
-    } catch {
-      setSnoozeAte(snoozedUntilInicial);
-      setErroAcao("Não foi possível atualizar o adiamento. Tente de novo.");
-    }
-  }, [triagem, router, snoozedUntilInicial]);
-
-  const marcarNaoLida = useCallback(async () => {
-    setErroAcao(null);
-    setMenuMaisAberto(false);
-    try {
-      await triagem("markedUnread", true);
-      router.push(rotas.caixa);
-      router.refresh();
-    } catch {
-      setErroAcao("Não foi possível marcar como não lida. Tente de novo.");
-    }
-  }, [triagem, router, rotas.caixa]);
 
   // Assumir atribui a conversa para quem clicou e desliga o modo autônomo da IA na rota.
   // Ocupada por outra pessoa, a rota responde 409 com o nome dela: o aviso aparece no
@@ -386,9 +332,7 @@ export function GroupWorkspace({
     setErroAcao(null);
     setAssumindo("salvando");
     try {
-      const r = await enviarAtribuicao(slug, { acao: "assumir" }, rotas);
-      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("assumir", slug, r, Date.now()));
-      invalidarLeituras("/api/atendimento/atribuicao");
+      const r = await atribuir({ acao: "assumir" });
       reconciliarAtribuicao(r);
       if (r.aplicou === false) {
         // Não aplicou (outra pessoa): o que vale é a atribuição devolvida, já reconciliada acima.
@@ -402,14 +346,9 @@ export function GroupWorkspace({
     } catch (e) {
       setAssumindo("erro");
       setErroAcao(mensagemDeErro(e, "Não foi possível assumir esta conversa. Tente de novo."));
-      if (e instanceof ErroAtribuicao && e.atribuicao) {
-        reconciliarAtribuicao({ atribuicao: e.atribuicao });
-        caixaCtx?.confirmarVarias(
-          confirmacoesDeAtribuicao("assumir", slug, { ok: true, aplicou: false, atribuicao: e.atribuicao, canonico: slug }, Date.now()),
-        );
-      }
+      if (e instanceof ErroAtribuicao && e.atribuicao) reconciliarAtribuicao({ atribuicao: e.atribuicao });
     }
-  }, [assumindo, resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
+  }, [assumindo, resolucao, atribuir, reconciliarAtribuicao]);
 
   useEffect(() => {
     if (assumindo !== "erro") return;
@@ -424,9 +363,7 @@ export function GroupWorkspace({
     setErroAcao(null);
     setResolucao("salvando");
     try {
-      const r = await enviarAtribuicao(slug, { acao: "resolver" }, rotas);
-      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("resolver", slug, r, Date.now()));
-      invalidarLeituras("/api/atendimento/atribuicao");
+      const r = await atribuir({ acao: "resolver" });
       reconciliarAtribuicao(r);
       if (r.resolvidoEm) {
         // Cliente escreveu depois do corte enquanto o POST estava em voo: o sucesso tardio não volta a verde.
@@ -443,16 +380,14 @@ export function GroupWorkspace({
       setErroAcao(mensagemDeErro(e, "Não foi possível resolver a conversa. Tente de novo."));
       if (e instanceof ErroAtribuicao && e.atribuicao) reconciliarAtribuicao({ atribuicao: e.atribuicao });
     }
-  }, [resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
+  }, [resolucao, atribuir, reconciliarAtribuicao]);
 
   const reabrir = useCallback(async () => {
     if (resolucao === "salvando") return;
     setErroAcao(null);
     setResolucao("salvando");
     try {
-      const r = await enviarAtribuicao(slug, { acao: "reabrir" }, rotas);
-      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao("reabrir", slug, r, Date.now()));
-      invalidarLeituras("/api/atendimento/atribuicao");
+      const r = await atribuir({ acao: "reabrir" });
       reconciliarAtribuicao(r);
       setConfirmado((prev) => ({ ...prev, resolvida: false, resolvidoEm: null }));
       setResolucao("parada");
@@ -461,7 +396,7 @@ export function GroupWorkspace({
       setErroAcao(mensagemDeErro(e, "Não foi possível reabrir a conversa. Tente de novo."));
       if (e instanceof ErroAtribuicao && e.atribuicao) reconciliarAtribuicao({ atribuicao: e.atribuicao });
     }
-  }, [resolucao, slug, rotas, caixaCtx, reconciliarAtribuicao]);
+  }, [resolucao, atribuir, reconciliarAtribuicao]);
 
   // Verde vem do estado CONFIRMADO (resposta da rota ou prop do servidor), não do transitório de 2,5 s:
   // passado o indicador, resolvida continua resolvida — e mensagem nova (aoChegarMensagem) reabre.
@@ -473,25 +408,10 @@ export function GroupWorkspace({
     return () => clearTimeout(t);
   }, [resolucao]);
 
-  const silenciar = useCallback(async () => {
-    setErroAcao(null);
-    setMenuMaisAberto(false);
-    const novo = !silenciado;
-    setSilenciado(novo);
-    try {
-      await triagem("muted", novo);
-      router.refresh();
-    } catch {
-      setSilenciado(!novo);
-      setErroAcao("Não foi possível atualizar o silenciamento. Tente de novo.");
-    }
-  }, [silenciado, triagem, router]);
-
   const painelVisivel = estreito ? sobreposto : aberto;
 
   // "Meu" vale também logo após assumir, antes de a página voltar do servidor.
   const meu = confirmado.responsavel === atribuicao.eu || assumidoLocal;
-  const livre = confirmado.responsavel === null && !assumidoLocal;
   const podeAssumir = podeAssumirConversa({ verde, meu, autonomo });
   /** Atribuição exibida: a confirmada nesta visita por cima da prop do servidor. */
   const inicialEfetivo: AtribuicaoFila = {
@@ -564,6 +484,7 @@ export function GroupWorkspace({
     </Button>
   );
 
+  const naFila = menu ? ultimaFila?.conversas.find((c) => c.slug === slug) : null;
   const acoes = (
     <>
       {dono && (
@@ -574,196 +495,7 @@ export function GroupWorkspace({
           {autonomo ? "autônomo" : "com confirmação"}
         </span>
       )}
-      {dono && (
-        // ≤1020px o menu "Mais ações" já traz o adiamento: o relógio duplicado só roubava largura do nome.
-        <div ref={snoozeRef} className="relative max-[1020px]:hidden">
-          <IconButton
-            size="sm"
-            aria-expanded={snoozeAberto}
-            active={Boolean(snoozeAte)}
-            onClick={() => setSnoozeAberto((v) => !v)}
-            title={snoozeAte ? `Adiada até ${new Date(snoozeAte).toLocaleString("pt-BR")}` : "Adiar conversa"}
-            aria-label="Adiar conversa"
-          >
-            <Icone nome="clock" />
-          </IconButton>
-          {snoozeAberto && (
-            <div className="pop-in absolute right-0 top-full z-40 mt-1.5 w-60 rounded-[10px] border border-line bg-surface p-2 [box-shadow:var(--float)]">
-              <p className="px-2 py-1 text-[11.5px] font-medium text-fg-faint">Adiar conversa</p>
-              <button
-                type="button"
-                onClick={() => void aplicarSnooze(new Date(Date.now() + 3_600_000).toISOString())}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Em 1 hora
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const d = new Date();
-                  d.setDate(d.getDate() + 1);
-                  d.setHours(9, 0, 0, 0);
-                  void aplicarSnooze(d.toISOString());
-                }}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Amanhã às 9h
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const d = new Date();
-                  const diff = ((1 + 7 - d.getDay()) % 7) || 7;
-                  d.setDate(d.getDate() + diff);
-                  d.setHours(9, 0, 0, 0);
-                  void aplicarSnooze(d.toISOString());
-                }}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Próxima segunda às 9h
-              </button>
-              <div className="mt-1.5 flex items-center gap-1 border-t border-line pt-1.5">
-                <input
-                  type="datetime-local"
-                  value={snoozeCustom}
-                  onChange={(e) => setSnoozeCustom(e.target.value)}
-                  className="min-w-0 flex-1 rounded-[6px] border border-line bg-surface-2 px-2 py-1 text-[11.5px] text-fg"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!snoozeCustom}
-                  onClick={() => {
-                    const ms = Date.parse(snoozeCustom);
-                    if (Number.isFinite(ms)) void aplicarSnooze(new Date(ms).toISOString());
-                  }}
-                >
-                  OK
-                </Button>
-              </div>
-              {snoozeAte && (
-                <button
-                  type="button"
-                  onClick={() => void aplicarSnooze(null)}
-                  className="mt-1 flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg max-[860px]:min-h-10"
-                >
-                  Remover adiamento
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {dono && (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void marcarNaoLida()}
-          title="Marcar conversa como não lida"
-          className="max-[1020px]:hidden"
-        >
-          Não lida
-        </Button>
-      )}
-      {dono && (
-        <IconButton
-          size="sm"
-          aria-pressed={silenciado}
-          active={silenciado}
-          onClick={silenciar}
-          title={silenciado ? "Voltar a mostrar esta conversa em Esperando você" : "Silenciar: a conversa sai de Esperando você"}
-          aria-label={silenciado ? "Deixar de silenciar a conversa" : "Silenciar a conversa"}
-          className="max-[860px]:hidden"
-        >
-          <Icone nome="mute" />
-        </IconButton>
-      )}
-      {dono && (
-        <div ref={menuMaisRef} className="relative hidden max-[1020px]:block">
-          <IconButton
-            size="sm"
-            aria-expanded={menuMaisAberto}
-            aria-haspopup="menu"
-            active={menuMaisAberto}
-            onClick={() => setMenuMaisAberto((v) => !v)}
-            title="Mais ações da conversa"
-            aria-label="Mais ações da conversa"
-            className="max-[860px]:h-10 max-[860px]:w-10"
-          >
-            <span aria-hidden className="text-[16px] leading-none">⋯</span>
-          </IconButton>
-          {menuMaisAberto && (
-            <div
-              role="menu"
-              className="pop-in absolute right-0 top-full z-40 mt-1.5 w-56 rounded-[10px] border border-line bg-surface p-1.5 [box-shadow:var(--float)]"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void marcarNaoLida()}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Marcar como não lida
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void silenciar()}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-2 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                {silenciado ? "Deixar de silenciar" : "Silenciar conversa"}
-              </button>
-              <div className="my-1 border-t border-line" />
-              <p className="px-2.5 py-1 text-[11px] font-medium text-fg-faint">Adiar conversa</p>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => void aplicarSnooze(new Date(Date.now() + 3_600_000).toISOString())}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Em 1 hora
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const d = new Date();
-                  d.setDate(d.getDate() + 1);
-                  d.setHours(9, 0, 0, 0);
-                  void aplicarSnooze(d.toISOString());
-                }}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Amanhã às 9h
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const d = new Date();
-                  const diff = ((1 + 7 - d.getDay()) % 7) || 7;
-                  d.setDate(d.getDate() + diff);
-                  d.setHours(9, 0, 0, 0);
-                  void aplicarSnooze(d.toISOString());
-                }}
-                className="flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-surface-2 max-[860px]:min-h-10"
-              >
-                Próxima segunda às 9h
-              </button>
-              {snoozeAte && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void aplicarSnooze(null)}
-                  className="mt-1 flex min-h-7 w-full items-center rounded-[6px] px-2.5 py-1.5 text-left text-[12.5px] text-danger hover:bg-danger-bg max-[860px]:min-h-10"
-                >
-                  Remover adiamento
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      <BotaoOpcoes variante="top" slug={slug} rotulo={`Opções de ${groupName}`} abrir={setMenu} />
       <IconButton
         size="sm"
         data-alterna-painel
@@ -799,6 +531,7 @@ export function GroupWorkspace({
           total={total}
           agoraInicial={agora}
           donoLogin={donoLogin}
+          loginAtendente={rotas.modo === "atendimento" ? atribuicao.eu : null}
           draft={draft}
           onPedirResumo={dono ? pedirResumo : undefined}
           lastSeenInicial={lastSeenInicial}
@@ -810,7 +543,7 @@ export function GroupWorkspace({
           variaveisResposta={variaveisDeResposta(painel.veiculos)}
           acoesComposer={acoesComposer}
           linhaInfo={linhaInfo}
-          cabecalho={{ avatarPath: painel.avatarPath, tipo: painel.tipo, pessoas: painel.pessoas.length, acoes }}
+          cabecalho={{ avatarPath: painel.avatarPath, tipo: painel.tipo, pessoas: painel.pessoas.length, acoes, abrirMenu: setMenu }}
           gestao={
             <AtribuicaoConversa
               slug={slug}
@@ -829,6 +562,25 @@ export function GroupWorkspace({
           }
         />
       </section>
+      {menu && (
+        <MenuConversa
+          key={slug}
+          ancora={menu}
+          conversa={{
+            slug,
+            nome: groupName,
+            responsavel: meu ? atribuicao.eu : confirmado.responsavel,
+            resolvida: verde,
+            naoLida: Boolean(naFila?.naoLidas || naFila?.markedUnread || ultimaFila?.esperando.some((e) => e.slug === slug && e.temNova)),
+            adiadaAte: naFila ? naFila.snoozedUntil ?? null : snoozedUntilInicial,
+            silenciada: naFila?.silenciadaNoPainel ?? dono?.silenciado ?? false,
+            etiquetas: naFila?.etiquetas ?? dono?.etiquetas ?? [],
+          }}
+          dados={atribuicao}
+          conhecidas={dono?.conhecidas ?? []}
+          fechar={() => setMenu(null)}
+        />
+      )}
       <PainelCliente
         dados={painel}
         aberto={aberto}

@@ -192,6 +192,16 @@ describe('paraConversa: status explícito e corte resolved combinam (F6)', () =>
 describe('fila com as atribuições gravadas em .equipe', () => {
   const eq = () => join(tmp, 'data', '.equipe');
 
+  it('oferece para delegar só id e nome das outras contas ativas, incluindo o dono para a equipe', async () => {
+    await mkdir(eq(), { recursive: true });
+    await writeFile(join(eq(), 'usuarios.json'), JSON.stringify(['ana', 'bia', 'inativa'].map((login) => ({
+      login, nome: login.toUpperCase(), senha: 'privada', ativo: login !== 'inativa', versao: 1, chats: [], criadoEm: '',
+    }))));
+    const ctx = await mod.contextoAtribuicao();
+    expect(mod.destinosDelegacao(ctx, DONO)).toEqual([{ id: 'ana', nome: 'ANA' }, { id: 'bia', nome: 'BIA' }]);
+    expect(mod.destinosDelegacao(ctx, 'bia')).toEqual([{ id: 'ana', nome: 'ANA' }, { id: DONO, nome: ctx.nomeDono }]);
+  });
+
   it('filaDaEquipe: nomes das contas, departamentos da pessoa e a atribuição no slug canônico', async () => {
     await mkdir(eq(), { recursive: true });
     await writeFile(
@@ -381,6 +391,26 @@ describe('paraEspera e markedUnread de irmãos de DM', () => {
       ['ABC1D23'],
     );
     expect(semIrmao.markedUnread).toBe(false);
+  });
+
+  it('adia só na fila do dono, restaura ao vencer e distingue silêncio do painel e do WhatsApp', async () => {
+    const raiz = join(tmp, 'data');
+    const slug = 'dm-adiada';
+    await mkdir(join(raiz, slug), { recursive: true });
+    await writeFile(join(raiz, slug, 'messages.jsonl'), msg(slug, '2025-01-01T00:00:00Z'));
+    const pendente = [esperaFake(slug, 'Carla')];
+    buildInbox.mockResolvedValueOnce(pendente).mockResolvedValueOnce(pendente).mockResolvedValueOnce(pendente);
+    await writeFile(join(raiz, '.triage.json'), JSON.stringify({ snoozedUntil: { [slug]: '2999-01-01T00:00:00Z' } }));
+    const f = await mod.filaDoDono();
+    expect(f.esperando).toHaveLength(0);
+    expect(montarFila(f, { vista: 'adiadas' }).ordem).toEqual([slug]);
+    const equipe = await mod.filaDaEquipe(new Set([slug]), (s) => s, [grupo(slug)], 'ana');
+    expect(equipe.esperando.map((e) => e.slug)).toEqual([slug]);
+    await writeFile(join(raiz, '.triage.json'), JSON.stringify({ snoozedUntil: { [slug]: '2025-01-02T00:00:00Z' } }));
+    expect((await mod.filaDoDono()).esperando.map((e) => e.slug)).toEqual([slug]);
+    await writeFile(join(raiz, '.triage.json'), JSON.stringify({ muted: { [slug]: true } }));
+    expect((await mod.filaDoDono()).conversas.find((c) => c.slug === slug))
+      .toMatchObject({ silenciada: false, silenciadaNoPainel: true });
   });
 
   it('filaDoDono: markedUnread só no irmão aparece na conversa do outro lado', async () => {

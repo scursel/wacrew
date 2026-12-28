@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { permissoesMensagem } from "@/lib/acoes-mensagem";
 import { corDoMatiz, matizDoNome } from "@/lib/aparencia";
 import { type Autoria, agruparReacoes, horaCurta } from "@/lib/caixa";
 import type { MessageView, PollView } from "@/lib/data";
@@ -12,6 +13,7 @@ import { reduzirMovimento } from "@/lib/movimento";
 import { LiveAudio } from "../LiveAudio";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Avatar, Button, cn, Icone, ScanShimmer } from "../ui";
+import { BotaoOpcoes, DialogoCaixa, MenuContexto, eventosMenu, type AncoraMenu, type OpcaoMenu } from "../ui/MenuContexto";
 import { baseName, type Contacts, numberFromJid, renderMentions, senderLabel } from "./format";
 
 /* Balão de mensagem e satélites (ações, recibos, enquete, mídia lightbox, mapa, vCard, transcrição). */
@@ -35,205 +37,6 @@ const ICONE_AUTORIA: Partial<Record<Autoria["id"], "phone" | "monitor" | "spark"
   ia: "spark",
   meta: "spark",
 };
-
-/**
- * Barra de ações no hover do balão: reações, responder, copiar, editar, apagar e encaminhar.
- * No toque não há hover: o botão "⋯" mora no fluxo, ao lado do balão (renderizado pelo
- * `Bubble`), e esta barra abre por ele — compartilhando o estado pelos props abaixo.
- */
-function MessageActions({
-  slug,
-  m,
-  mine,
-  toqueAberto,
-  aoAbrirToque,
-  aoFecharToque,
-  onReply,
-  onStartEdit,
-  onAskDelete,
-  onForward,
-}: {
-  slug: string;
-  m: MessageView;
-  mine: boolean;
-  toqueAberto: boolean;
-  aoAbrirToque: () => void;
-  aoFecharToque: () => void;
-  onReply?: (m: MessageView) => void;
-  onStartEdit?: () => void;
-  onAskDelete?: () => void;
-  onForward?: (m: MessageView) => void;
-}) {
-  const rotas = useRotas();
-  const [copia, setCopia] = useState<ResultadoCopia | null>(null);
-  const [erroReacao, setErroReacao] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const timerReacao = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      if (timerReacao.current) clearTimeout(timerReacao.current);
-    },
-    [],
-  );
-
-  async function copiar() {
-    const r = await copiarTexto(m.text, typeof navigator !== "undefined" ? navigator.clipboard : undefined);
-    setCopia(r);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopia(null), duracaoAvisoMs(r));
-  }
-  async function react(emoji: string) {
-    setErroReacao(false);
-    try {
-      const p = rotas.reagir(slug, m, emoji);
-      const res = checarSessao(
-        await fetch(p.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(p.body),
-        }),
-        rotas,
-      );
-      if (!res.ok) throw new Error("falha ao reagir");
-    } catch {
-      // Falha nunca silenciosa: o aviso fica na barra até o usuário tocar de novo.
-      setErroReacao(true);
-      aoAbrirToque();
-      if (timerReacao.current) clearTimeout(timerReacao.current);
-      timerReacao.current = setTimeout(() => setErroReacao(false), 4000);
-    }
-  }
-
-  const botaoAcao =
-    "ml-0.5 grid h-6 w-6 place-items-center rounded-full text-fg-dim transition-colors hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[860px]:ml-0 max-[860px]:h-10 max-[860px]:w-10";
-  const visivel = Boolean(copia || erroReacao || toqueAberto);
-
-  function fecharToque() {
-    aoFecharToque();
-    setErroReacao(false);
-  }
-
-  return (
-    <>
-      <div
-        className={cn(
-          "absolute -top-3.5 z-10 flex items-center gap-0.5 rounded-full border border-line bg-surface px-1 py-0.5 opacity-0 [box-shadow:var(--shadow-pop)] transition-opacity group-hover:opacity-100 focus-within:opacity-100 max-[860px]:-top-4",
-          mine ? "left-2" : "right-2",
-          // No toque a barra abre dentro da largura do balão (quebra em duas linhas se
-          // precisar): nunca vaza para fora da tela nem cria rolagem horizontal.
-          "max-[860px]:left-0 max-[860px]:right-0 max-[860px]:flex-wrap max-[860px]:justify-center max-[860px]:rounded-[14px]",
-          // Com feedback de cópia ou de erro, a barra fica visível até o aviso sumir, mesmo com o ponteiro fora.
-          visivel && "opacity-100",
-          // Fechada no toque: sem ponteiro, para não interceptar o toque na bolha.
-          !toqueAberto && "max-[860px]:pointer-events-none",
-        )}
-      >
-        {!m.deleted &&
-          QUICK_REACTIONS.map((e) => (
-            <button
-              key={e}
-              type="button"
-              onClick={() => react(e)}
-              title={`Reagir com ${e}`}
-              aria-label={`Reagir com ${e}`}
-              className="grid h-6 min-w-6 place-items-center rounded-full px-1 text-sm leading-none transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 motion-reduce:hover:scale-100 max-[860px]:h-10 max-[860px]:min-w-10 max-[860px]:w-10"
-            >
-              {e}
-            </button>
-          ))}
-        {onReply && !m.deleted && (
-          <button
-            type="button"
-            onClick={() => {
-              onReply(m);
-              fecharToque();
-            }}
-            title="Responder"
-            aria-label="Responder"
-            className={botaoAcao}
-          >
-            <Icone nome="reply" tamanho={13} />
-          </button>
-        )}
-        {m.text && !m.deleted && (
-          <button
-            type="button"
-            onClick={() => void copiar()}
-            title={copia === "copiado" ? "Copiado" : "Copiar texto"}
-            aria-label={copia === "copiado" ? "Copiado" : "Copiar texto"}
-            className={cn(botaoAcao, copia === "copiado" && "text-accent")}
-          >
-            <Icone nome={copia === "copiado" ? "check" : "copy"} tamanho={13} />
-          </button>
-        )}
-        {onForward && !m.deleted && (m.text || m.mediaPath) && (
-          <button
-            type="button"
-            onClick={() => {
-              onForward(m);
-              fecharToque();
-            }}
-            title="Encaminhar"
-            aria-label="Encaminhar"
-            className={botaoAcao}
-          >
-            <Icone nome="forward" tamanho={13} />
-          </button>
-        )}
-        {mine && !m.deleted && m.text && onStartEdit && (
-          <button
-            type="button"
-            onClick={() => {
-              onStartEdit();
-              fecharToque();
-            }}
-            title="Editar mensagem"
-            aria-label="Editar mensagem"
-            className={botaoAcao}
-          >
-            <Icone nome="edit" tamanho={13} />
-          </button>
-        )}
-        {mine && !m.deleted && onAskDelete && (
-          <button
-            type="button"
-            onClick={() => {
-              onAskDelete();
-              fecharToque();
-            }}
-            title="Apagar para todos"
-            aria-label="Apagar para todos"
-            className={cn(botaoAcao, "hover:text-danger")}
-          >
-            <Icone nome="trash" tamanho={13} />
-          </button>
-        )}
-        {copia && (
-          <span role="status" className="px-1 text-[11.5px] whitespace-nowrap text-fg-dim">
-            {textoCopia(copia)}
-          </span>
-        )}
-        {erroReacao && (
-          <span role="alert" className="px-1 text-[11.5px] whitespace-nowrap text-danger">
-            Não foi possível reagir. Tente de novo.
-          </span>
-        )}
-        {toqueAberto && (
-          <button
-            type="button"
-            onClick={fecharToque}
-            aria-label="Fechar ações da mensagem"
-            title="Fechar"
-            className="grid h-6 w-6 place-items-center rounded-full text-fg-faint hover:bg-elevated hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 max-[860px]:h-10 max-[860px]:w-10 min-[861px]:hidden"
-          >
-            <Icone nome="x" tamanho={13} />
-          </button>
-        )}
-      </div>
-    </>
-  );
-}
 
 /** ✓ enviado · ✓✓ entregue · ✓✓ em acento = lido. */
 function ReceiptMark({
@@ -489,6 +292,7 @@ function QuemEscreveu({
 
 export function Bubble({
   slug,
+  loginAtendente,
   m,
   contacts,
   autoria,
@@ -515,6 +319,7 @@ export function Bubble({
   onEdited?: (id: string, novoTexto: string) => void;
   onDeleted?: (id: string) => void;
   onJumpToMessage?: (id: string) => void;
+  loginAtendente: string | null;
 }) {
   const rotas = useRotas();
   const mine = m.fromMe === true;
@@ -529,12 +334,56 @@ export function Bubble({
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [confirmandoDelete, setConfirmandoDelete] = useState(false);
   const [deletando, setDeletando] = useState(false);
-  // Barra de ações aberta pelo toque (o ⋯ mora no fluxo, ao lado do balão — ver `gatilhoAcoes`).
-  const [acoesToque, setAcoesToque] = useState(false);
+  const [menu, setMenu] = useState<AncoraMenu | null>(null);
+  const balao = useRef<HTMLDivElement>(null);
+  const [copia, setCopia] = useState<ResultadoCopia | null>(null);
+  const [erroReacao, setErroReacao] = useState(false);
+  const permissoes = permissoesMensagem(m, loginAtendente);
+  const podeAbrir = permissoes.disponivel && !editando && !confirmandoDelete;
+
+  function fecharAcao() {
+    setEditando(false);
+    setConfirmandoDelete(false);
+    setErroAcao(null);
+    // Os três pontos voltam ao DOM depois que o formulário sai do balão.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const linha = balao.current;
+      (linha?.querySelector<HTMLButtonElement>(".wc-msg") ?? linha)?.focus({ preventScroll: true });
+    });
+  }
+
+  useEffect(() => {
+    if (copia !== "copiado") return;
+    const timer = setTimeout(() => setCopia(null), duracaoAvisoMs(copia));
+    return () => clearTimeout(timer);
+  }, [copia]);
+
+  useEffect(() => {
+    if (!erroReacao) return;
+    const timer = setTimeout(() => setErroReacao(false), 4000);
+    return () => clearTimeout(timer);
+  }, [erroReacao]);
+
+  async function reagir(emoji: string) {
+    setMenu(null);
+    setErroReacao(false);
+    const pedido = rotas.reagir(slug, m, emoji);
+    try {
+      const res = checarSessao(await fetch(pedido.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pedido.body),
+      }), rotas);
+      if (!res.ok || !(await res.json()).ok) setErroReacao(true);
+    } catch {
+      setErroReacao(true);
+    }
+  }
 
   async function salvarEdicao() {
     const limpo = textoEdit.trim();
-    if (!limpo || salvandoEdit) return;
+    if (!limpo || salvandoEdit || !permissoes.editar) return;
     setSalvandoEdit(true);
     setErroAcao(null);
     try {
@@ -549,7 +398,7 @@ export function Bubble({
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error ?? "falha ao editar");
-      setEditando(false);
+      fecharAcao();
       onEdited?.(m.id, limpo);
     } catch (e) {
       setErroAcao(e instanceof Error ? e.message : "erro ao editar");
@@ -559,7 +408,7 @@ export function Bubble({
   }
 
   async function confirmarApagar() {
-    if (deletando) return;
+    if (deletando || !permissoes.apagar) return;
     setDeletando(true);
     setErroAcao(null);
     try {
@@ -574,7 +423,7 @@ export function Bubble({
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) throw new Error(data.error ?? "falha ao apagar");
-      setConfirmandoDelete(false);
+      fecharAcao();
       onDeleted?.(m.id);
     } catch (e) {
       setErroAcao(e instanceof Error ? e.message : "erro ao apagar");
@@ -608,25 +457,6 @@ export function Bubble({
           : cn("border-line bg-bubble-their", !continua && "rounded-tl-[4px]"),
       )}
     >
-      <MessageActions
-        slug={slug}
-        m={m}
-        mine={mine}
-        toqueAberto={acoesToque}
-        aoAbrirToque={() => setAcoesToque(true)}
-        aoFecharToque={() => setAcoesToque(false)}
-        onReply={onReply}
-        onForward={onForward}
-        onStartEdit={() => {
-          setTextoEdit(m.text);
-          setEditando(true);
-          setErroAcao(null);
-        }}
-        onAskDelete={() => {
-          setConfirmandoDelete(true);
-          setErroAcao(null);
-        }}
-      />
       {m.deleted ? (
         <p className="italic text-fg-faint">Mensagem apagada</p>
       ) : (
@@ -652,19 +482,27 @@ export function Bubble({
             <ContactCard vcard={m.vcard} contactName={m.contactName} />
           ) : m.type === "poll" && m.poll ? (
             <PollCard poll={m.poll} />
-          ) : editando ? (
+          ) : editando && permissoes.editar ? (
             <div className="mt-1 space-y-2">
               <textarea
+                autoFocus
+                aria-label="Editar mensagem"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !salvandoEdit) {
+                    e.stopPropagation();
+                    fecharAcao();
+                  }
+                }}
                 value={textoEdit}
                 onChange={(e) => setTextoEdit(e.target.value)}
                 rows={3}
-                className="w-full min-w-[220px] rounded-[8px] border border-line-2 bg-surface px-2.5 py-1.5 text-[13.5px] text-fg focus:border-accent focus:outline-none"
+                className="w-full min-w-[min(220px,45vw)] rounded-[8px] border border-line-2 bg-surface px-2.5 py-1.5 text-[13.5px] text-fg focus:border-accent focus:outline-none"
               />
               <div className="flex items-center gap-2">
                 <Button type="button" size="sm" onClick={() => void salvarEdicao()} loading={salvandoEdit}>
                   Salvar
                 </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setEditando(false)} disabled={salvandoEdit}>
+                <Button type="button" size="sm" variant="ghost" onClick={fecharAcao} disabled={salvandoEdit}>
                   Cancelar
                 </Button>
               </div>
@@ -674,18 +512,23 @@ export function Bubble({
           )}
         </>
       )}
-      {confirmandoDelete && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] border border-danger/30 bg-danger-bg px-2.5 py-1.5 text-[12px]">
+      {confirmandoDelete && permissoes.apagar && (
+        <div role="group" aria-label="Apagar para todos?" onKeyDown={(e) => {
+          if (e.key === "Escape" && !deletando) {
+            e.stopPropagation();
+            fecharAcao();
+          }
+        }} className="mt-2 flex flex-wrap items-center gap-2 rounded-[8px] border border-danger/30 bg-danger-bg px-2.5 py-1.5 text-[12px]">
           <span className="text-danger">Apagar para todos?</span>
           <Button type="button" size="sm" variant="ghost" onClick={() => void confirmarApagar()} loading={deletando}>
             Confirmar
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmandoDelete(false)} disabled={deletando}>
+          <Button type="button" size="sm" autoFocus variant="ghost" onClick={fecharAcao} disabled={deletando}>
             Cancelar
           </Button>
         </div>
       )}
-      {erroAcao && <p className="mt-1.5 text-[12px] text-danger">{erroAcao}</p>}
+      {erroAcao && <p role="alert" className="mt-1.5 text-[12px] text-danger">{erroAcao}</p>}
       <span
         className="float-right ml-3 mt-2 inline-flex items-center gap-1 font-mono text-[11px] leading-none tabular-nums text-fg-faint"
         title={instanteLongo(m.timestamp)}
@@ -717,45 +560,80 @@ export function Bubble({
     </div>
   );
 
-  // No toque o ⋯ mora NO FLUXO, ao lado do balão (40px + 4px de respiro): ele nunca fica
-  // sobre texto, mídia ou horário — o espaço dele vem do teto de largura mobile do invólucro
-  // e, por estar no fluxo, nada vaza para fora criando rolagem horizontal. No desktop o
-  // botão some (display:none) e a barra volta a ser a do hover em cima do balão.
-  const gatilhoAcoes = (
-    <button
-      type="button"
-      onClick={() => setAcoesToque(true)}
-      aria-expanded={acoesToque}
-      aria-label="Ações da mensagem"
-      title="Ações da mensagem"
-      className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-fg-dim [box-shadow:var(--shadow-pop)] min-[861px]:hidden"
-    >
-      <span aria-hidden className="text-[15px] leading-none">
-        ⋯
-      </span>
-    </button>
+  const gatilhoAcoes = podeAbrir && (
+    <BotaoOpcoes variante="msg" abrir={setMenu}
+      rotulo={`Ações da mensagem · ${horaCurta(m.timestamp)} · ${m.text?.slice(0, 45) || m.type}`} />
+  );
+  // Ações e confirmações usam a mensagem deste balão, mesmo quando o histórico cresce.
+  function opcoesMensagem() {
+    if (!menu || !podeAbrir) return null;
+    const opcoes: OpcaoMenu[] = [];
+    if (onReply) opcoes.push({
+      icone: "reply", rotulo: "Responder", executar: () => { setMenu(null); onReply(m); },
+    });
+    if (m.text) opcoes.push({
+      icone: "copy", rotulo: "Copiar texto", executar: async () => {
+        setMenu(null);
+        setCopia(await copiarTexto(m.text, navigator.clipboard));
+      },
+    });
+    if (onForward && (m.text || m.mediaPath)) opcoes.push({
+      icone: "forward", rotulo: "Encaminhar…", executar: () => { setMenu(null); onForward(m); },
+    });
+    if (permissoes.editar) opcoes.push({
+      icone: "edit", rotulo: "Editar mensagem", executar: () => {
+        setMenu(null);
+        setTextoEdit(m.text);
+        setEditando(true);
+        setErroAcao(null);
+      },
+    });
+    if (permissoes.apagar) opcoes.push({
+      icone: "trash", rotulo: "Apagar para todos…", perigo: true, separar: true, executar: () => {
+        setMenu(null);
+        setConfirmandoDelete(true);
+        setErroAcao(null);
+      },
+    });
+    const nome = mine ? (loginAtendente && m.usuario === loginAtendente ? "Você" : autoria?.quem ?? "Você") : m.senderName;
+    return <MenuContexto ancora={menu} titulo={`${nome} · ${horaCurta(m.timestamp)}`} trecho={m.text || m.type}
+      opcoes={opcoes} reacoes={QUICK_REACTIONS} reagir={reagir} fechar={() => setMenu(null)} />;
+  }
+
+  const mensagem = (
+    <>
+      <div ref={balao} tabIndex={-1} className="wc-msgrow flex min-w-0 max-w-full items-start gap-1" {...(podeAbrir && eventosMenu(setMenu))}>
+        {mine && gatilhoAcoes}
+        {corpo}
+        {!mine && gatilhoAcoes}
+      </div>
+      {opcoesMensagem()}
+      {copia === "copiado" && <p role="status" className="mt-1 text-xs text-fg-dim">{textoCopia(copia)}</p>}
+      {erroReacao && <p role="alert" className="mt-1 text-xs text-danger">Não foi possível reagir. Tente de novo.</p>}
+      {copia && copia !== "copiado" && (
+        <DialogoCaixa titulo="Copiar texto" fechar={() => setCopia(null)}>
+          <label className="block text-sm text-fg-dim">{textoCopia(copia)}
+            <textarea readOnly rows={5} value={m.text} onFocus={(e) => e.target.select()}
+              className="mt-2 w-full rounded-control border border-line-2 bg-surface-2 p-2 text-sm text-fg" />
+          </label>
+        </DialogoCaixa>
+      )}
+      {rodape}
+    </>
   );
 
   if (mine) {
     return (
       <div className={cn("flex max-w-[76%] flex-col items-end self-end max-[860px]:max-w-[calc(100%-44px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
         {!continua && <QuemEscreveu m={m} mine autoria={autoria} entrega={entrega} contacts={contacts} />}
-        <div className="flex min-w-0 max-w-full items-start gap-1">
-          {gatilhoAcoes}
-          {corpo}
-        </div>
-        {rodape}
+        {mensagem}
       </div>
     );
   }
   if (direta) {
     return (
       <div className={cn("flex max-w-[76%] flex-col items-start self-start max-[860px]:max-w-[calc(100%-44px)]", continua ? "mt-1" : "mt-4", fresh && "msg-in")}>
-        <div className="flex min-w-0 max-w-full items-start gap-1">
-          {corpo}
-          {gatilhoAcoes}
-        </div>
-        {rodape}
+        {mensagem}
       </div>
     );
   }
@@ -764,11 +642,7 @@ export function Bubble({
       {continua ? <span className="w-7 shrink-0" aria-hidden /> : <Avatar nome={m.senderName} tipo="dm" tamanho="sm" className="mt-px" />}
       <div className="flex min-w-0 flex-1 flex-col items-start">
         {!continua && <QuemEscreveu m={m} mine={false} autoria={null} contacts={contacts} />}
-        <div className="flex min-w-0 max-w-full items-start gap-1">
-          {corpo}
-          {gatilhoAcoes}
-        </div>
-        {rodape}
+        {mensagem}
       </div>
     </div>
   );

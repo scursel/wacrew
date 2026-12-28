@@ -42,10 +42,15 @@ describe('Bubble: imagens acessíveis', () => {
   const contacts = { names: new Map(), mine: new Set<string>(), team: new Set<string>() };
 
   function renderizar(m: MessageView) {
-    return renderToStaticMarkup(createElement(Bubble, { slug: 'acme', m, contacts, autoria: null }));
+    return renderToStaticMarkup(createElement(Bubble, { slug: 'acme', m, contacts, autoria: null, loginAtendente: null }));
   }
 
-it.each(['image', 'sticker'] as const)('oferece descrição para %s', (type) => {
+  it('oferece um único menu acessível e não deixa ações depois de apagar', () => {
+    expect(renderizar(mensagem).match(/aria-haspopup="menu"/g)).toHaveLength(1);
+    expect(renderizar({ ...mensagem, deleted: true })).not.toContain('aria-haspopup="menu"');
+  });
+
+  it.each(['image', 'sticker'] as const)('oferece descrição para %s', (type) => {
     const html = renderizar({ ...mensagem, type });
     const descricao = type === 'image' ? 'Imagem de Acme Corp' : 'Figurinha de Acme Corp';
     expect(html).toContain(`alt="${descricao}"`);
@@ -68,7 +73,7 @@ it.each(['image', 'sticker'] as const)('oferece descrição para %s', (type) => 
     const html = renderToStaticMarkup(
       createElement(RotasPainelProvider, {
         modo: 'atendimento',
-        children: createElement(Bubble, { slug: 'acme', m: mensagem, contacts, autoria: null }),
+        children: createElement(Bubble, { slug: 'acme', m: mensagem, contacts, autoria: null, loginAtendente: 'bia' }),
       }),
     );
     expect(html).toContain('src="/api/atendimento/midia/acme/imagem.png"');

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { type AbrirMenu, BotaoOpcoes, eventosMenu } from "../ui/MenuContexto";
 import { Fragment } from "react";
 import { type EstadoIa, type LinhaFila, quandoCurto } from "@/lib/caixa";
 import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
@@ -48,6 +49,7 @@ export function InboxItem({
   selecionada = false,
   onToggleSelect,
   onReabrirAtual,
+  abrirMenu,
   mostrarLinha = false,
 }: {
   linha: LinhaFila;
@@ -63,6 +65,7 @@ export function InboxItem({
   onToggleSelect?: () => void;
   /** Re-clique na conversa já aberta com msg nova: confirma o visto sem recarregar a fila. */
   onReabrirAtual?: () => void;
+  abrirMenu: AbrirMenu;
 }) {
   // Pede atenção (espera, IA ou não lidas): nome forte. O resto fica mais leve.
   const lida = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
@@ -204,14 +207,17 @@ export function InboxItem({
   }
 
   return (
-    <Link
-      href={href}
-      data-slug={linha.slug}
-      aria-current={atual ? "page" : undefined}
-      onClick={atual && linha.temMsgNova ? () => onReabrirAtual?.() : undefined}
-      className={classeLinha}
-    >
-      {conteudo}
-    </Link>
+    <div className="wc-thread" {...eventosMenu(abrirMenu, true)}>
+      <Link
+        href={href}
+        data-slug={linha.slug}
+        aria-current={atual ? "page" : undefined}
+        onClick={atual && (linha.temMsgNova || linha.naoLidas > 0) ? () => onReabrirAtual?.() : undefined}
+        className={classeLinha}
+      >
+        {conteudo}
+      </Link>
+      <BotaoOpcoes variante="row" slug={linha.slug} rotulo={`Opções de ${linha.nome}`} abrir={abrirMenu} />
+    </div>
   );
 }

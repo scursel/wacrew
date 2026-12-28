@@ -78,6 +78,16 @@ afterAll(async () => {
 });
 
 describe('listGroups com 2 linhas', () => {
+  it('o encaminhamento mantém a chave e o destino do histórico ou da configuração da linha', async () => {
+    const { GET } = await import('../app/api/groups/summary/route');
+    const grupos = await (await GET()).json();
+    expect(grupos).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chave: 'oficina--grupo-y', jid: '120363@g.us' }),
+      expect.objectContaining({ chave: 'oficina--grupo-novo-oficina', jid: '222@g.us' }),
+      expect.objectContaining({ chave: 'grupo-novo', jid: '111@g.us' }),
+    ]));
+  });
+
   it('enumera as duas linhas sem misturar slugs iguais', async () => {
     const groups = await data.listGroups();
     const dms = groups.filter((g) => g.slug === SLUG_DM);

@@ -2,6 +2,7 @@ import { createReadStream, type Dirent } from 'node:fs';
 import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { createInterface } from 'node:readline';
+import { ultimoGroupJid } from './caixa';
 import { readGroupsConfig } from './config';
 import { buildContacts, contatosDaConversa, type Contacts, displayNameOf, numberFromJid } from './contacts';
 import { chaveDe, idDaLinhaPadrao, linhaPadrao, linhaPorId, linhasAtivas, separarChave, type Linha, type RegistroLinhas } from './linhas';
@@ -239,7 +240,7 @@ export interface GroupSummary {
    * (ISO, pela pasta que o coletor cria), para ele aparecer na lista na hora certa.
    */
   capturaDesde?: string | null;
-  /** JID do grupo vazio acima (do groups.config): sem mensagem não há de onde tirar. */
+  /** Destino registrado nesta linha. Sem mensagens, vem do groups.config da linha. */
   jid?: string;
   /** Etiquetas do chat (empresa/contrato/pessoal) definidas na triagem. */
   etiquetas?: string[];
@@ -427,6 +428,13 @@ async function readChatStates(
   return porChave;
 }
 
+function jidDoResumo(slug: string, registros: MessageRecord[]) {
+  const jid = ultimoGroupJid(registros);
+  if (!jid) return undefined;
+  const compativel = slug.startsWith('dm-') ? /@(lid|s\.whatsapp\.net)$/.test(jid) : jid.endsWith('@g.us');
+  return compativel ? jid : undefined;
+}
+
 /**
  * Lista os grupos coletados: uma pasta por conversa no DATA_DIR de CADA
  * linha ativa. Slugs iguais em linhas diferentes são conversas distintas
@@ -482,6 +490,7 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
       slug,
       linha: linha.id,
       chave,
+      jid: jidDoResumo(slug, records),
       name: (() => {
         const raw = conversationName(slug, last?.group ?? slug, records);
         if (!slug.startsWith('dm-')) return raw;
@@ -650,6 +659,7 @@ export async function resumoDoGrupo(
     slug,
     linha: linha.id,
     chave,
+    jid: jidDoResumo(slug, records),
     name: (() => {
       const raw = conversationName(slug, last?.group ?? slug, records);
       if (!slug.startsWith('dm-')) return raw;

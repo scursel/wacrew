@@ -85,6 +85,8 @@ export interface ConversaFila extends AtribuicaoFila {
   naoLidas: number;
   fixada: boolean;
   silenciada: boolean;
+  /** O menu do WACrew só controla o silêncio da triagem, independente do WhatsApp. */
+  silenciadaNoPainel?: boolean;
   arquivada: boolean;
   etiquetas: string[];
   /** Placas normalizadas dos veículos do cliente (busca da lista aceita placa). */
@@ -127,6 +129,8 @@ export interface DadosFila {
   aguardandoOk: AguardandoOk[];
   /** Quem olha a Caixa: login do atendente ou `@dono`. Alimenta Minhas. */
   eu: string;
+  /** Destinatários permitidos na delegação pela lista, sem quem está atendendo. */
+  equipe?: { id: string; nome: string }[];
   /** Departamentos cadastrados (id e nome), para o seletor da vista Departamento. */
   departamentos: { id: string; nome: string }[];
   /** Ids dos departamentos em que a pessoa está; a vista Departamento usa eles por padrão. */
@@ -379,7 +383,7 @@ export function montarFila(
       aguardaOk: null,
       previa: dividirPrevia(c?.previa),
       naoLidas: c?.naoLidas ?? 0,
-      silenciada: c?.silenciada ?? false,
+      silenciada: Boolean(c?.silenciada || c?.silenciadaNoPainel),
       ultimaEm: c?.ultimaEm ?? c?.capturaDesde ?? null,
       temMsgNova: false,
       departamento: c?.departamento ?? null,

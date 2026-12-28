@@ -19,6 +19,7 @@ export function EditorEtiquetas({
   atuais,
   conhecidas,
   modoAtendimento = false,
+  emDialogo = false,
   onSalvo,
   onFechar,
 }: {
@@ -26,6 +27,8 @@ export function EditorEtiquetas({
   atuais: string[];
   conhecidas: string[];
   modoAtendimento?: boolean;
+  /** Dentro do menu da conversa só grava ao confirmar. */
+  emDialogo?: boolean;
   onSalvo: (etiquetas: string[]) => void;
   onFechar: () => void;
 }) {
@@ -42,12 +45,13 @@ export function EditorEtiquetas({
   selecaoRef.current = selecao;
 
   useEffect(() => {
-    setSelecao(atuais);
-  }, [slug, atuais]);
+    if (!emDialogo) setSelecao(atuais);
+  }, [slug, atuais, emDialogo]);
 
   // Fecha com clique fora do bloco do editor (o pai, que também tem o botão que o abriu: esse
   // botão continua alternando) e com Esc de qualquer lugar. Abrir o editor de outra linha fecha este.
   useEffect(() => {
+    if (emDialogo) return;
     const zona = ref.current?.parentElement ?? ref.current;
     const fora = (e: PointerEvent) => {
       if (zona && !zona.contains(e.target as Node)) fechar.current();
@@ -61,7 +65,12 @@ export function EditorEtiquetas({
       document.removeEventListener("pointerdown", fora);
       document.removeEventListener("keydown", esc);
     };
-  }, []);
+  }, [emDialogo]);
+
+  function selecionar(lista: string[]) {
+    if (emDialogo) setSelecao(lista);
+    else salvar(lista);
+  }
 
   function salvar(lista: string[]) {
     const anterior = selecaoRef.current;
@@ -94,7 +103,7 @@ export function EditorEtiquetas({
     // biome-ignore lint/a11y/noStaticElementInteractions: só impede o clique de chegar à linha
     <div
       ref={ref}
-      className="absolute top-full left-0 z-20 mt-1 w-64 rounded-card border border-line bg-surface p-2 [box-shadow:var(--float)]"
+      className={emDialogo ? "min-w-0" : "absolute top-full left-0 z-20 mt-1 w-64 rounded-card border border-line bg-surface p-2 [box-shadow:var(--float)]"}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="mb-2 flex flex-wrap gap-1">
@@ -108,7 +117,7 @@ export function EditorEtiquetas({
               aria-label={ativa ? `Remover etiqueta ${et}` : `Adicionar etiqueta ${et}`}
               title={ativa ? `Remover etiqueta ${et}` : `Adicionar etiqueta ${et}`}
               disabled={salvando}
-              onClick={() => void salvar(ativa ? selecao.filter((x) => x !== et) : [...selecao, et])}
+              onClick={() => selecionar(ativa ? selecao.filter((x) => x !== et) : [...selecao, et])}
               className={`inline-flex items-center rounded-full transition-opacity max-[860px]:min-h-10 disabled:opacity-50 ${ativa ? "" : "opacity-45 hover:opacity-80"}`}
             >
               <Etiqueta nome={et} tamanho="sm" comIndicadorRemover={ativa} />
@@ -124,7 +133,7 @@ export function EditorEtiquetas({
           <button
             type="button"
             disabled={salvando}
-            onClick={() => void salvar([])}
+            onClick={() => selecionar([])}
             className="text-[11.5px] text-fg-faint transition-colors hover:text-fg disabled:opacity-50"
           >
             Remover todas
@@ -140,7 +149,13 @@ export function EditorEtiquetas({
         onSubmit={(e) => {
           e.preventDefault();
           const nome = nova.trim();
-          if (!nome || salvando) return;
+          if (salvando) return;
+          if (emDialogo) {
+            const novas = nome.split(",").map((t) => t.trim().replace(/^#/, "").trim()).filter(Boolean);
+            salvar([...new Set([...selecao, ...novas])]);
+            return;
+          }
+          if (!nome) return;
           setNova("");
           void salvar([...new Set([...selecao, nome])]);
         }}
@@ -149,7 +164,9 @@ export function EditorEtiquetas({
         <input
           value={nova}
           onChange={(e) => setNova(e.target.value)}
-          placeholder="Nova etiqueta…"
+          name="tags"
+          aria-label="Nova etiqueta"
+          placeholder={emDialogo ? "Adicionar etiquetas, separadas por vírgula" : "Nova etiqueta…"}
           disabled={salvando}
           className="min-h-7 min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-2 py-1 text-xs text-fg max-[860px]:min-h-10"
         />
@@ -158,7 +175,7 @@ export function EditorEtiquetas({
           disabled={salvando}
           className="min-h-7 rounded-control border border-line px-2 py-1 text-xs text-fg-dim hover:text-fg max-[860px]:min-h-10 max-[860px]:min-w-10 disabled:opacity-50"
         >
-          +
+          {emDialogo ? "Salvar" : "+"}
         </button>
       </form>
     </div>

@@ -24,13 +24,14 @@ import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import { casaBusca } from "@/lib/busca";
 import { contactsFromMessages } from "@/lib/chat-contacts";
-import { confirmacoesDeVisto } from "@/lib/caixa-atualizacao";
-import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
+import { registrarVisto, useCaixaConfirmacao } from "./caixa/contexto-caixa";
 import { lerJsonCompartilhado } from "./caixa/leitura-compartilhada";
 import { SeloLinha } from "./caixa/SeloLinha";
+import { type AbrirMenu, DialogoCaixa, eventosMenu } from "./ui/MenuContexto";
 import { Bubble } from "./chat/Bubble";
 import { Composer, type MembroEquipeInterna, type ParticipanteGrupo, type ReplyTarget } from "./chat/Composer";
-import { numberFromJid } from "./chat/format";
+import { baseName, numberFromJid } from "./chat/format";
+import { enviarArquivo } from "./chat/enviar-arquivo";
 import { liberarSugestao, SuggestionCard } from "./chat/SuggestionCard";
 import { PresenceLine } from "./PresenceLine";
 import { checarSessao, useRotas } from "./RotasPainel";
@@ -163,7 +164,8 @@ export interface CabecalhoConversa {
   tipo: "grupo" | "dm";
   /** Quantas pessoas (fora a própria conta) escreveram na conversa. */
   pessoas: number;
-  /** Ações à direita: modo de envio, silenciar, resolver, painel. */
+  abrirMenu: AbrirMenu;
+  /** Ações à direita: modo de envio, menu e painel. */
   acoes?: ReactNode;
 }
 
@@ -175,6 +177,7 @@ export function Timeline({
   total,
   agoraInicial,
   donoLogin = null,
+  loginAtendente,
   jidReserva = null,
   cabecalho,
   draft,
@@ -200,6 +203,7 @@ export function Timeline({
   agoraInicial: number;
   /** Login do dono no painel: separa "você pelo painel" de alguém da equipe. */
   donoLogin?: string | null;
+  loginAtendente: string | null;
   /** JID do grupo quando a conversa ainda não tem mensagem (captura recém-ligada). */
   jidReserva?: string | null;
   cabecalho: CabecalhoConversa;
@@ -433,18 +437,10 @@ export function Timeline({
   // zera as não lidas na fila na hora — sem refresh global (que trazia a fila inteira de volta).
   // Falha/sessão expirada não confirma nada: fica o último estado, sem sucesso falso.
   useEffect(() => {
-    const v = rotas.visto(slug, new Date().toISOString());
     let vivo = true;
-    fetch(v.url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(v.body),
-    })
-      .then(async (r) => {
-        checarSessao(r, rotas);
-        if (!r.ok || !vivo) return;
-        const confs = confirmacoesDeVisto(await r.json().catch(() => null), slug);
-        if (confs) caixaCtx?.confirmarVarias(confs);
+    registrarVisto(slug, rotas)
+      .then((confs) => {
+        if (vivo) caixaCtx?.confirmarVarias(confs);
       })
       .catch(() => {});
     return () => {
@@ -883,7 +879,7 @@ export function Timeline({
 
   return (
     <>
-      <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:min-h-[52px] max-[860px]:gap-1.5 max-[860px]:px-3 max-[420px]:px-2">
+      <header {...eventosMenu(cabecalho.abrirMenu)} className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:min-h-[52px] max-[860px]:gap-1.5 max-[860px]:px-3 max-[420px]:px-2">
         <IconButton
           title="Voltar para a fila"
           aria-label="Voltar para a fila"
@@ -1119,6 +1115,7 @@ export function Timeline({
                         )}
                       >
                         <Bubble
+                          loginAtendente={loginAtendente}
                           slug={slug}
                           m={m}
                           contacts={contacts}
@@ -1242,6 +1239,7 @@ export function Timeline({
       {forwardMsg && (
         <ForwardModal
           msg={forwardMsg}
+          origemValida={messages.some((m) => m.id === forwardMsg.id && !m.deleted && m.text === forwardMsg.text && m.mediaPath === forwardMsg.mediaPath)}
           onClose={() => setForwardMsg(null)}
           onForwarded={() => {
             setForwardMsg(null);
@@ -1253,46 +1251,54 @@ export function Timeline({
   );
 }
 
+interface Destino {
+  slug: string;
+  nome: string;
+  jid: string | null;
+  linha?: string;
+}
+
 function ForwardModal({
   msg,
+  origemValida,
   onClose,
   onForwarded,
 }: {
   msg: MessageView;
+  origemValida: boolean;
   onClose: () => void;
   onForwarded: () => void;
 }) {
   const rotas = useRotas();
-  const [alvos, setAlvos] = useState<Array<{ slug: string; nome: string; jid: string | null }>>([]);
+  const [alvos, setAlvos] = useState<Destino[]>([]);
+  const [destino, setDestino] = useState<Destino | null>(null);
   const [busca, setBusca] = useState("");
   const [enviandoSlug, setEnviandoSlug] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const linhas = useCaixaConfirmacao()?.ultimaFila?.linhas;
+  function nomeDestino(d: Destino) {
+    if (!d.linha || !linhas || linhas.length < 2) return d.nome;
+    return `${d.nome} · ${linhas.find((l) => l.id === d.linha)?.rotulo ?? d.linha}`;
+  }
 
   useEffect(() => {
     let alive = true;
-    if (rotas.modo === "dono") {
-      fetch("/api/groups/summary", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : []))
-        .then((list: Array<{ slug: string; name: string; jid: string | null }>) => {
-          if (!alive || !Array.isArray(list)) return;
-          setAlvos(
-            list.map((g) => ({
-              slug: g.slug,
-              nome: g.name,
-              jid: g.jid ?? (g.slug.startsWith("dm-") ? `${g.slug.slice(3)}@s.whatsapp.net` : null),
-            })),
-          );
-        })
-        .catch(() => {});
-    } else {
-      fetch(rotas.fila, { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { conversas?: Array<{ slug: string; nome: string }> } | null) => {
-          if (!alive || !data?.conversas) return;
-          setAlvos(data.conversas.map((c) => ({ slug: c.slug, nome: c.nome, jid: null })));
-        })
-        .catch(() => {});
-    }
+    const dono = rotas.modo === "dono";
+    fetch(dono ? "/api/groups/summary" : rotas.fila, { cache: "no-store" })
+      .then(async (res) => {
+        checarSessao(res, rotas);
+        if (!res.ok) throw new Error();
+        const d = await res.json();
+        const lista = dono ? d : d?.conversas;
+        if (!alive || !Array.isArray(lista)) return;
+        setAlvos(lista.map((g: { slug: string; chave?: string; name?: string; nome?: string; jid?: string; linha?: string }) => ({
+          slug: g.chave ?? g.slug,
+          nome: g.name ?? g.nome ?? g.slug,
+          jid: g.jid ?? null,
+          linha: g.linha,
+        })));
+      })
+      .catch(() => { if (alive) setErro("Não foi possível carregar os destinos."); });
     return () => {
       alive = false;
     };
@@ -1300,87 +1306,76 @@ function ForwardModal({
 
   const filtrados = useMemo(() => alvos.filter((a) => casaBusca(a.nome, busca)).slice(0, 60), [alvos, busca]);
 
-  async function encaminharPara(alvo: { slug: string; nome: string; jid: string | null }) {
-    if (enviandoSlug) return;
-    const texto = msg.text?.trim() || (msg.mediaPath ? `[mídia encaminhada: ${msg.type}]` : "");
-    if (!texto) {
-      setErro("Mensagem sem conteúdo encaminhável.");
-      return;
-    }
-    const pedido = rotas.enviarTexto(alvo.slug, alvo.jid, texto);
-    if (!pedido) {
-      setErro("Destino indisponível para este chat.");
-      return;
-    }
-    setEnviandoSlug(alvo.slug);
+  async function confirmarEnvio() {
+    if (enviandoSlug || !destino || !origemValida) return;
+    const { slug, jid } = destino;
+    const texto = msg.text?.trim() ?? "";
+    setEnviandoSlug(slug);
     setErro(null);
     try {
-      const res = checarSessao(
-        await fetch(pedido.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(pedido.body),
-        }),
-        rotas,
-      );
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "falha ao encaminhar");
+      if (msg.mediaPath) {
+        const alvo = rotas.enviarMidia(slug, jid);
+        if (!alvo) throw new Error("Destino indisponível para este chat.");
+        const res = checarSessao(await fetch(rotas.midia(msg.mediaPath)), rotas);
+        if (!res.ok || res.headers.get("Content-Type")?.includes("text/html")) throw new Error("Não foi possível abrir o arquivo.");
+        const arquivo = await res.blob();
+        if (!arquivo.size || arquivo.size > 64 * 1024 * 1024) throw new Error("Arquivo vazio ou maior que 64 MB.");
+        const file = new File([arquivo], baseName(msg.mediaPath), { type: arquivo.type });
+        await enviarArquivo(rotas, alvo, file, texto);
+      } else {
+        const pedido = texto && rotas.enviarTexto(slug, jid, texto);
+        if (!pedido) throw new Error("Destino ou mensagem indisponível.");
+        const res = checarSessao(
+          await fetch(pedido.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(pedido.body),
+          }), rotas,
+        );
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !data.ok) throw new Error(data.error ?? "Falha ao encaminhar.");
+      }
       onForwarded();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "erro ao encaminhar");
+      setErro(e instanceof Error ? e.message : "Erro ao encaminhar.");
       setEnviandoSlug(null);
     }
   }
 
   return (
-    <div
-      className="overlay-in fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 backdrop-blur-[2px]"
-      onClick={onClose}
-      role="presentation"
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Encaminhar mensagem"
-        onClick={(e) => e.stopPropagation()}
-        className="pop-in flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-[14px] border border-line bg-surface [box-shadow:var(--float)]"
-      >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h3 className="text-[14.5px] font-semibold text-fg">Encaminhar mensagem</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="grid h-7 w-7 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg"
-          >
-            <Icone nome="x" tamanho={14} />
-          </button>
-        </div>
-        <div className="border-b border-line p-3">
+    <DialogoCaixa titulo="Encaminhar mensagem" fechar={onClose} ocupado={Boolean(enviandoSlug)}>
+      {!origemValida ? (
+        <p role="alert" className="text-danger">A mensagem mudou ou foi apagada. Confira a conversa antes de encaminhar.</p>
+      ) : destino ? (
+        <>
+          <p className="mb-3 text-sm text-fg-dim">Encaminhar para <strong className="text-fg">{nomeDestino(destino)}</strong>?</p>
+          <div className="max-h-[40dvh] overflow-y-auto rounded-control border border-line bg-surface-2 p-3 text-sm">
+            {msg.mediaPath && <p className="font-medium">Arquivo · {baseName(msg.mediaPath)}</p>}
+            {msg.text && <p className="whitespace-pre-wrap">{msg.text}</p>}
+          </div>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" disabled={Boolean(enviandoSlug)} onClick={() => { setDestino(null); setErro(null); }}>Voltar</Button>
+            <Button onClick={() => void confirmarEnvio()} loading={Boolean(enviandoSlug)}>Encaminhar</Button>
+          </div>
+        </>
+      ) : (
+        <>
           <CampoBusca valor={busca} aoMudar={setBusca} placeholder="Buscar conversa destino…" rotulo="Buscar conversa" />
-          {erro && <p className="mt-2 text-[12px] text-danger">{erro}</p>}
-        </div>
-        <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
-          {filtrados.length === 0 ? (
-            <li className="px-4 py-8 text-center text-[13px] text-fg-faint">Nenhuma conversa encontrada.</li>
-          ) : (
-            filtrados.map((a) => (
+          <ul className="mt-2 max-h-[55dvh] divide-y divide-line overflow-y-auto">
+            {filtrados.length === 0 && !erro && <li className="px-4 py-8 text-center text-sm text-fg-faint">Nenhuma conversa encontrada.</li>}
+            {filtrados.map((a) => (
               <li key={a.slug}>
-                <button
-                  type="button"
-                  disabled={enviandoSlug !== null}
-                  onClick={() => void encaminharPara(a)}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13.5px] text-fg hover:bg-surface-2 disabled:opacity-50"
-                >
-                  <Avatar nome={a.nome} tipo={a.slug.startsWith("dm-") ? "dm" : "grupo"} tamanho="sm" />
-                  <span className="min-w-0 flex-1 truncate">{a.nome}</span>
-                  {enviandoSlug === a.slug && <span className="text-[12px] text-accent">Enviando…</span>}
+                <button type="button" onClick={() => setDestino(a)}
+                  className="flex w-full items-center gap-3 rounded-control px-2 py-2.5 text-left text-sm text-fg hover:bg-surface-2">
+                  <Avatar nome={a.nome} tipo={/^(?:.+--)?dm-/.test(a.slug) ? "dm" : "grupo"} tamanho="sm" />
+                  <span className="min-w-0 flex-1 break-words">{nomeDestino(a)}</span>
                 </button>
               </li>
-            ))
-          )}
-        </ul>
-      </div>
-    </div>
+            ))}
+          </ul>
+        </>
+      )}
+      {erro && <p role="alert" className="mt-2 text-sm text-danger">{erro}</p>}
+    </DialogoCaixa>
   );
 }

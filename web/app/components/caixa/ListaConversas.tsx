@@ -4,11 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fracaoAnel, nivelEspera } from "@/lib/aparencia";
-import { type AguardandoOk, type DadosFila, type EntregaViva, type FiltroTipoConversa, type OrdenacaoFila, type SecaoFila, type VistaFila, montarFila, vistaSalva } from "@/lib/caixa";
+import { type AguardandoOk, type DadosFila, type EntregaViva, type SecaoFila, montarFila, vistaSalva } from "@/lib/caixa";
 import {
   aplicarAlteracoes,
   confirmacoesDeAtribuicao,
-  confirmacoesDeVisto,
   conjuntoDePendentes,
   deveAplicarSnapshotFila,
   mesclarSnapshotFila,
@@ -17,8 +16,12 @@ import {
 import { ErroAtribuicao, erroDaRespostaAtribuicao } from "@/lib/equipe/erro-atribuicao";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
-import { Button, Segmentado, Select, cn, Icone } from "../ui";
-import { useCaixaConfirmacao } from "./contexto-caixa";
+import { Button, cn, Icone } from "../ui";
+import { registrarVisto, useCaixaConfirmacao } from "./contexto-caixa";
+import { atalho, podeOrdenar, semFiltros, type AtalhoFila, type FiltrosFila } from "@/lib/filtros-caixa";
+import { FiltrosCaixa } from "./FiltrosCaixa";
+import { type AncoraMenu } from "../ui/MenuContexto";
+import { MenuConversa, type ConversaDoMenu } from "./MenuConversa";
 import { InboxItem } from "./InboxItem";
 
 export type DadosCaixa = DadosFila;
@@ -122,15 +125,11 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const rotas = useRotas();
   const dono = rotas.modo === "dono";
   const pathname = usePathname();
-  const [vista, setVista] = useState<VistaFila>("esperando");
-  /** Linha de WhatsApp escolhida (multi-linha); 'todas' = sem filtro. */
-  const [linhaSel, setLinhaSel] = useState<string>("todas");
-  /** Departamento escolhido no seletor ("" = os da pessoa, ou o primeiro, para o dono). */
-  const [depto, setDepto] = useState("");
+  const [selecao, setSelecao] = useState(() => semFiltros());
+  const [ultimoAtalho, setUltimoAtalho] = useState<AtalhoFila>("esperando");
   const [filtro, setFiltro] = useState("");
-  const [tipoFiltro, setTipoFiltro] = useState<FiltroTipoConversa>("todos");
-  const [ordenacao, setOrdenacao] = useState<OrdenacaoFila>("recente");
-  const [etiquetasSel, setEtiquetasSel] = useState<string[]>([]);
+  const [menu, setMenu] = useState<{ ancora: AncoraMenu; conversa: ConversaDoMenu } | null>(null);
+  const listaRef = useRef<HTMLElement>(null);
   const [limiteRender, setLimiteRender] = useState(PAGE_SIZE);
   const [modoBulk, setModoBulk] = useState(false);
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
@@ -171,36 +170,37 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     return dono ? atuais.departamentos : atuais.departamentos.filter((d) => meus.has(d.id));
   }, [atuais.departamentos, atuais.meusDepartamentos, dono]);
   // O dono sempre tem um departamento escolhido (não há "todos os meus"); o atendente, "" = todos os seus.
-  const deptoAtivo = opcoesDepto.some((d) => d.id === depto) ? depto : dono ? (opcoesDepto[0]?.id ?? "") : "";
+  const deptoAtivo = opcoesDepto.some((d) => d.id === selecao.departamento)
+    ? selecao.departamento
+    : dono ? (opcoesDepto[0]?.id ?? "") : "";
+  const linhas = atuais.linhas;
+  const linhaAtiva = linhas && linhas.length > 1 && linhas.some((l) => l.id === selecao.linha) ? selecao.linha : "todas";
+  const selecionados = useMemo(() => ({ ...selecao, departamento: deptoAtivo, linha: linhaAtiva }),
+    [selecao, deptoAtivo, linhaAtiva]);
+  const { vista } = selecionados;
+  const padrao = semFiltros(ultimoAtalho, deptoAtivo);
 
   useEffect(() => {
     try {
-      const v = vistaSalva(window.localStorage.getItem(CHAVE_VISTA), dono);
-      if (v) setVista(v);
+      const v = vistaSalva(window.localStorage.getItem(CHAVE_VISTA), dono) ?? "esperando";
+      if (atalho(v)) setUltimoAtalho(v);
+      const linha = window.localStorage.getItem(CHAVE_LINHA) || "todas";
+      setSelecao({ ...semFiltros(v), linha });
     } catch {
       /* sem armazenamento: começa em Esperando */
     }
   }, [dono]);
 
-  useEffect(() => {
+  function aplicar(f: FiltrosFila) {
+    if (atalho(f.vista)) setUltimoAtalho(f.vista);
+    setSelecao(podeOrdenar(f.vista) ? f : { ...f, ordenacao: "recente" });
     try {
-      const v = window.localStorage.getItem(CHAVE_LINHA);
-      if (v && (v === "todas" || dados.linhas?.some((l) => l.id === v))) setLinhaSel(v);
-    } catch {
-      /* sem armazenamento: todas as linhas */
-    }
-    // Só na montagem: a lista inicial (prop) já traz as linhas da instalação.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const mudarVista = useCallback((v: VistaFila) => {
-    setVista(v);
-    try {
-      window.localStorage.setItem(CHAVE_VISTA, v);
+      window.localStorage.setItem(CHAVE_VISTA, f.vista);
+      window.localStorage.setItem(CHAVE_LINHA, f.linha);
     } catch {
       /* vale só nesta aba */
     }
-  }, []);
+  }
 
   // O anel de espera anda sozinho.
   useEffect(() => {
@@ -369,8 +369,8 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
     return { naoLidas, adiadas };
   }, [atuais.conversas, atuais.esperando]);
 
-  const fila = useMemo(
-    () =>
+  const calcularFila = useCallback(
+    (opcoes: FiltrosFila) =>
       montarFila(
         {
           esperando: atuais.esperando,
@@ -380,31 +380,30 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           meusDepartamentos: atuais.meusDepartamentos,
         },
         {
-          vista,
+          ...opcoes,
           filtro,
           arquivadasAbertas,
           paradasAbertas,
           agoraMs: agora,
           eu: atuais.eu,
-          departamento: deptoAtivo || undefined,
-          tipo: tipoFiltro,
-          etiquetas: etiquetasSel,
-          ordenacao,
-          linha: (atuais.linhas?.length ?? 0) > 1 ? linhaSel : undefined,
           slaMetas: atuais.slaMetas,
           expediente: atuais.expediente ?? null,
         },
       ),
-    [atuais.esperando, atuais.conversas, atuais.meusDepartamentos, atuais.eu, atuais.linhas, atuais.slaMetas, atuais.expediente, ia, dono, vista, filtro, arquivadasAbertas, paradasAbertas, agora, deptoAtivo, tipoFiltro, etiquetasSel, ordenacao, linhaSel],
+    [atuais, ia, dono, filtro, arquivadasAbertas, paradasAbertas, agora],
   );
+  const fila = useMemo(() => calcularFila(selecionados), [calcularFila, selecionados]);
+  const contar = useCallback((opcoes: FiltrosFila) =>
+    calcularFila(opcoes).secoes.reduce((total, secao) => total + secao.total, 0), [calcularFila]);
+  const temExtras = selecionados.tipo !== "todos" || selecionados.etiquetas.length > 0 || linhaAtiva !== "todas";
 
   useEffect(() => {
     setLimiteRender(PAGE_SIZE);
-  }, [vista, filtro, tipoFiltro, etiquetasSel, ordenacao, linhaSel]);
+    listaRef.current?.scrollTo(0, 0);
+  }, [selecionados, filtro]);
 
   const [bulkErro, setBulkErro] = useState<string | null>(null);
   const [confirmarResolverBulk, setConfirmarResolverBulk] = useState(false);
-  const [mostrarTodasEtiquetas, setMostrarTodasEtiquetas] = useState(false);
 
   async function executarBulk(op: "resolver" | "silenciar" | "etiquetar" | "naoLida") {
     const slugs = [...selecionadas];
@@ -492,190 +491,29 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
 
   return (
     <section aria-label="Caixa de entrada" className={cn("flex min-h-0 flex-col border-r border-line bg-surface max-[860px]:border-r-0", className)}>
-      <header className="flex flex-col gap-3.5 border-b border-line px-5 pb-3.5 pt-5 max-[860px]:px-4 max-[860px]:pt-4">
-        <div className="flex flex-wrap items-baseline gap-2.5">
-          <h1 className="whitespace-nowrap font-title text-[24px] font-medium leading-[1.1] tracking-[-0.01em] text-fg">Caixa de entrada</h1>
-          <span className="whitespace-nowrap font-mono text-[12px] tabular-nums text-fg-faint max-[560px]:hidden">
-            {abertas === 0 ? "tudo em dia" : `${abertas} ${abertas === 1 ? "aberta" : "abertas"}`}
-          </span>
-          {dono && (
-            <div className="ml-auto flex items-center gap-1">
-              <Button
-                type="button"
-                size="sm"
-                variant={modoBulk ? "subtle" : "ghost"}
-                onClick={() => {
-                  setModoBulk((v) => !v);
-                  setSelecionadas(new Set());
-                  setBulkErro(null);
-                  setConfirmarResolverBulk(false);
-                }}
-              >
-                {modoBulk ? "Cancelar" : "Selecionar"}
-              </Button>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new Event("cmdk:open"))}
-                aria-label="Buscar conversa ou mensagem"
-                title="Buscar conversa ou mensagem"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-fg-dim transition-colors hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10 min-[861px]:hidden"
-              >
-                <Icone nome="search" />
-              </button>
-              <Link
-                href="/novo"
-                title="Nova conversa"
-                aria-label="Nova conversa"
-                className="-my-1.5 grid h-8 w-8 shrink-0 place-items-center self-center rounded-control text-fg-dim transition-colors hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
-              >
-                <Icone nome="plus" />
-              </Link>
-            </div>
-          )}
-        </div>
-        <Segmentado
-          rotulo="Mostrar"
-          valor={vista}
-          aoMudar={mudarVista}
-          className="flex-wrap max-[860px]:[&>button]:h-9"
-          opcoes={[
-            { valor: "fila" as const, rotulo: "Fila", num: fila.contagens.fila },
-            { valor: "esperando" as const, rotulo: "Esperando", num: fila.contagens.esperando },
-            { valor: "nao_lidas" as const, rotulo: "Não lidas", num: contagensExtras.naoLidas || undefined },
-            { valor: "departamento" as const, rotulo: "Departamento" },
-            { valor: "minhas" as const, rotulo: "Minhas", num: fila.contagens.minhas },
-            ...(dono ? [{ valor: "ia" as const, rotulo: "Com a IA", num: fila.contagens.ia }] : []),
-            ...(dono ? [{ valor: "adiadas" as const, rotulo: "Adiadas", num: contagensExtras.adiadas || undefined }] : []),
-            ...(dono ? [{ valor: "resolvidas" as const, rotulo: "Resolvidas" }] : []),
-            { valor: "todas" as const, rotulo: "Todas" },
-          ]}
-        />
-        {(atuais.linhas?.length ?? 0) > 1 && (
-          <Segmentado
-            rotulo="Linha"
-            valor={linhaSel}
-            aoMudar={(v) => {
-              setLinhaSel(v);
-              try {
-                window.localStorage.setItem(CHAVE_LINHA, v);
-              } catch {
-                /* vale só nesta aba */
-              }
-            }}
-            className="flex-wrap max-[860px]:[&>button]:min-h-10"
-            opcoes={[
-              {
-                valor: "todas" as const,
-                rotulo: "Todas",
-                num:
-                  Object.values(fila.contagensPorLinha ?? {}).reduce((acc, c) => acc + c.naoLidas, 0) || undefined,
-              },
-              ...(atuais.linhas ?? []).map((l) => ({
-                valor: l.id,
-                rotulo: l.rotulo,
-                num: fila.contagensPorLinha?.[l.id]?.naoLidas || undefined,
-              })),
-            ]}
-          />
-        )}
-        <div className="flex flex-wrap items-center gap-2 text-[12px]">
-          <Select
-            tamanho="sm"
-            aria-label="Tipo de conversa"
-            value={tipoFiltro}
-            onChange={(e) => setTipoFiltro(e.target.value as FiltroTipoConversa)}
-          >
-            <option value="todos">DMs e grupos</option>
-            <option value="dm">Só DMs</option>
-            <option value="grupo">Só grupos</option>
-          </Select>
-          <Select
-            tamanho="sm"
-            aria-label="Ordenação"
-            value={ordenacao}
-            onChange={(e) => setOrdenacao(e.target.value as OrdenacaoFila)}
-          >
-            <option value="recente">Mais recentes</option>
-            <option value="espera">Maior espera</option>
-            <option value="nome">Nome A-Z</option>
-          </Select>
-          {todasEtiquetas.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {(mostrarTodasEtiquetas ? todasEtiquetas : todasEtiquetas.slice(0, 6)).map((tag) => {
-                const ativa = etiquetasSel.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={ativa}
-                    onClick={() =>
-                      setEtiquetasSel((cur) => (ativa ? cur.filter((x) => x !== tag) : [...cur, tag]))
-                    }
-                    className={cn(
-                      "inline-flex min-h-[22px] items-center rounded-tag border px-2 py-0.5 text-[11.5px] transition-colors max-[860px]:min-h-10 max-[860px]:px-3",
-                      ativa
-                        ? "border-accent bg-accent-soft text-accent"
-                        : "border-line bg-surface-2 text-fg-dim hover:text-fg",
-                    )}
-                  >
-                    #{tag}
-                  </button>
-                );
-              })}
-              {todasEtiquetas.length > 6 && (
-                <button
-                  type="button"
-                  onClick={() => setMostrarTodasEtiquetas((v) => !v)}
-                  className="inline-flex min-h-[22px] items-center rounded-tag border border-line bg-surface px-2 py-0.5 text-[11.5px] text-fg-faint hover:text-fg max-[860px]:min-h-10 max-[860px]:px-3"
-                >
-                  {mostrarTodasEtiquetas ? "Menos" : `+${todasEtiquetas.length - 6} mais`}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-        {vista === "departamento" && opcoesDepto.length > 1 && (
-          <div className="flex items-center gap-2 text-[12.5px] text-fg-faint">
-            <span>Departamento</span>
-            <Select tamanho="sm" aria-label="Departamento" value={deptoAtivo} onChange={(e) => setDepto(e.target.value)}>
-              {!dono && <option value="">Todos os meus</option>}
-              {opcoesDepto.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.nome}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
-        <label className="flex h-[34px] items-center gap-2 rounded-control border border-line-2 bg-surface px-2.5 text-fg-faint transition-colors focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--color-accent-soft)] max-[860px]:h-10">
-          <Icone nome="search" />
-          <span className="sr-only">Filtrar a fila</span>
-          <input
-            value={filtro}
-            onChange={(e) => setFiltro(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setFiltro("");
-                e.currentTarget.blur();
-              }
-            }}
-            placeholder="Filtrar por cliente ou etiqueta…"
-            autoComplete="off"
-            spellCheck={false}
-            className="min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-mute max-[860px]:text-[16px]"
-          />
-          {filtro && (
-            <button
-              type="button"
-              onClick={() => setFiltro("")}
-              aria-label="Limpar filtro"
-              className="-mr-1 grid h-6 w-6 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:h-10 max-[860px]:w-10"
-            >
-              <Icone nome="x" tamanho={14} />
-            </button>
-          )}
-        </label>
-      </header>
+      <FiltrosCaixa
+        dono={dono}
+        abertas={abertas}
+        modoBulk={modoBulk}
+        toggleBulk={() => {
+          if (bulkOcupado) return;
+          setModoBulk((v) => !v);
+          setSelecionadas(new Set());
+          setBulkErro(null);
+          setConfirmarResolverBulk(false);
+        }}
+        selecionados={selecionados}
+        padrao={padrao}
+        aplicar={aplicar}
+        contar={contar}
+        contagens={{ ...fila.contagens, nao_lidas: contagensExtras.naoLidas, adiadas: contagensExtras.adiadas }}
+        porLinha={fila.contagensPorLinha}
+        filtro={filtro}
+        setFiltro={setFiltro}
+        departamentos={opcoesDepto}
+        linhas={linhas ?? []}
+        todasEtiquetas={todasEtiquetas}
+      />
 
       {aviso}
 
@@ -755,6 +593,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
       )}
 
       <nav
+        ref={listaRef}
         aria-label="Conversas da fila"
         className="min-h-0 flex-1 overflow-y-auto"
         onScroll={(e) => {
@@ -765,17 +604,23 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
         }}
       >
         {fila.ordem.length === 0 && fila.secoes.every((s) => s.id !== "arquivadas" && s.id !== "paradas") ? (
-          filtro.trim() ? (
-            <Vazio titulo={`Nada encontrado para “${filtro.trim()}”`}>
-              <p>Tente outro nome ou etiqueta, ou procure em Todas.</p>
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => setFiltro("")}>
-                Limpar filtro
-              </Button>
+          filtro.trim() || temExtras ? (
+            <Vazio titulo={filtro.trim() ? `Nenhuma conversa para “${filtro.trim()}”` : "Nenhuma conversa com esses filtros"}>
+              <p>{filtro.trim() && vista !== "todas" ? "Busque em Todas sem perder o texto." : "Tente remover um filtro ou ajustar a busca."}</p>
+              <div className="mt-3 flex flex-wrap justify-center gap-1">
+                {filtro.trim() && vista !== "todas" && (
+                  <Button variant="subtle" size="sm" onClick={() => aplicar({ ...padrao, vista: "todas" })}>
+                    Buscar em Todas
+                  </Button>
+                )}
+                {temExtras && <Button variant="ghost" size="sm" onClick={() => aplicar({ ...padrao, vista })}>Limpar filtros</Button>}
+                {filtro.trim() && <Button variant="ghost" size="sm" onClick={() => setFiltro("")}>Limpar busca</Button>}
+              </div>
             </Vazio>
           ) : vista === "esperando" ? (
             <Vazio titulo="Ninguém esperando você">
               <p>Quem escrever e ficar sem resposta aparece aqui, o mais antigo primeiro.</p>
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => mudarVista("todas")}>
+              <Button variant="ghost" size="sm" className="mt-3" onClick={() => aplicar({ ...padrao, vista: "todas" })}>
                 Ver todas as conversas
               </Button>
             </Vazio>
@@ -875,20 +720,25 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                     mostrarLinha={(atuais.linhas?.length ?? 0) > 1}
                     selecionavel={modoBulk}
                     selecionada={selecionadas.has(l.slug)}
+                    abrirMenu={(ancora) => {
+                      const c = atuais.conversas.find((item) => item.slug === l.slug);
+                      setMenu({
+                        ancora,
+                        conversa: {
+                          slug: l.slug,
+                          nome: l.nome,
+                          responsavel: l.responsavel,
+                          resolvida: c?.status === "resolvida",
+                          naoLida: Boolean(l.naoLidas || l.temMsgNova || c?.markedUnread),
+                          adiadaAte: c?.snoozedUntil ?? null,
+                          silenciada: Boolean(c?.silenciadaNoPainel),
+                          etiquetas: c?.etiquetas ?? [],
+                        },
+                      });
+                    }}
                     onReabrirAtual={() => {
-                      // Mesmo caminho O2 do visto no Timeline: overlay na hora, sem GET completo nem refresh global.
-                      const v = rotas.visto(l.slug, new Date().toISOString());
-                      fetch(v.url, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify(v.body),
-                      })
-                        .then(async (r) => {
-                          checarSessao(r, rotas);
-                          if (!r.ok) return;
-                          const confs = confirmacoesDeVisto(await r.json().catch(() => null), l.slug);
-                          if (confs) caixaCtx?.confirmarVarias(confs);
-                        })
+                      registrarVisto(l.slug, rotas)
+                        .then((confs) => caixaCtx?.confirmarVarias(confs))
                         .catch(() => {});
                     }}
                     onToggleSelect={() =>
@@ -913,6 +763,9 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
           </div>
         )}
       </nav>
+      {menu && !modoBulk && (
+        <MenuConversa {...menu} dados={atuais} conhecidas={todasEtiquetas} fechar={() => setMenu(null)} />
+      )}
     </section>
   );
 }

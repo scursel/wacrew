@@ -9,17 +9,11 @@ import { ehPonteiroGrosso } from "@/lib/ponteiro-grosso";
 import { buscarCatalogo, resumoPrecoItem, textoPrecoItem, type ItemCatalogo } from "@/lib/catalogo-busca";
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
+import { enviarArquivo, kindOf } from "./enviar-arquivo";
 import { Button, IconButton, Icone } from "../ui";
 
 /* Compositor da conversa: rascunho da IA, bandeja de anexos múltiplos + drag-and-drop,
    áudio PTT, rascunho em localStorage, emoji picker, @participante, /respostas e reply. */
-
-function kindOf(file: File): "image" | "video" | "audio" | "document" {
-  if (file.type.startsWith("image/")) return "image";
-  if (file.type.startsWith("video/")) return "video";
-  if (file.type.startsWith("audio/")) return "audio";
-  return "document";
-}
 
 const ALTURA_MAX = 160;
 
@@ -583,15 +577,7 @@ export function Composer({
     setSending(true);
     setError(null);
     try {
-      const form = new FormData();
-      for (const [k, v] of Object.entries(alvo.campos)) form.set(k, v);
-      form.set("kind", kindOf(file));
-      form.set("file", file);
-      if (caption.trim()) form.set("caption", caption.trim());
-      if (quotedId) form.set("quotedId", quotedId);
-      const res = checarSessao(await fetch(alvo.url, { method: "POST", body: form }), rotas);
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
+      await enviarArquivo(rotas, alvo, file, caption, quotedId);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "erro");

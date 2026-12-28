@@ -1,0 +1,60 @@
+/* Atalhos fora do texto e dos indicadores. */
+.wc-thread,.wc-msgrow{position:relative}
+.wc-more,.wc-close{display:grid;place-items:center;flex-shrink:0;width:32px;height:32px;font:500 19px/1 var(--font-onest);color:var(--color-fg-dim);border-radius:7px;background:none}
+.wc-more.wc-row,.wc-more.wc-msg{position:absolute;opacity:0;pointer-events:none;background:var(--color-surface);box-shadow:0 0 0 1px var(--color-line)}
+.wc-more.wc-row{bottom:6px;right:12px;height:29px;width:30px}
+.wc-more.wc-msg{top:6px;left:calc(100% + 6px);border-radius:50%}
+.wc-more.wc-msg:first-child{left:auto;right:calc(100% + 6px)}
+.wc-msgrow:before{content:"";position:absolute;inset:0 -7px;pointer-events:auto}
+.wc-thread:is(:hover,:focus-within) .wc-row,.wc-msgrow:is(:hover,:focus-within) .wc-msg,.wc-more[aria-expanded=true]{opacity:1;pointer-events:auto}
+.wc-thread:has(.wc-row[aria-expanded=true]) a{background:var(--color-elevated)}
+.wc-more:is(:hover,:focus-visible,[aria-expanded=true]),.wc-close:hover{background:var(--color-elevated);color:var(--color-fg)}
+.wc-more[aria-expanded=true]{color:var(--color-accent);box-shadow:0 0 0 1px var(--color-accent)}
+.wc-popup,.wc-modal{padding:0;border:1px solid var(--color-line-2);color:var(--color-fg);background:var(--color-surface-2);border-radius:13px;box-shadow:0 14px 45px #0006,0 3px 10px #0003;font-size:14px;overflow:auto;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overscroll-behavior:contain}
+.wc-popup{position:fixed;inset:auto;margin:0;width:263px}
+.wc-popup::backdrop{background:transparent}
+.wc-pop-body{padding:6px}
+.wc-cap,.wc-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.wc-cap{color:var(--color-fg-faint);font-size:12.5px;padding:7px 11px 9px;font-weight:500}
+.wc-cap span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.wc-cap .wc-close{display:none}
+.wc-item{display:flex;align-items:center;gap:11px;width:100%;min-height:36px;text-align:left;border-radius:7px;font-size:13.5px;padding:6px 11px;color:var(--color-fg)}
+.wc-item svg{color:var(--color-fg-dim)}
+.wc-item.danger,.wc-item.danger svg{color:var(--color-danger)}
+.wc-popup hr{border:none;border-top:1px solid var(--color-line-2);margin:5px 9px}
+.wc-react{display:flex;align-items:center;justify-content:space-between;margin:0 4px 6px;padding-bottom:6px;border-bottom:1px solid var(--color-line-2)}
+.wc-react button{display:grid;place-items:center;height:39px;width:40px;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-size:18px;border-radius:9px}
+.wc-popup button:is(:hover,:focus-visible){background:var(--color-elevated)}
+.wc-item.danger:is(:hover,:focus-visible){background:var(--color-danger-bg)}
+.wc-popup button,.wc-more{-webkit-tap-highlight-color:transparent}
+.wc-modal{background:var(--color-surface);width:410px;margin:auto}
+.wc-modal::backdrop{background:#0008}
+.wc-modal>div{padding:17px 21px 20px}
+.wc-head{margin-bottom:14px}
+.wc-head h2{font:500 22px/1.16 var(--font-source-serif)}
+@media(hover:none),(pointer:coarse),(width < 860px){
+ .wc-more.wc-row,.wc-more.wc-msg{pointer-events:auto;opacity:1}
+ .wc-more.wc-row{right:6px;bottom:2px;width:40px;height:33px;box-shadow:none;background:none}
+ .wc-thread>a>span:last-child{padding-right:32px}
+ .wc-more.wc-msg,.wc-more.wc-msg:first-child{position:static;margin-top:2px;height:40px;width:40px}
+ .wc-more.wc-top{height:40px;width:40px}
+ .wc-msgrow:before{display:none}
+}
+@media(max-width:650px){
+ .wc-popup{margin:0;top:auto!important;left:0!important;bottom:0;max-width:none;width:100%;border-radius:17px 17px 0 0;padding:3px 5px max(10px,env(safe-area-inset-bottom))}
+ .wc-popup::backdrop{background:#0008}
+ .wc-cap{font-weight:600;color:var(--color-fg);font-size:14px;padding:1px 3px 3px 11px}
+ .wc-cap .wc-close,.wc-head .wc-close{display:grid;width:43px;height:43px}
+ .wc-item{min-height:46px;font-size:15px}
+ .wc-react button{height:46px;width:48px;font-size:21px}
+ .wc-modal>div{padding:12px 16px 16px}
+}
+.wc-cap small{display:block;margin-top:2px;font-size:12px;font-weight:400}
+@media(min-width:651px){.wc-popup:has(.wc-react) .wc-cap small{display:none}}
+@media(max-width:650px){.wc-cap span{min-width:0;flex:1}.wc-cap small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--color-fg-faint);font-size:13px;font-weight:400;margin-top:1px}}
+.wc-more,.wc-modal button,.wc-popup button{cursor:pointer;outline-color:var(--color-accent);outline-offset:-2px}
+.wc-popup button:focus-visible,.wc-more:focus-visible{outline:2px solid var(--color-accent)}
+.wc-head h2{overflow-wrap:anywhere}
+.wc-modal p{overflow-wrap:anywhere}
+.wc-modal button:disabled{cursor:default}
+.wc-modal .wc-close{display:grid;place-items:center}

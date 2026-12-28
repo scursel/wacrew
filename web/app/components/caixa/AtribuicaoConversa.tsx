@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AtribuicaoFila } from "@/lib/caixa";
 import { atribuicaoConfirmadaDe, confirmacoesDeAtribuicao } from "@/lib/caixa-atualizacao";
 import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
@@ -66,7 +66,7 @@ export interface ResultadoAtribuicaoCli {
  * Sucesso devolve o corpo da rota para o chamador confirmar o estado na hora —
  * sem refresh global, e `aplicou=false` reconciliado em vez de presumido.
  */
-export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rotas: RotasPainel): Promise<ResultadoAtribuicaoCli> {
+async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rotas: RotasPainel): Promise<ResultadoAtribuicaoCli> {
   let res: Response;
   try {
     res = await fetch(ROTA, {
@@ -83,6 +83,29 @@ export async function enviarAtribuicao(slug: string, corpo: CorpoAtribuicao, rot
   const erro = erroDaRespostaAtribuicao(res.status, dados);
   if (erro) throw erro;
   return dados ?? { ok: true };
+}
+
+/** A fila e a faixa de gestão só mudam depois da resposta do servidor. */
+export function useAtribuir(slug: string) {
+  const rotas = useRotas();
+  const caixa = useCaixaConfirmacao();
+  return useCallback(async (corpo: CorpoAtribuicao) => {
+    try {
+      const r = await enviarAtribuicao(slug, corpo, rotas);
+      caixa?.confirmarVarias(confirmacoesDeAtribuicao(corpo.acao, slug, r, Date.now()));
+      invalidarLeituras(ROTA);
+      window.dispatchEvent(new CustomEvent("atribuicao:mudou", {
+        detail: { chaves: r.chaves ?? [slug], acao: r.aplicou !== false ? corpo.acao : null },
+      }));
+      return r;
+    } catch (e) {
+      if (e instanceof ErroAtribuicao && e.atribuicao) {
+        caixa?.confirmarVarias(confirmacoesDeAtribuicao("assumir", slug,
+          { ok: true, aplicou: false, atribuicao: e.atribuicao, canonico: slug }, Date.now()));
+      }
+      throw e;
+    }
+  }, [slug, rotas, caixa]);
 }
 
 /**
@@ -104,8 +127,7 @@ export function AtribuicaoConversa({
   acoes,
   resolvida = false,
 }: AtribuicaoConversaProps) {
-  const rotas = useRotas();
-  const caixaCtx = useCaixaConfirmacao();
+  const atribuir = useAtribuir(slug);
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   /** Atribuição já confirmada pelo servidor nesta sessão da conversa (resposta da mutação); vale sobre `inicial` até a leitura seguinte. */
@@ -114,13 +136,6 @@ export function AtribuicaoConversa({
   const [gestaoAberta, setGestaoAberta] = useState(false);
   const [deptoLocal, setDeptoLocal] = useState(inicial.departamento ?? "");
   const [delegando, setDelegando] = useState(false);
-  const [paraDelegar, setParaDelegar] = useState("");
-  const [deptoDelegar, setDeptoDelegar] = useState("");
-  const [resumoDelegar, setResumoDelegar] = useState("");
-  const [motivoDelegar, setMotivoDelegar] = useState("");
-  /** Quem digitou não tem o texto sobrescrito pelo rascunho que chega depois. */
-  const resumoEditado = useRef(false);
-
   const atual: AtribuicaoFila = confirmada ?? inicial;
 
   useEffect(() => {
@@ -135,22 +150,10 @@ export function AtribuicaoConversa({
     setConfirmada(null);
   }, [slug]);
 
-  // Ao abrir a delegação, pré-preenche o resumo da passagem (F8). Sem resposta
-  // ou com falha, o campo fica vazio e editável — delegar nunca trava por isso.
+  // Uma ação confirmada pela fila também atualiza a faixa de gestão.
   useEffect(() => {
-    if (!delegando) return;
-    let alive = true;
-    resumoEditado.current = false;
-    fetch(`/api/atendimento/resumo-passagem?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { sugestao?: string } | null) => {
-        if (alive && d?.sugestao && !resumoEditado.current) setResumoDelegar(d.sugestao);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [delegando, slug]);
+    setConfirmada(null);
+  }, [inicial.responsavel, inicial.departamento, inicial.departamentoSugerido]);
 
   /** A atribuição que o servidor devolveu virada exibição (nomes da lista conhecida; o resto é o login até a leitura seguinte). */
   const reconciliar = (bruta: unknown) => {
@@ -183,16 +186,10 @@ export function AtribuicaoConversa({
     setOcupado(true);
     setErro(null);
     try {
-      const r = await enviarAtribuicao(slug, corpo, rotas);
-      // Confirmou no servidor: vale já (overlay da fila + esta tela), sem refresh global.
-      caixaCtx?.confirmarVarias(confirmacoesDeAtribuicao(corpo.acao, slug, r, Date.now()));
-      invalidarLeituras("/api/atendimento/atribuicao");
-      window.dispatchEvent(new Event("atribuicao:mudou"));
+      const r = await atribuir(corpo);
       reconciliar(r);
       if (r.aplicou !== false) {
         setDelegando(false);
-        setResumoDelegar("");
-        setMotivoDelegar("");
       }
     } catch (e) {
       setErro(mensagemDeErro(e, "Não foi possível salvar. Tente de novo."));
@@ -204,16 +201,6 @@ export function AtribuicaoConversa({
       setOcupado(false);
     }
   };
-
-  const delegar = (confirmadoSemResumo = false) =>
-    executar({
-      acao: "delegar",
-      para: paraDelegar,
-      ...(deptoDelegar ? { departamento: deptoDelegar } : {}),
-      ...(resumoDelegar.trim() ? { resumo: resumoDelegar.trim() } : {}),
-      ...(motivoDelegar.trim() ? { motivo: motivoDelegar.trim() } : {}),
-      ...(confirmadoSemResumo ? { confirmadoSemResumo: true } : {}),
-    });
 
   const meu = atual.responsavel === eu || assumidoLocal;
   const livre = atual.responsavel === null && !assumidoLocal;
@@ -366,95 +353,19 @@ export function AtribuicaoConversa({
 
       {delegando && (
         <div
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setDelegando(false);
-          }}
+          onKeyDown={(e) => { if (e.key === "Escape") setDelegando(false); }}
           className={cn(
-            // Altura natural (shrink-0): quem rola em altura curta é a raiz da gestão no
-            // celular (max-h em dvh + overflow-y-auto acima) — assim o formulário inteiro
-            // desliza numa área utilizável, sem virar uma faixa fina cortando os campos.
-            "flex shrink-0 flex-col gap-2 rounded-control border border-line-2 bg-surface-2 p-2 max-[860px]:mb-2.5",
-            // No celular o formulário mora dentro do painel de gestão: recolhido, some junto.
+            "shrink-0 rounded-control border border-line-2 bg-surface-2 p-2 max-[860px]:mb-2.5",
             !gestaoAberta && "max-[860px]:hidden",
           )}
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Select
-              tamanho="sm"
-              aria-label="Delegar para"
-              title={equipe.find((p) => p.id === paraDelegar)?.nome ?? "Escolha a pessoa"}
-              // max-w-full/min-w-0: nem a opção mais longa (pessoa ou departamento) estoura a linha.
-              className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
-              value={paraDelegar}
-              onChange={(e) => setParaDelegar(e.target.value)}
-            >
-              <option value="">Escolha a pessoa</option>
-              {equipe.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.nome}
-                </option>
-              ))}
-            </Select>
-            {departamentos.length > 0 && (
-              <Select
-                tamanho="sm"
-                aria-label="Departamento na delegação"
-                title={departamentos.find((d) => d.id === deptoDelegar)?.nome ?? "Manter departamento atual"}
-                className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
-                value={deptoDelegar}
-                onChange={(e) => setDeptoDelegar(e.target.value)}
-              >
-                {/* Destino, não o atual: o texto curto distingue este seletor do de cima
-                    (que mostra o nome vigente) sem repetir o departamento ativo. */}
-                <option value="">Manter departamento atual</option>
-                {departamentos.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.nome}
-                  </option>
-                ))}
-              </Select>
-            )}
-            {resumoDelegar.trim() ? (
-              <Button size="sm" disabled={!paraDelegar || ocupado} onClick={() => void delegar()}>
-                Delegar
-              </Button>
-            ) : (
-              <BotaoConfirmar
-                className="max-w-full"
-                disabled={!paraDelegar || ocupado}
-                perigo={false}
-                pergunta={MSG_DELEGAR_SEM_RESUMO}
-                confirmar="Delegar sem resumo"
-                aoConfirmar={() => delegar(true)}
-              >
-                Delegar
-              </BotaoConfirmar>
-            )}
-          </div>
-          <div>
-            <label htmlFor="resumo-passagem" className="mb-1 block text-[12px] font-medium text-fg-dim">
-              Resumo da passagem <span className="font-normal text-fg-faint">(quem receber lê isto primeiro)</span>
-            </label>
-            <textarea
-              id="resumo-passagem"
-              rows={3}
-              aria-label="Resumo da passagem para quem vai assumir"
-              value={resumoDelegar}
-              onChange={(e) => {
-                resumoEditado.current = true;
-                setResumoDelegar(e.target.value);
-              }}
-              placeholder="Ex.: Cliente quer pneu 205/55; pendente: passar o preço com a montagem…"
-              className="min-h-[64px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-            />
-          </div>
-          <input
-            type="text"
-            aria-label="Motivo opcional da delegação"
-            value={motivoDelegar}
-            onChange={(e) => setMotivoDelegar(e.target.value)}
-            placeholder="Motivo (opcional) — ex.: precisa de pneu, só Oficina…"
-            className="min-h-[40px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none sm:min-h-0"
+          <FormularioDelegacao
+            key={slug}
+            slug={slug}
+            equipe={equipe}
+            departamentos={departamentos}
+            ocupado={ocupado}
+            executar={executar}
           />
         </div>
       )}
@@ -464,6 +375,135 @@ export function AtribuicaoConversa({
           {erro}
         </span>
       )}
+    </div>
+  );
+}
+
+/** A mesma passagem de atendimento na faixa de gestão e no menu da fila. */
+export function FormularioDelegacao({
+  slug, equipe, departamentos, ocupado, executar,
+}: Pick<AtribuicaoConversaProps, "slug" | "equipe" | "departamentos"> & {
+  ocupado: boolean;
+  executar: (corpo: CorpoAtribuicao) => Promise<void>;
+}) {
+  const idResumo = useId();
+  const [paraDelegar, setParaDelegar] = useState("");
+  const [deptoDelegar, setDeptoDelegar] = useState("");
+  const [resumoDelegar, setResumoDelegar] = useState("");
+  const [motivoDelegar, setMotivoDelegar] = useState("");
+  /** Quem digitou não tem o texto sobrescrito pelo rascunho que chega depois. */
+  const resumoEditado = useRef(false);
+
+  // Ao abrir a delegação, pré-preenche o resumo da passagem (F8). Sem resposta
+  // ou com falha, o campo fica vazio e editável — delegar nunca trava por isso.
+  useEffect(() => {
+    let alive = true;
+    resumoEditado.current = false;
+    fetch(`/api/atendimento/resumo-passagem?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { sugestao?: string } | null) => {
+        if (alive && d?.sugestao && !resumoEditado.current) setResumoDelegar(d.sugestao);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
+
+  const delegar = (confirmadoSemResumo = false) =>
+    executar({
+      acao: "delegar",
+      para: paraDelegar,
+      ...(deptoDelegar ? { departamento: deptoDelegar } : {}),
+      ...(resumoDelegar.trim() ? { resumo: resumoDelegar.trim() } : {}),
+      ...(motivoDelegar.trim() ? { motivo: motivoDelegar.trim() } : {}),
+      ...(confirmadoSemResumo ? { confirmadoSemResumo: true } : {}),
+    });
+
+  const destinoValido = equipe.some((p) => p.id === paraDelegar)
+    && (!deptoDelegar || departamentos.some((d) => d.id === deptoDelegar));
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Select
+          tamanho="sm"
+          aria-label="Delegar para"
+          title={equipe.find((p) => p.id === paraDelegar)?.nome ?? "Escolha a pessoa"}
+          // max-w-full/min-w-0: nem a opção mais longa (pessoa ou departamento) estoura a linha.
+          className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
+          value={paraDelegar}
+          onChange={(e) => setParaDelegar(e.target.value)}
+        >
+          <option value="">Escolha a pessoa</option>
+          {equipe.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.nome}
+            </option>
+          ))}
+        </Select>
+        {departamentos.length > 0 && (
+          <Select
+            tamanho="sm"
+            aria-label="Departamento na delegação"
+            title={departamentos.find((d) => d.id === deptoDelegar)?.nome ?? "Manter departamento atual"}
+            className="min-w-0 max-w-full max-[860px]:flex-[1_1_100%]"
+            value={deptoDelegar}
+            onChange={(e) => setDeptoDelegar(e.target.value)}
+          >
+            {/* Destino, não o atual: o texto curto distingue este seletor do de cima
+                (que mostra o nome vigente) sem repetir o departamento ativo. */}
+            <option value="">Manter departamento atual</option>
+            {departamentos.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.nome}
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+      <div>
+        <label htmlFor={idResumo} className="mb-1 block text-[12px] font-medium text-fg-dim">
+          Resumo da passagem <span className="font-normal text-fg-faint">(quem receber lê isto primeiro)</span>
+        </label>
+        <textarea
+          id={idResumo}
+          rows={3}
+          aria-label="Resumo da passagem para quem vai assumir"
+          value={resumoDelegar}
+          onChange={(e) => {
+            resumoEditado.current = true;
+            setResumoDelegar(e.target.value);
+          }}
+          placeholder="Ex.: Cliente quer pneu 205/55; pendente: passar o preço com a montagem…"
+          className="min-h-[64px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
+        />
+      </div>
+      <input
+        type="text"
+        aria-label="Motivo opcional da delegação"
+        value={motivoDelegar}
+        onChange={(e) => setMotivoDelegar(e.target.value)}
+        placeholder="Motivo (opcional) — ex.: precisa de pneu, só Oficina…"
+        className="min-h-[40px] w-full min-w-0 rounded-control border border-line bg-surface px-2.5 py-1 text-[12.5px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none sm:min-h-0"
+      />
+      <div className="flex flex-wrap justify-end">
+        {resumoDelegar.trim() ? (
+          <Button size="sm" disabled={!destinoValido || ocupado} onClick={() => void delegar()}>
+            Delegar
+          </Button>
+        ) : (
+          <BotaoConfirmar
+            className="max-w-full"
+            disabled={!destinoValido || ocupado}
+            perigo={false}
+            pergunta={MSG_DELEGAR_SEM_RESUMO}
+            confirmar="Delegar sem resumo"
+            aoConfirmar={() => delegar(true)}
+          >
+            Delegar
+          </BotaoConfirmar>
+        )}
+      </div>
     </div>
   );
 }

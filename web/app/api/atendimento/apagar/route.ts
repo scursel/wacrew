@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { atendenteDoPedido, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
-import { destinoDaChave } from "@/lib/equipe/destino";
+import { alvoMensagem } from "@/lib/equipe/alvo-mensagem";
 import { urlDeControleDoPedido } from "@/lib/paths";
 
 export const runtime = "nodejs";
@@ -13,8 +13,7 @@ export async function POST(req: Request) {
     exigirChat(a, slug);
     const msgId = typeof body.msgId === "string" ? body.msgId.trim() : "";
     if (!msgId) return NextResponse.json({ error: "msgId é obrigatório" }, { status: 400 });
-    const jid = await destinoDaChave(slug);
-    if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
+    const { groupJid: jid } = await alvoMensagem(a, slug, msgId, "apagar");
     const res = await fetch(`${urlDeControleDoPedido(slug)}/message`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },

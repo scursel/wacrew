@@ -271,7 +271,7 @@ export function confirmarEm(
 }
 
 /** Aplica uma confirmação a UMA conversa. Chave divergente não é tocada (troca rápida A→B nunca mistura). */
-export function aplicarConfirmacaoNaConversa(c: ConversaFila, alt: AlteracaoConfirmada): ConversaFila {
+export function aplicarConfirmacaoNaConversa(c: ConversaFila, alt: AlteracaoConfirmada, dados?: DadosFila): ConversaFila {
   if (c.slug !== alt.chave) return c;
   let out = c;
 
@@ -290,23 +290,21 @@ export function aplicarConfirmacaoNaConversa(c: ConversaFila, alt: AlteracaoConf
   const at = alt.atribuicao;
   if (at) {
     const responsavel = at.responsavel !== undefined ? at.responsavel : out.responsavel;
-    const responsavelNome =
-      at.responsavelNome !== undefined
-        ? at.responsavelNome
-        : at.responsavel === undefined
-          ? out.responsavelNome
-          : at.responsavel === null
-            ? null
-            : out.responsavel === at.responsavel
-              ? out.responsavelNome
-              : at.responsavel;
+    const departamento = at.departamento !== undefined ? at.departamento : out.departamento;
+    const mudouDepto = departamento !== out.departamento;
+    const pessoa = responsavel === out.responsavel
+      ? out.responsavelNome
+      : dados?.equipe?.find((p) => p.id === responsavel)?.nome ?? responsavel;
+    const setor = mudouDepto
+      ? dados?.departamentos.find((d) => d.id === departamento)?.nome ?? null
+      : out.departamentoNome;
     out = {
       ...out,
       responsavel,
-      responsavelNome,
-      ...(at.departamento !== undefined ? { departamento: at.departamento } : {}),
-      ...(at.departamentoNome !== undefined ? { departamentoNome: at.departamentoNome } : {}),
-      ...(at.departamentoSugerido !== undefined ? { departamentoSugerido: at.departamentoSugerido } : {}),
+      responsavelNome: at.responsavelNome !== undefined ? at.responsavelNome : pessoa,
+      departamento,
+      departamentoNome: at.departamentoNome !== undefined ? at.departamentoNome : setor,
+      departamentoSugerido: at.departamentoSugerido ?? (!mudouDepto && out.departamentoSugerido),
     };
   }
   return out;
@@ -347,7 +345,7 @@ export function aplicarAlteracoes(
   const porChave = new Map(ativos.map((a) => [a.chave, a]));
   const conversas = dados.conversas.map((c) => {
     const alt = porChave.get(c.slug);
-    return alt ? aplicarConfirmacaoNaConversa(c, alt) : c;
+    return alt ? aplicarConfirmacaoNaConversa(c, alt, dados) : c;
   });
   // Esperando: corte posterior à espera aposenta a espera (como no servidor);
   // mensagem depois do corte volta a esperar normalmente.

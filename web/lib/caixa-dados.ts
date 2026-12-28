@@ -86,6 +86,7 @@ export interface ContextoAtribuicao {
   nomeDono: string;
   /** Login → nome da conta. Sem conta (apagada), o login aparece no lugar do nome. */
   nomeDe: ReadonlyMap<string, string>;
+  contasAtivas?: { id: string; nome: string }[];
 }
 
 export async function contextoAtribuicao(): Promise<ContextoAtribuicao> {
@@ -96,7 +97,13 @@ export async function contextoAtribuicao(): Promise<ContextoAtribuicao> {
     lerUsuarios(),
     lerOS(),
   ]);
-  return { atribuicoes, departamentos, nomeDono, nomeDe: new Map(usuarios.map((u) => [u.login, u.nome])), os };
+  const contasAtivas = usuarios.filter((u) => u.ativo).map((u) => ({ id: u.login, nome: u.nome }));
+  return { atribuicoes, departamentos, nomeDono, nomeDe: new Map(usuarios.map((u) => [u.login, u.nome])), os, contasAtivas };
+}
+
+export function destinosDelegacao(ctx: ContextoAtribuicao, eu: string) {
+  const contas = (ctx.contasAtivas ?? []).filter((u) => u.id !== eu);
+  return eu === DONO ? contas : [...contas, { id: DONO, nome: ctx.nomeDono }];
 }
 
 /** A atribuição da conversa (chave = slug canônico) em nomes. Departamento apagado vira "nenhum". */
@@ -332,7 +339,9 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
       grupos.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
         const irmaos = [...new Set([canonico, ...(porCanonico.get(canonico) ?? [])])];
-        return paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico), irmaos);
+        const conversa = paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico), irmaos);
+        conversa.silenciadaNoPainel = Boolean(triage.muted[conversa.slug]);
+        return conversa;
       }),
       inbox,
       ctx,
@@ -341,6 +350,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     entregas: ia.entregas,
     aguardandoOk: ia.aguardandoOk,
     eu,
+    equipe: destinosDelegacao(ctx, eu),
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     // O dono escolhe qualquer departamento: todos são dele. Admin vê os seus, como na equipe.
     meusDepartamentos: eu === DONO ? ctx.departamentos.map((d) => d.id) : departamentosDe(ctx.departamentos, eu),
@@ -350,6 +360,9 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
     slaMetas: metasSla(ctx.departamentos),
     expediente,
   };
+  // O adiamento reorganiza a fila do dono. A equipe continua vendo as próprias pendências.
+  const adiadas = new Set(dados.conversas.filter((c) => c.status === 'adiada').map((c) => c.slug));
+  dados.esperando = dados.esperando.filter((e) => !adiadas.has(e.slug));
   // Leitura pura: classificar (que grava a sugestão da IA) é o POST explícito
   // `classificarEsperandoDoDono`, chamado pela UI — nunca efeito de um GET.
   return dados;
@@ -403,6 +416,7 @@ export async function filaDaEquipe(
     entregas: [],
     aguardandoOk: [],
     eu,
+    equipe: destinosDelegacao(ctx, eu),
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
     meusDepartamentos: departamentosDe(ctx.departamentos, eu),
     geradoEm: Date.now(),
@@ -451,13 +465,12 @@ export interface DadosAtribuicaoConversa {
 
 /** `chave` é o slug canônico da conversa (`canonicoGlobal` no dono, `canonicoDe` na equipe). */
 export async function atribuicaoDaConversaAberta(chave: string, eu: string): Promise<DadosAtribuicaoConversa> {
-  const [ctx, usuarios] = await Promise.all([contextoAtribuicao(), lerUsuarios()]);
-  const contas = usuarios.filter((u) => u.ativo && u.login !== eu).map((u) => ({ id: u.login, nome: u.nome }));
+  const ctx = await contextoAtribuicao();
   return {
     eu,
     inicial: atribuicaoDaConversa(chave, ctx),
+    equipe: destinosDelegacao(ctx, eu),
     departamentos: ctx.departamentos.map(({ id, nome }) => ({ id, nome })),
-    equipe: eu === DONO ? contas : [...contas, { id: DONO, nome: ctx.nomeDono }],
   };
 }
 
