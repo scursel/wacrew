@@ -4,17 +4,18 @@
 
 ## Plano executado
 
-1. **Desocupar a lista.** A busca por cliente, placa ou etiqueta fica acima de **Fila**, **Esperando**, **Não lidas** e **Minhas**. A seleção em lote e a criação de conversa continuam no cabeçalho. A vista e a linha escolhidas ficam salvas no navegador.
-2. **Agrupar as demais condições.** O botão **Filtros** reúne as outras vistas, o tipo de conversa, as etiquetas e, quando aplicáveis, departamento, linha e ordenação. A prévia usa a mesma regra da lista. Esc e clique fora descartam as mudanças. **Limpar** mantém a busca e volta ao último atalho.
+1. **Começar em Todas.** Abaixo da busca ficam **Todas**, **Fila**, **Esperando**, **Não lidas** e **Minhas**. O navegador lembra a vista e a linha escolhidas. Sem uma preferência válida, a Caixa abre em **Todas**. As fixadas aparecem no início e as arquivadas ficam abertas no fim, com opção de recolher. Cada conversa aparece uma vez. Os selos separam leitura e atendimento. Uma conversa pode estar **Lida** e continuar na **Fila** até alguém assumi-la.
+2. **Agrupar as demais condições.** O botão **Filtros** reúne as outras vistas, o tipo de conversa, as etiquetas e, quando aplicáveis, departamento, linha e ordenação. A prévia usa a mesma regra da lista. Esc e clique fora descartam as mudanças. Tanto **Todas** quanto **Limpar** removem os filtros extras e preservam a busca. A vista padrão não conta como filtro extra.
 3. **Agir sobre uma conversa sem trocar de chat.** O clique direito na lista e os três pontos oferecem os comandos permitidos. O cabeçalho atua no chat aberto. A delegação conserva o rascunho e as não lidas de outra conversa. Adiar tira a conversa de Esperando para o dono e mostra a data de retorno no menu. A equipe mantém as próprias pendências.
 4. **Agir sobre o balão escolhido.** Responder, copiar, reagir e encaminhar ficam no menu da mensagem. O atendente pode editar texto e apagar mensagens enviadas pelo próprio login. O servidor confere a autoria. O encaminhamento pede confirmação do destino e do conteúdo, incluindo arquivo e legenda quando houver mídia. Apagar exige confirmação no balão.
 5. **Conferir a integração.** A navegação lateral, a ficha do cliente e os atalhos de gestão foram preservados. No celular, use os três pontos. No teclado, use Shift + F10, setas, Enter e Esc. O menu do navegador continua disponível nos campos de edição e ao selecionar texto.
 
 ## Validação local
 
-As capturas acima são do painel compilado com dados fictícios e sem conexão com o WhatsApp. Em 1.280 × 720 px, a primeira conversa começou a 188 px do topo e cinco conversas inteiras ficaram visíveis. A comparação controlada do estudo original está abaixo.
+As capturas acima são do painel compilado com dados fictícios e sem conexão com o WhatsApp. Os exemplos de menus foram registrados antes da inclusão do atalho **Todas**. A demonstração original abaixo preserva o estudo com quatro atalhos.
 
-- A suíte do projeto passou com 2.575 testes em 309 arquivos. As checagens de tipos da raiz e de `web`, a compilação do painel e `git diff --check` passaram.
+- A suíte do projeto passou com 2.577 testes em 309 arquivos. As checagens de tipos da raiz e de `web`, a compilação do painel e `git diff --check` passaram.
+- Em **Todas**, a rolagem carregou 318 conversas distintas, cada uma com seu selo de leitura. O teste incluiu três arquivadas e verificou a abertura e o recolhimento da seção em quatro larguras, de 320 a 1.440 px.
 - No Chromium, as verificações cobriram os perfis de dono e atendente, os temas claro e escuro, teclado, toque emulado, erros de conexão e larguras entre 320 e 1.440 px. Os testes de filtros também simularam duas linhas e mais de 250 etiquetas.
 - Os pedidos de envio, reação, edição e exclusão foram interceptados nos testes. Não houve tráfego para o WhatsApp. Celulares físicos, leitor de tela e entrega real ficaram fora desta validação.
 

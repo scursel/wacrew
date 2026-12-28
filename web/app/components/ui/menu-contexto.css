@@ -7,6 +7,7 @@
 .wc-more.wc-msg:first-child{left:auto;right:calc(100% + 6px)}
 .wc-msgrow:before{content:"";position:absolute;inset:0 -7px;pointer-events:auto}
 .wc-thread:is(:hover,:focus-within) .wc-row,.wc-msgrow:is(:hover,:focus-within) .wc-msg,.wc-more[aria-expanded=true]{opacity:1;pointer-events:auto}
+.wc-thread:is(:hover,:focus-within,:has(.wc-row[aria-expanded=true])) .wc-preview:has(+ :empty){padding-right:28px}
 .wc-thread:has(.wc-row[aria-expanded=true]) a{background:var(--color-elevated)}
 .wc-more:is(:hover,:focus-visible,[aria-expanded=true]),.wc-close:hover{background:var(--color-elevated);color:var(--color-fg)}
 .wc-more[aria-expanded=true]{color:var(--color-accent);box-shadow:0 0 0 1px var(--color-accent)}
@@ -35,7 +36,7 @@
 @media(hover:none),(pointer:coarse),(width < 860px){
  .wc-more.wc-row,.wc-more.wc-msg{pointer-events:auto;opacity:1}
  .wc-more.wc-row{right:6px;bottom:2px;width:40px;height:33px;box-shadow:none;background:none}
- .wc-thread>a>span:last-child{padding-right:32px}
+ .wc-thread>a>span:last-child,.wc-thread .wc-preview:has(+ :empty){padding-right:32px}
  .wc-more.wc-msg,.wc-more.wc-msg:first-child{position:static;margin-top:2px;height:40px;width:40px}
  .wc-more.wc-top{height:40px;width:40px}
  .wc-msgrow:before{display:none}

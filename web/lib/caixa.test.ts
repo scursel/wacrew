@@ -138,15 +138,40 @@ describe('montarFila', () => {
     expect(mare?.previa).toEqual({ de: 'IA', texto: 'Rascunho pronto' });
   });
 
-  it('Todas mostra cada conversa uma vez: fixadas, depois as outras, com arquivadas recolhidas', () => {
+  it('Todas mostra cada conversa uma vez, inclusive as arquivadas no fim', () => {
     const f = montarFila({ esperando, conversas, entregas, aguardandoOk }, { vista: 'todas' });
     expect(f.secoes.map((s) => [s.id, s.linhas.map((l) => l.slug)])).toEqual([
       ['fixadas', ['fixa']],
       ['conversas', ['norte', 'ebano', 'lume', 'mare', 'solta']],
-      ['arquivadas', []],
+      ['arquivadas', ['velha']],
     ]);
-    expect(f.secoes.at(-1)).toMatchObject({ recolhida: true, total: 1 });
-    expect(f.ordem).toEqual(['fixa', 'norte', 'ebano', 'lume', 'mare', 'solta']);
+    expect(f.secoes.at(-1)).toMatchObject({ recolhida: false, total: 1 });
+    expect(f.ordem).toEqual(['fixa', 'norte', 'ebano', 'lume', 'mare', 'solta', 'velha']);
+  });
+
+  it('Todas mantém a leitura independente da fila, do responsável e do estado do atendimento', () => {
+    const desde = '2026-10-12T09:00:00Z';
+    const f = montarFila({
+      conversas: [
+        conversa('lida'), conversa('marcada', { markedUnread: true }),
+        conversa('livre'), conversa('atribuida', { responsavel: 'ana', naoLidas: 3 }),
+        conversa('resolvida', { status: 'resolvida' }), conversa('adiada', { status: 'adiada' }),
+      ],
+      esperando: [espera('livre', desde), espera('atribuida', desde), espera('extra', desde, { temNova: true })],
+      entregas: [], aguardandoOk: [],
+    }, { vista: 'todas' });
+    const linhas = f.secoes.flatMap((s) => s.linhas);
+    expect(new Set(f.ordem).size).toBe(7);
+    expect(linhas).toHaveLength(7);
+    expect(linhas).toEqual(expect.arrayContaining([
+      expect.objectContaining({ slug: 'lida', naoLidas: 0 }),
+      expect.objectContaining({ slug: 'marcada', naoLidas: 1 }),
+      expect.objectContaining({ slug: 'livre', naoLidas: 0, atendimento: 'fila' }),
+      expect.objectContaining({ slug: 'extra', naoLidas: 1, atendimento: 'fila' }),
+      expect.objectContaining({ slug: 'atribuida', naoLidas: 3, atendimento: 'esperando' }),
+      expect.objectContaining({ slug: 'resolvida', atendimento: 'resolvida' }),
+      expect.objectContaining({ slug: 'adiada', atendimento: 'adiada' }),
+    ]));
   });
 
   it('Todas ordena pela última mensagem e mostra a espera e a IA na própria linha', () => {
@@ -170,13 +195,15 @@ describe('montarFila', () => {
     expect(f.secoes.map((s) => [s.id, s.linhas.map((l) => l.slug)])).toEqual([
       ['fixadas', ['f']],
       ['conversas', ['b', 'a', 'c', 'sem-data']],
-      ['arquivadas', []],
+      ['arquivadas', ['arq']],
     ]);
     const [b, a, c] = f.secoes[1]?.linhas ?? [];
     expect(b?.ia).toMatchObject({ tipo: 'entregando' });
+    expect(b?.atendimento).toBeUndefined();
     expect(a?.esperaDesde).toBe('2026-10-12T09:00:00Z');
     // Em Todas a espera parada também aparece, no lugar dela na linha do tempo.
     expect(c?.esperaDesde).toBe('2026-09-01T11:00:00Z');
+    expect(c?.atendimento).toBe('parada');
   });
 
   it('espera parada há mais de 7 dias vai para uma seção recolhida no fim e sai das contagens', () => {
@@ -204,7 +231,9 @@ describe('montarFila', () => {
     expect(montarFila(entrada, { vista: 'esperando', agoraMs, filtro: 'antig' }).ordem).toEqual(['antiga']);
   });
 
-  it('arquivadas abrem quando pedidas', () => {
+  it('arquivadas podem ser recolhidas e reabertas em Todas', () => {
+    const fechada = montarFila({ esperando, conversas, entregas, aguardandoOk }, { vista: 'todas', arquivadasAbertas: false });
+    expect(fechada.secoes.at(-1)).toMatchObject({ recolhida: true, total: 1, linhas: [] });
     const f = montarFila({ esperando, conversas, entregas, aguardandoOk }, { vista: 'todas', arquivadasAbertas: true });
     expect(f.secoes.at(-1)).toMatchObject({ recolhida: false, linhas: [expect.objectContaining({ slug: 'velha' })] });
     expect(f.ordem.at(-1)).toBe('velha');
@@ -380,7 +409,7 @@ describe('montarFila', () => {
     expect(montarFila({ ...entrada, meusDepartamentos: [] }, { vista: 'departamento' }).ordem).toEqual([]);
   });
 
-  it('Departamento e Minhas seguem a ordenação de Todas: fixadas, conversas e arquivadas recolhidas', () => {
+  it('Departamento e Minhas preservam a ordem e as arquivadas recolhidas', () => {
     const entrada = {
       esperando: [],
       conversas: [

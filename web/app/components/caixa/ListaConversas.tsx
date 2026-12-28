@@ -18,7 +18,7 @@ import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
 import { Button, cn, Icone } from "../ui";
 import { registrarVisto, useCaixaConfirmacao } from "./contexto-caixa";
-import { atalho, podeOrdenar, semFiltros, type AtalhoFila, type FiltrosFila } from "@/lib/filtros-caixa";
+import { podeOrdenar, semFiltros, type FiltrosFila } from "@/lib/filtros-caixa";
 import { FiltrosCaixa } from "./FiltrosCaixa";
 import { type AncoraMenu } from "../ui/MenuContexto";
 import { MenuConversa, type ConversaDoMenu } from "./MenuConversa";
@@ -126,7 +126,6 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const dono = rotas.modo === "dono";
   const pathname = usePathname();
   const [selecao, setSelecao] = useState(() => semFiltros());
-  const [ultimoAtalho, setUltimoAtalho] = useState<AtalhoFila>("esperando");
   const [filtro, setFiltro] = useState("");
   const [menu, setMenu] = useState<{ ancora: AncoraMenu; conversa: ConversaDoMenu } | null>(null);
   const listaRef = useRef<HTMLElement>(null);
@@ -135,7 +134,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
   const [bulkTag, setBulkTag] = useState("");
   const [bulkOcupado, setBulkOcupado] = useState(false);
-  const [arquivadasAbertas, setArquivadasAbertas] = useState(false);
+  const [arquivadasAbertas, setArquivadasAbertas] = useState<boolean>();
   const [paradasAbertas, setParadasAbertas] = useState(false);
   // Os dados chegam do servidor na montagem (e quando a página se refaz) e depois pela rota leve da fila.
   // O snapshot bruto é guardado como veio; o overlay confirmado (contexto da Caixa) é aplicado por
@@ -178,21 +177,19 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
   const selecionados = useMemo(() => ({ ...selecao, departamento: deptoAtivo, linha: linhaAtiva }),
     [selecao, deptoAtivo, linhaAtiva]);
   const { vista } = selecionados;
-  const padrao = semFiltros(ultimoAtalho, deptoAtivo);
+  const padrao = semFiltros("todas", deptoAtivo);
 
   useEffect(() => {
     try {
-      const v = vistaSalva(window.localStorage.getItem(CHAVE_VISTA), dono) ?? "esperando";
-      if (atalho(v)) setUltimoAtalho(v);
+      const v = vistaSalva(window.localStorage.getItem(CHAVE_VISTA), dono);
       const linha = window.localStorage.getItem(CHAVE_LINHA) || "todas";
-      setSelecao({ ...semFiltros(v), linha });
+      setSelecao({ ...semFiltros(v ?? undefined), linha });
     } catch {
-      /* sem armazenamento: começa em Esperando */
+      /* sem armazenamento: começa em Todas */
     }
   }, [dono]);
 
   function aplicar(f: FiltrosFila) {
-    if (atalho(f.vista)) setUltimoAtalho(f.vista);
     setSelecao(podeOrdenar(f.vista) ? f : { ...f, ordenacao: "recente" });
     try {
       window.localStorage.setItem(CHAVE_VISTA, f.vista);
@@ -608,19 +605,18 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
             <Vazio titulo={filtro.trim() ? `Nenhuma conversa para “${filtro.trim()}”` : "Nenhuma conversa com esses filtros"}>
               <p>{filtro.trim() && vista !== "todas" ? "Busque em Todas sem perder o texto." : "Tente remover um filtro ou ajustar a busca."}</p>
               <div className="mt-3 flex flex-wrap justify-center gap-1">
-                {filtro.trim() && vista !== "todas" && (
-                  <Button variant="subtle" size="sm" onClick={() => aplicar({ ...padrao, vista: "todas" })}>
+                {filtro.trim() && vista !== "todas" ? (
+                  <Button variant="subtle" size="sm" onClick={() => aplicar(padrao)}>
                     Buscar em Todas
                   </Button>
-                )}
-                {temExtras && <Button variant="ghost" size="sm" onClick={() => aplicar({ ...padrao, vista })}>Limpar filtros</Button>}
+                ) : temExtras && <Button variant="ghost" size="sm" onClick={() => aplicar(padrao)}>Limpar filtros</Button>}
                 {filtro.trim() && <Button variant="ghost" size="sm" onClick={() => setFiltro("")}>Limpar busca</Button>}
               </div>
             </Vazio>
           ) : vista === "esperando" ? (
             <Vazio titulo="Ninguém esperando você">
               <p>Quem escrever e ficar sem resposta aparece aqui, o mais antigo primeiro.</p>
-              <Button variant="ghost" size="sm" className="mt-3" onClick={() => aplicar({ ...padrao, vista: "todas" })}>
+              <Button variant="ghost" size="sm" className="mt-3" onClick={() => aplicar(padrao)}>
                 Ver todas as conversas
               </Button>
             </Vazio>
@@ -695,7 +691,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                   filtro.trim()
                     ? undefined
                     : s.id === "arquivadas"
-                      ? () => setArquivadasAbertas((v) => !v)
+                      ? () => setArquivadasAbertas(Boolean(s.recolhida))
                       : s.id === "paradas"
                         ? () => setParadasAbertas((v) => !v)
                         : undefined
@@ -717,6 +713,7 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                     fotoUrl={l.avatarPath ? rotas.midia(l.avatarPath) : null}
                     agoraMs={agora}
                     atual={l.slug === atual}
+                    mostrarEstado={vista === "todas"}
                     mostrarLinha={(atuais.linhas?.length ?? 0) > 1}
                     selecionavel={modoBulk}
                     selecionada={selecionadas.has(l.slug)}

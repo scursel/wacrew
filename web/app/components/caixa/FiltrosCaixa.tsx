@@ -42,6 +42,7 @@ interface Props {
 }
 
 const explicacao = {
+  todas: "Todas as conversas",
   fila: "Conversas aguardando atendimento sem responsável",
   esperando: "Conversas que aguardam uma resposta, mesmo as já lidas",
   nao_lidas: "Conversas com mensagens novas ou marcadas como não lidas",
@@ -284,7 +285,7 @@ function PainelFiltros({
           <button
             type="button"
             className="wf-reset"
-            disabled={!atuais.length && !tagBusca}
+            disabled={filtros.vista === padrao.vista && !atuais.length && !tagBusca}
             onClick={() => {
               setFiltros(padrao);
               setTagBusca("");
@@ -418,18 +419,22 @@ export function FiltrosCaixa(props: Props) {
         </button>
       </div>
       <fieldset aria-label="Mostrar" className="wf-fast" data-big={maximo > 9}>
-        {atalhosFila.map((v) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={filtros.vista === v}
-            title={`${explicacao[v]} · ${contagens[v]}`}
-            aria-label={`${nomesVistas[v]} · ${contagens[v]}`}
-            onClick={() => aplicar({ ...filtros, vista: v })}
-          >
-            {nomesVistas[v]} <span>{curta(contagens[v])}</span>
-          </button>
-        ))}
+        {atalhosFila.map((v) => {
+          const n = contagens[v];
+          const total = n == null ? "" : ` · ${n}`;
+          return (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={filtros.vista === v}
+              title={explicacao[v] + total}
+              aria-label={nomesVistas[v] + total}
+              onClick={() => aplicar(v === "todas" ? padrao : { ...filtros, vista: v })}
+            >
+              {nomesVistas[v]} {n != null && n > 0 && <span>{curta(n)}</span>}
+            </button>
+          );
+        })}
       </fieldset>
       {!!ativos.length && (
         <fieldset className="wf-chips" aria-label="Filtros ativos">

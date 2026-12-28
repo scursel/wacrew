@@ -1,6 +1,6 @@
 import { VISTAS_FILA, vistaSalva, type DadosFila, type VistaFila, type FiltroTipoConversa, type OrdenacaoFila } from './caixa';
 
-export const atalhosFila = ['fila', 'esperando', 'nao_lidas', 'minhas'] as const;
+export const atalhosFila = ['todas', 'fila', 'esperando', 'nao_lidas', 'minhas'] as const;
 export type AtalhoFila = (typeof atalhosFila)[number];
 
 export interface FiltrosFila {
@@ -20,7 +20,7 @@ export const tiposConversa = { todos: 'Todos', dm: 'Diretas', grupo: 'Grupos' };
 export const ordenacoes = { recente: 'Mais recentes', espera: 'Maior espera', nome: 'Nome de A a Z' };
 
 export function vistasDisponiveis(dono: boolean): VistaFila[] {
-  return ['todas', ...atalhosFila, ...VISTAS_FILA.filter((v) => v !== 'todas' && !atalho(v) && vistaSalva(v, dono))];
+  return [...atalhosFila, ...VISTAS_FILA.filter((v) => !atalho(v) && vistaSalva(v, dono))];
 }
 
 export function atalho(vista: VistaFila): vista is AtalhoFila {
@@ -32,7 +32,7 @@ export function podeOrdenar(vista: VistaFila) {
   return vista !== 'fila' && vista !== 'esperando' && vista !== 'ia';
 }
 
-export function semFiltros(vista: VistaFila = 'esperando', departamento = ''): FiltrosFila {
+export function semFiltros(vista: VistaFila = 'todas', departamento = ''): FiltrosFila {
   return { vista, tipo: 'todos', etiquetas: [], ordenacao: 'recente', departamento, linha: 'todas' };
 }
 

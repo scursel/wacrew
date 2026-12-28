@@ -1,4 +1,5 @@
-/* Barra da fila e painel de filtros */
+/* Barra da fila, painel de filtros e selos de Todas */
+.wf-selo{height:20px;padding-inline:6px;font-size:11.5px;flex-shrink:0}
 .wf-wrap,.wf-dialog{
  --wf-border:color-mix(in srgb,var(--color-line-2) 80%,var(--color-surface));
  --wf-blue:color-mix(in srgb,var(--color-accent) 14%,var(--color-surface));
@@ -80,6 +81,16 @@
 .wf-reset:not(:disabled):hover{background:var(--color-elevated)}
 .wf-confirm{background:var(--color-accent);color:var(--color-surface)}
 .wf-confirm:hover{filter:brightness(1.06)}
+@container (max-width:390px) {
+ .wf-fast[data-big=true] button{font-size:12px;gap:3px;padding-inline:1px}
+ .wf-fast[data-big=true] span{font-size:11px}
+}
+@container (max-width:342px) {
+ .wf-fast[data-big=true] button{flex-direction:column;height:39px;gap:2px}
+}
+@container (max-width:326px) {
+ .wf-fast button{font-size:12px;gap:3px;padding-inline:1px}
+}
 @container (max-width:315px) {
  .wf-total span{display:none}
  .wf-total{font-size:11px;line-height:1.1;padding:3px 5px;border-radius:6px;background:var(--color-elevated)}
@@ -88,9 +99,6 @@
  .wf-button{padding-inline:8px;gap:5px}
  .wf-search{gap:6px;padding-inline:8px}
  .wf-search input{font-size:13px}
- .wf-fast button{font-size:12px;gap:4px;padding-inline:2px}
- .wf-fast[data-big=true] button{font-size:11.5px;gap:3px;padding-inline:1px}
- .wf-fast[data-big=true] span{font-size:10.5px}
 }
 @media(width < 860px){
  .wf-wrap{padding:11px 14px 12px;gap:10px}
@@ -119,5 +127,4 @@
  .wf-title h1{font-size:21px}
  .wf-tags button{font-size:13px}
  .wf-search input::placeholder{font-size:12.4px}
- .wf-fast button{font-size:12px;padding-inline:1px;gap:3px}
 }

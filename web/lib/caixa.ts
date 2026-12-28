@@ -183,6 +183,8 @@ export interface LinhaFila extends AtribuicaoFila {
   mencao: boolean;
   /** ISO do começo da espera; o anel é calculado com o relógio de quem mostra. */
   esperaDesde: string | null;
+  /** Situação do atendimento em Todas, independente das mensagens não lidas. */
+  atendimento?: 'fila' | 'esperando' | 'parada' | 'adiada' | 'resolvida';
   ia: EstadoIa | null;
   /** Na linha de Esperando: número da pergunta da triagem que ainda espera o "ok N". */
   aguardaOk: number | null;
@@ -382,7 +384,7 @@ export function montarFila(
       ia: null,
       aguardaOk: null,
       previa: dividirPrevia(c?.previa),
-      naoLidas: c?.naoLidas ?? 0,
+      naoLidas: c?.markedUnread ? Math.max(1, c.naoLidas) : c?.naoLidas ?? 0,
       silenciada: Boolean(c?.silenciada || c?.silenciadaNoPainel),
       ultimaEm: c?.ultimaEm ?? c?.capturaDesde ?? null,
       temMsgNova: false,
@@ -503,15 +505,25 @@ export function montarFila(
   } else if (opts.vista === 'ia') secao('ia', linhasIa);
   else {
     // Lista do WhatsApp, pela última mensagem, com a espera (até a parada) e a IA na própria
-    // linha. Fixadas em cima; arquivadas recolhidas no fim. Minhas e Departamento usam a mesma
+    // linha. Fixadas em cima e arquivadas no fim. Minhas e Departamento usam a mesma
     // lista, filtrada por quem responde a conversa ou por departamento.
     const esperaPorSlugViva = new Map(esperaViva.map((e) => [e.slug, e]));
+    const atendimento = (linha: LinhaFila, espera?: EsperaFila): LinhaFila['atendimento'] => {
+      if (opts.vista !== 'todas') return;
+      if (espera) {
+        if (parada(espera)) return 'parada';
+        return livres(linha) ? 'fila' : 'esperando';
+      }
+      const status = porSlug.get(linha.slug)?.status;
+      if (status === 'adiada' || status === 'resolvida') return status;
+    };
     const completa = (slug: string, nomeReserva?: string): LinhaFila => {
       const linha = base(slug, nomeReserva);
       const e = esperaPorSlugViva.get(slug);
       const doIa = ia.get(slug);
       return {
         ...linha,
+        atendimento: atendimento(linha, e),
         ...(e ? slaDaEspera(slug, e.desde) : {}),
         ...(e
           ? {
@@ -559,7 +571,7 @@ export function montarFila(
       recolhivel(
         'arquivadas',
         entrada.conversas.filter((c) => c.arquivada && quer(c)).map((c) => completa(c.slug)).sort(comparador),
-        opts.arquivadasAbertas,
+        opts.arquivadasAbertas ?? opts.vista === 'todas',
       );
       // Seção sem nenhuma conversa (ou sem resultado no filtro) some.
       for (let i = secoes.length - 1; i >= 0; i--) {

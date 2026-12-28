@@ -6,6 +6,14 @@ import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 import { AnelEspera, Avatar, Badge, Contador, Etiqueta, cn, Icone } from "../ui";
 import { SeloLinha } from "./SeloLinha";
 
+const selosAtendimento = {
+  fila: { nome: "Fila", variante: "warn" },
+  esperando: { nome: "Esperando", variante: "accent" },
+  parada: { nome: "Parada", variante: "neutral" },
+  adiada: { nome: "Adiada", variante: "warn" },
+  resolvida: { nome: "Resolvida", variante: "neutral" },
+} as const;
+
 /** Estado da IA na linha: o rótulo em texto e os números em mono ("entregando 1/2"). */
 export function EstadoDaIa({ ia, className }: { ia: EstadoIa; className?: string }) {
   const partes: Array<[string, boolean]> =
@@ -51,6 +59,7 @@ export function InboxItem({
   onReabrirAtual,
   abrirMenu,
   mostrarLinha = false,
+  mostrarEstado = false,
 }: {
   linha: LinhaFila;
   href: string;
@@ -58,6 +67,7 @@ export function InboxItem({
   agoraMs: number;
   /** Com >1 linha na instalação, mostra o selo da linha da conversa. */
   mostrarLinha?: boolean;
+  mostrarEstado?: boolean;
   /** Conversa aberta agora. */
   atual?: boolean;
   selecionavel?: boolean;
@@ -68,7 +78,8 @@ export function InboxItem({
   abrirMenu: AbrirMenu;
 }) {
   // Pede atenção (espera, IA ou não lidas): nome forte. O resto fica mais leve.
-  const lida = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
+  const semPendencia = linha.naoLidas === 0 && !linha.esperaDesde && !linha.ia;
+  const selo = linha.atendimento && selosAtendimento[linha.atendimento];
   const classeLinha = cn(
     "relative grid w-full items-center gap-x-3 gap-y-[3px] border-b border-line px-5 py-3.5 text-left text-[14px] leading-normal text-fg outline-none transition-colors max-[860px]:px-4",
     selecionavel ? "cursor-pointer grid-cols-[20px_40px_minmax(0,1fr)]" : "grid-cols-[40px_minmax(0,1fr)]",
@@ -89,11 +100,12 @@ export function InboxItem({
         />
       )}
       <Avatar nome={linha.nome} tipo={linha.tipo} fotoUrl={fotoUrl} tamanho="lg" className="row-span-2" />
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <b title={linha.nome} className={cn("min-w-0 flex-[1_1_6ch] truncate", lida ? "font-medium text-fg-dim" : "font-semibold text-fg")}>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <b title={linha.nome} className={cn("min-w-0 flex-[1_1_6ch] truncate", semPendencia ? "font-medium text-fg-dim" : "font-semibold text-fg")}>
           {linha.nome}
         </b>
         <span className="ml-auto flex items-center gap-1.5">
+          {selo && <Badge variant={selo.variante} className="wf-selo">{selo.nome}</Badge>}
           {linha.ia ? (
             <EstadoDaIa ia={linha.ia} />
           ) : linha.esperaDesde ? (
@@ -106,7 +118,7 @@ export function InboxItem({
           )}
         </span>
       </span>
-      <span className="flex min-w-0 items-center gap-3">
+      <span className="wc-preview flex min-w-0 items-center gap-2">
         <span className="flex-1 truncate text-[13px] text-fg-dim">
           {linha.previa ? (
             <>
@@ -117,7 +129,13 @@ export function InboxItem({
             <span className="text-fg-faint">sem mensagens</span>
           )}
         </span>
-        <Contador n={linha.naoLidas} destaque={linha.mencao} tom={linha.temMsgNova ? "ok" : undefined} className="shrink-0" />
+        {mostrarEstado ? (
+          <Badge variant={linha.naoLidas ? "ok" : "neutral"} className="wf-selo">
+            {linha.naoLidas === 0 ? "Lida" : linha.naoLidas === 1 ? "Não lida" : `${linha.naoLidas} não lidas`}
+          </Badge>
+        ) : (
+          <Contador n={linha.naoLidas} destaque={linha.mencao} tom={linha.temMsgNova ? "ok" : undefined} className="shrink-0" />
+        )}
       </span>
       {/* As etiquetas usam a largura inteira abaixo da prévia, sem disputar espaço com o nome e o horário. */}
       <span
