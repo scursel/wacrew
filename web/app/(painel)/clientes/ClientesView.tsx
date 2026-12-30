@@ -7,11 +7,13 @@ import { SeloLinha } from "@/app/components/caixa/SeloLinha";
 import { useRotas } from "@/app/components/RotasPainel";
 import { AnelEspera, Avatar, Button, CabecalhoPagina, Contador, EmptyState, Etiqueta, Segmentado, cn } from "@/app/components/ui";
 import type { ClienteLinha } from "@/lib/clientes";
+import type { NivelSla } from "@/lib/sla";
 import { type ColunaId, type EscolhaColunas, alternarColuna, colunasDoHtml } from "@/lib/clientes-colunas";
 import {
   type ChaveOrdem,
   type Ordem,
   contagemDosSegmentos,
+  contarParados,
   ehTrabalho,
   filtrarLinhas,
   ordenarLinhas,
@@ -26,6 +28,9 @@ import { TabelaClientes } from "./TabelaClientes";
 
 type Modo = "tabela" | "quadro";
 type Contexto = "trabalho" | "tudo";
+
+/** Card com o nível do SLA avizado pelo servidor, quando o departamento tem meta; ausente, o anel segue a régua de tempo. */
+type LinhaComSla = ClienteLinha & { slaNivel?: NivelSla | null };
 
 /** O valor antigo "kanban" continua abrindo no Quadro. */
 const CHAVE_MODO = "wac-clientes-modo";
@@ -57,7 +62,7 @@ function gravar(chave: string, valor: string | null) {
 }
 
 /** Tabela e Quadro dos clientes, com os filtros, a ordem e as colunas guardados no navegador. */
-export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha[]; kanban: KanbanState; agoraMs: number }) {
+export function ClientesView({ linhas, kanban, agoraMs }: { linhas: LinhaComSla[]; kanban: KanbanState; agoraMs: number }) {
   const router = useRouter();
   const rotas = useRotas();
   const [modo, setModo] = useState<Modo>("tabela");
@@ -97,6 +102,7 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
   const conhecidas = useMemo(() => [...new Set([...SEMENTES, ...linhas.flatMap((c) => c.etiquetas)])], [linhas]);
   const doContexto = contexto === "trabalho" ? linhas.filter(ehTrabalho) : linhas;
   const esperando = doContexto.filter((l) => l.aguardando && !l.silenciado).length;
+  const parados = contarParados(doContexto, agoraMs);
   const todosFiltros = { contexto, busca, ...filtros };
   const visiveis = ordenarLinhas(filtrarLinhas(linhas, todosFiltros), ordem);
   const contagem = contagemDosSegmentos(linhas, todosFiltros);
@@ -176,7 +182,13 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
             {esperando > 0 && (
               <>
                 {" · "}
-                <span className="font-mono tabular-nums">{esperando}</span> esperando resposta
+                <span className="font-mono tabular-nums">{esperando - parados}</span> esperando resposta
+              </>
+            )}
+            {parados > 0 && (
+              <>
+                {" · "}
+                <span className="font-mono tabular-nums">{parados}</span> {parados === 1 ? "parado" : "parados"} há mais de 7 dias
               </>
             )}
           </span>
@@ -266,7 +278,7 @@ export function ClientesView({ linhas, kanban, agoraMs }: { linhas: ClienteLinha
                         <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-fg">{l.nome}</span>
                         {l.linhaRotulo && <SeloLinha rotulo={l.linhaRotulo} cor={l.linhaCor} />}
                         <Contador n={l.naoLidas} destaque={!l.silenciado} tom={l.temMsgNova ? "ok" : undefined} />
-                        {l.aguardando && <AnelEspera ms={l.waitingMs} nova={l.temMsgNova} />}
+                        {l.aguardando && <AnelEspera ms={l.waitingMs} nivel={l.slaNivel ?? null} nova={l.temMsgNova} />}
                       </span>
                       {l.veiculo && <span className="font-mono text-[12px] font-medium text-fg-dim">{l.veiculo}</span>}
                       {l.etiquetas.length > 0 && (

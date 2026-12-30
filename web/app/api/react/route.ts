@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { jidConfereComChave } from "@/lib/equipe/destino";
 import { urlDeControleDoPedido } from "@/lib/paths";
+import {
+  falhaDoControle,
+  lerJsonControle,
+  MSG_REACAO_INCERTA,
+  MSG_REACAO_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -37,24 +43,34 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
 
+  let res: Response | null = null;
+  let erroTransporte: unknown;
   try {
-    const res = await fetch(`${controle}/react`, {
+    res = await fetch(`${controle}/react`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return NextResponse.json(
-        { error: data.error ?? "falha ao reagir" },
-        { status: res.status || 502 },
-      );
-    }
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json(
-      { error: "Coletor offline — inicie o coletor para reagir." },
-      { status: 502 },
-    );
+  } catch (e) {
+    erroTransporte = e;
   }
+  if (!res) {
+    return falhaDoControle({
+      status: 0,
+      data: null,
+      erroTransporte,
+      incerta: MSG_REACAO_INCERTA,
+      semConexao: MSG_REACAO_SEM_CONEXAO,
+    });
+  }
+  const data = await lerJsonControle(res);
+  if (!res.ok || !data || data.ok !== true) {
+    return falhaDoControle({
+      status: res.status,
+      data,
+      incerta: MSG_REACAO_INCERTA,
+      semConexao: MSG_REACAO_SEM_CONEXAO,
+    });
+  }
+  return NextResponse.json({ ok: true });
 }

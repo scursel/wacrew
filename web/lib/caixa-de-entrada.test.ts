@@ -44,6 +44,7 @@ describe('montarCaixa', () => {
           desde: '2026-10-28T09:00:00.000Z',
           desde_brt: '28/10, 06:00',
           ha: 'há 3h',
+          ultimaEm: '2026-10-28T12:00:00.000Z',
           ultima_brt: '28/10, 09:00',
           ultima_ha: 'há 2h',
           faixa: 'warm',

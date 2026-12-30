@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AtendimentoComAutor, LeitorConversa, MensagemComCitacao } from "@/lib/autores-conversa";
 import {
   type AvisoEntrega,
   autoria,
@@ -21,7 +22,6 @@ import { comportamentoDeRolagem } from "@/lib/movimento";
 import type { NotaInterna } from "@/lib/notas-internas";
 import { frasePresencaEquipe } from "@/lib/presenca-equipe";
 import type { ResultadoBuscaMensagem } from "@/lib/busca-mensagens";
-import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import { casaBusca } from "@/lib/busca";
 import { contactsFromMessages } from "@/lib/chat-contacts";
 import { registrarVisto, useCaixaConfirmacao } from "./caixa/contexto-caixa";
@@ -30,8 +30,9 @@ import { SeloLinha } from "./caixa/SeloLinha";
 import { type AbrirMenu, DialogoCaixa, eventosMenu } from "./ui/MenuContexto";
 import { Bubble } from "./chat/Bubble";
 import { Composer, type MembroEquipeInterna, type ParticipanteGrupo, type ReplyTarget } from "./chat/Composer";
-import { baseName, numberFromJid } from "./chat/format";
+import { atendimentoParaLeitor, baseName, numberFromJid } from "./chat/format";
 import { enviarArquivo } from "./chat/enviar-arquivo";
+import { erroDeEnvio, type FalhaEnvio, gravarFalhas, identidadeConta, incluirFalha, lerFalhas } from "./chat/falhas-envio";
 import { liberarSugestao, SuggestionCard } from "./chat/SuggestionCard";
 import { PresenceLine } from "./PresenceLine";
 import { checarSessao, useRotas } from "./RotasPainel";
@@ -134,6 +135,9 @@ function CallLine({ m }: { m: MessageView }) {
 // (Espelha COPILOT_FOLLOWUP_AFTER_MIN do servidor; a rota revalida.)
 const FOLLOWUP_AFTER_MS = 60 * 60_000;
 
+// Voltar à conversa durante o pedido não libera um segundo clique.
+const reenviosEmCurso = new Map<string, string>();
+
 const ROTULO_TIPO: Record<string, string> = {
   audio: "Áudio",
   image: "Imagem",
@@ -143,7 +147,7 @@ const ROTULO_TIPO: Record<string, string> = {
   sticker: "Figurinha",
 };
 
-function ObservacaoAtendimento({ atendimento }: { atendimento: UltimoAtendimento }) {
+function ObservacaoAtendimento({ atendimento }: { atendimento: AtendimentoComAutor }) {
   return (
     <aside
       aria-label="Último atendimento"
@@ -171,12 +175,14 @@ export interface CabecalhoConversa {
 
 export function Timeline({
   slug,
+  chaveLocal,
   groupName,
   messages: initial,
   ultimoAtendimentoInicial = null,
   total,
   agoraInicial,
-  donoLogin = null,
+  leitor,
+  aguardando,
   loginAtendente,
   jidReserva = null,
   cabecalho,
@@ -194,15 +200,16 @@ export function Timeline({
   gestao,
 }: {
   slug: string;
+  chaveLocal: string;
   groupName: string;
   messages: MessageView[];
-  ultimoAtendimentoInicial?: UltimoAtendimento | null;
+  ultimoAtendimentoInicial?: AtendimentoComAutor | null;
   /** Total real do chat (a lista inicial é só a janela final, paginada). */
   total?: number;
   /** Relógio do servidor, para "hoje"/"ontem" saírem iguais no servidor e no navegador. */
   agoraInicial: number;
-  /** Login do dono no painel: separa "você pelo painel" de alguém da equipe. */
-  donoLogin?: string | null;
+  leitor: LeitorConversa;
+  aguardando: boolean;
   loginAtendente: string | null;
   /** JID do grupo quando a conversa ainda não tem mensagem (captura recém-ligada). */
   jidReserva?: string | null;
@@ -228,12 +235,14 @@ export function Timeline({
   /** Gestão da conversa (responsável/departamento): logo abaixo do cabeçalho, nunca acima da identidade. */
   gestao?: ReactNode;
 }) {
-  const [registros, setMessages] = useState<MessageView[]>(initial);
+  const { donoLogin } = leitor;
+  const [registros, setMessages] = useState<MensagemComCitacao[]>(initial);
   // Apresenta também as citações e respostas com o nome atual da DM.
   const messages = useMemo(() => cabecalho.tipo === "dm"
     ? registros.map((m) => m.fromMe || m.senderName === groupName ? m : { ...m, senderName: groupName })
     : registros, [registros, cabecalho.tipo, groupName]);
-  const [ultimoAtendimento, setUltimoAtendimento] = useState(ultimoAtendimentoInicial);
+  const [atendimento, setUltimoAtendimento] = useState(ultimoAtendimentoInicial);
+  const ultimoAtendimento = atendimentoParaLeitor(atendimento, leitor);
   useEffect(() => setUltimoAtendimento(ultimoAtendimentoInicial), [ultimoAtendimentoInicial]);
   const [totalCount, setTotalCount] = useState(total ?? initial.length);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -253,9 +262,46 @@ export function Timeline({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [forwardMsg, setForwardMsg] = useState<MessageView | null>(null);
   const [droppedFiles, setDroppedFiles] = useState<{ files: File[]; nonce: number } | null>(null);
-  const [failedMsgs, setFailedMsgs] = useState<
-    Array<{ id: string; text: string; quotedId?: string; mentions?: string[]; error: string; retrying?: boolean }>
-  >([]);
+  const chave = `wac-falhas:${chaveLocal}`;
+  const [failedMsgs, setFailedMsgs] = useState<FalhaEnvio[]>([]);
+  const [falhasSalvas, setFalhasSalvas] = useState(true);
+  const [reenviando, setReenviando] = useState<string | null>(null);
+  const falhasRef = useRef<FalhaEnvio[] | null>(null);
+  useEffect(() => {
+    function restaurar() {
+      const atuais = falhasRef.current;
+      falhasRef.current = lerFalhas(chave).map((f) => ({ ...f, // Outra aba pode ter escolhido outro arquivo: nunca juntar o nome de um com os bytes do outro.
+        file: atuais?.find((a) => a.id === f.id && a.arquivo === f.arquivo)?.file }));
+      setReenviando(reenviosEmCurso.get(chave) ?? null);
+      setFailedMsgs(falhasRef.current);
+    }
+    function emOutraAba(e: StorageEvent) {
+      if (e.key === chave) restaurar();
+    }
+    restaurar();
+    window.addEventListener(chave, restaurar);
+    window.addEventListener("storage", emOutraAba);
+    return () => {
+      falhasRef.current = null;
+      window.removeEventListener(chave, restaurar);
+      window.removeEventListener("storage", emOutraAba);
+    };
+  }, [chave]);
+
+  // O envio pode terminar depois de sair da conversa. Grava aqui, mesmo se a tela já desmontou.
+  // Devolve se a gravação persistiu: com a cota cheia, o compositor mantém o texto.
+  const atualizarFalhas = useCallback((alterar: (lista: FalhaEnvio[]) => FalhaEnvio[]): boolean => {
+    const lista = alterar(falhasRef.current ?? lerFalhas(chave));
+    const salvas = gravarFalhas(chave, lista);
+    if (falhasRef.current) {
+      falhasRef.current = lista;
+      setFalhasSalvas(salvas);
+      setFailedMsgs(lista);
+    } else {
+      window.dispatchEvent(new Event(chave));
+    }
+    return salvas;
+  }, [chave]);
   const [unreadCutoff] = useState<string | null>(lastSeenInicial);
   const [buscaAberta, setBuscaAberta] = useState(false);
   const [buscaTexto, setBuscaTexto] = useState("");
@@ -270,6 +316,14 @@ export function Timeline({
   const router = useRouter();
   const rotas = useRotas();
   const tempoReal = useTempoReal();
+
+  // Na área de atendimento a rota confere esta identidade contra a sessão: uma aba
+  // velha, de outra conta, não envia como a conta nova (a troca recarrega a aba —
+  // ver GroupWorkspace; isto é a rede de segurança no servidor).
+  const contaEsperada = useMemo(
+    () => (rotas.modo === "atendimento" ? identidadeConta(leitor.eu, leitor.donoLogin, leitor.versao) : undefined),
+    [rotas.modo, leitor.eu, leitor.donoLogin, leitor.versao],
+  );
 
   const filterOptions = useMemo(() => {
     const order = ["audio", "image", "video", "gif", "document", "sticker"] as const;
@@ -362,7 +416,7 @@ export function Timeline({
       });
       const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
       if (!res.ok || !data?.ok) {
-        setAvisoHistorico(data?.error ? String(data.error) : "Não deu pra pedir o histórico agora.");
+        setAvisoHistorico(res.status === 502 ? "O WhatsApp está desconectado." : data?.error || "Não deu pra pedir o histórico agora.");
         return;
       }
       setAvisoHistorico(
@@ -441,6 +495,7 @@ export function Timeline({
   // zera as não lidas na fila na hora — sem refresh global (que trazia a fila inteira de volta).
   // Falha/sessão expirada não confirma nada: fica o último estado, sem sucesso falso.
   useEffect(() => {
+    if (aguardando) return;
     let vivo = true;
     registrarVisto(slug, rotas)
       .then((confs) => {
@@ -452,15 +507,17 @@ export function Timeline({
     };
     // caixaCtx é contexto estável da Caixa; a chave da confirmação é o slug capturado.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, rotas]);
+  }, [slug, rotas, aguardando]);
 
-  // Mapa de id → nome (de quem já mandou mensagem) e os ids que são "você".
-  // Também amarra o LID do quotedSender ao autor da msg citada — sem isso a
-  // barra de citação mostra o número do LID em vez de "você"/nome do contato.
-  const contacts = useMemo(
-    () => contactsFromMessages(messages, teamIds),
-    [messages, teamIds],
-  );
+  const contacts = useMemo(() => {
+    const mapa = contactsFromMessages(messages, teamIds);
+    // Uma menção ao número da loja não identifica uma pessoa da equipe.
+    if (leitor.eu !== "@dono") {
+      for (const id of mapa.mine) mapa.names.set(id, "Loja");
+      mapa.mine.clear();
+    }
+    return mapa;
+  }, [messages, teamIds, leitor.eu]);
 
   // Entregas da IA nesta conversa (só no painel do dono): numeram os balões e avisam o que não saiu.
   const [eventos, setEventos] = useState<EventoEntrega[]>([]);
@@ -545,7 +602,7 @@ export function Timeline({
       if (ctrl.signal.aborted || body === lastBodyRef.current) return;
       const { messages: tail, ultimoAtendimento: atendimento } = JSON.parse(body) as {
         messages: MessageView[];
-        ultimoAtendimento: UltimoAtendimento | null;
+        ultimoAtendimento: AtendimentoComAutor | null;
       };
       if (!Array.isArray(tail)) return;
       lastBodyRef.current = body;
@@ -744,6 +801,10 @@ export function Timeline({
   );
 
   const entregas = useMemo(() => ligarEntregas(messages, eventos, agora), [messages, eventos, agora]);
+  const autores = useMemo(
+    () => new Map(messages.map((m) => [m.id, autoria(m, donoLogin, Boolean(entregas.baloes[m.id]), leitor)])),
+    [messages, donoLogin, entregas.baloes, leitor],
+  );
 
   const eventosVisiveis = useMemo(() => filtrarEventos(eventosAuditoria), [eventosAuditoria]);
   const frasePresenca = useMemo(() => frasePresencaEquipe(outrosAgentes), [outrosAgentes]);
@@ -751,7 +812,7 @@ export function Timeline({
   // Mensagens, avisos da fila, notas privadas e histórico de atribuição em ordem cronológica.
   const itens = useMemo(() => {
     type Item =
-      | { tipo: "msg"; m: MessageView }
+      | { tipo: "msg"; m: MensagemComCitacao }
       | { tipo: "aviso"; a: AvisoEntrega }
       | { tipo: "nota"; n: NotaInterna }
       | { tipo: "evento"; e: EventoAuditoriaView };
@@ -852,38 +913,67 @@ export function Timeline({
     setMessages((cur) => cur.map((m) => (m.id === id ? { ...m, text: "", mediaPath: null, deleted: true } : m)));
   }, []);
 
-  const retryFailed = useCallback(
-    async (item: { id: string; text: string; quotedId?: string; mentions?: string[] }) => {
-      const pedido = rotas.enviarTexto(slug, groupJidAtual, item.text, {
-        mentions: item.mentions,
-        quotedId: item.quotedId,
-      });
-      if (!pedido) return;
-      setFailedMsgs((cur) => cur.map((f) => (f.id === item.id ? { ...f, retrying: true } : f)));
+  async function retryFailed(item: FalhaEnvio) {
+    if (aguardando || reenviosEmCurso.has(chave) || (item.arquivo && !item.file)) return;
+    // Trava ENTRE abas (Web Locks): dentro dela releio a fila — a outra aba pode já ter
+    // enviado ou descartado esta falha. A trava segura até a gravação local terminar,
+    // então a segunda aba relê a fila já sem o item. Sem Web Locks, vale a trava local
+    // de sempre; a chave de idempotência no servidor cobre a janela restante.
+    const executar = async () => {
+      if (!lerFalhas(chave).some((f) => f.id === item.id)) return; // outra aba resolveu
+      reenviosEmCurso.set(chave, item.id);
+      setReenviando(item.id);
+      let erro = "";
       try {
-        const res = checarSessao(
-          await fetch(pedido.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(pedido.body),
-          }),
-          rotas,
-        );
-        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
-        setFailedMsgs((cur) => cur.filter((f) => f.id !== item.id));
+        if (item.file) {
+          const alvo = rotas.enviarMidia(slug, groupJidAtual);
+          if (!alvo) throw new Error("O destino desta mensagem ainda não está disponível.");
+          await enviarArquivo(rotas, alvo, item.file, item.text, item.quotedId, {
+            idempotencia: item.id,
+            contaEsperada,
+          });
+        } else {
+          const pedido = rotas.enviarTexto(slug, groupJidAtual, item.text, {
+            mentions: item.mentions,
+            quotedId: item.quotedId,
+          });
+          if (!pedido) throw new Error("O destino desta mensagem ainda não está disponível.");
+          const res = checarSessao(
+            await fetch(pedido.url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...pedido.body,
+                idempotencia: item.id,
+                ...(contaEsperada ? { contaEsperada } : {}),
+              }),
+            }),
+            rotas,
+          );
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+          if (!res.ok || !data.ok) throw new Error(data.error ?? erroDeEnvio(null));
+        }
         setTimeout(aoEnviar, 1000);
       } catch (e) {
-        const err = e instanceof Error ? e.message : "erro";
-        setFailedMsgs((cur) => cur.map((f) => (f.id === item.id ? { ...f, retrying: false, error: err } : f)));
+        erro = erroDeEnvio(e);
+      } finally {
+        reenviosEmCurso.delete(chave);
+        setReenviando(null);
+        atualizarFalhas((lista) => erro
+          ? lista.map((f) => f.id === item.id ? { ...f, error: erro } : f)
+          : lista.filter((f) => f.id !== item.id));
       }
-    },
-    [rotas, slug, groupJidAtual, aoEnviar],
-  );
+    };
+    if (typeof navigator !== "undefined" && navigator.locks?.request) {
+      await navigator.locks.request(`wac-reenvio:${chave}`, executar);
+    } else {
+      await executar();
+    }
+  }
 
   return (
     <>
-      <header {...eventosMenu(cabecalho.abrirMenu)} className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:min-h-[52px] max-[860px]:gap-1.5 max-[860px]:px-3 max-[420px]:px-2">
+      <header {...(!aguardando && eventosMenu(cabecalho.abrirMenu))} className="flex min-h-16 shrink-0 items-center gap-3 border-b border-line bg-surface px-5 max-[860px]:min-h-[52px] max-[860px]:gap-1.5 max-[860px]:px-3 max-[420px]:px-2">
         <IconButton
           title="Voltar para a fila"
           aria-label="Voltar para a fila"
@@ -928,7 +1018,7 @@ export function Timeline({
         </div>
         <IconButton
           size="sm"
-          title="Buscar nesta conversa (⌘F)"
+          title="Buscar nesta conversa (Ctrl+F ou ⌘F)"
           aria-label="Buscar nesta conversa"
           aria-pressed={buscaAberta}
           active={buscaAberta}
@@ -949,10 +1039,10 @@ export function Timeline({
             <Icone nome="filter" />
           </IconButton>
         )}
-        {cabecalho.acoes}
+        {!aguardando && cabecalho.acoes}
       </header>
 
-      {gestao}
+      {!aguardando && gestao}
 
       {buscaAberta && (
         <div className="shrink-0 border-b border-line bg-surface px-5 py-2.5 max-[860px]:px-3">
@@ -984,7 +1074,9 @@ export function Timeline({
                         className="flex w-full items-baseline justify-between gap-2 px-3 py-2 text-left text-[12.5px] hover:bg-elevated"
                       >
                         <span className="min-w-0 flex-1 truncate text-fg">
-                          <strong className="font-medium">{cabecalho.tipo === "dm" && !r.fromMe ? groupName : r.senderName}: </strong>
+                          <strong className="font-medium">
+                            {autores.get(r.id)?.quem ?? autoria(r, donoLogin, false, leitor)?.quem ?? (cabecalho.tipo === "dm" ? groupName : r.senderName)}:{" "}
+                          </strong>
                           {r.trecho}
                         </span>
                         <span className="shrink-0 font-mono text-[11px] text-fg-faint">
@@ -1123,7 +1215,9 @@ export function Timeline({
                           slug={slug}
                           m={m}
                           contacts={contacts}
-                          autoria={autoria(m, donoLogin, Boolean(entregas.baloes[m.id]))}
+                          autoria={autores.get(m.id) ?? null}
+                          autorCitado={m.quotedId ? autores.get(m.quotedId)?.quem ??
+                            (m.autorCitado && autoria(m.autorCitado, donoLogin, false, leitor)?.quem) : undefined}
                           entrega={blocos.rotulos[m.id]}
                           continua={!novoDia && blocos.continua.has(m.id)}
                           direta={cabecalho.tipo === "dm"}
@@ -1131,7 +1225,7 @@ export function Timeline({
                           onReply={(msg) =>
                             setReplyTo({
                               id: msg.id,
-                              senderName: msg.fromMe ? "Você" : msg.senderName,
+                              senderName: autores.get(msg.id)?.quem ?? msg.senderName,
                               text: msg.text || `[${msg.type}]`,
                             })
                           }
@@ -1151,28 +1245,49 @@ export function Timeline({
                 key={f.id}
                 className="mt-3 flex max-w-[76%] flex-col items-end self-end rounded-[12px] border border-danger/40 bg-danger-bg px-3.5 py-2.5 text-[13.5px] text-fg"
               >
-                <span className="whitespace-pre-wrap break-words">{f.text}</span>
-                <div className="mt-2 flex items-center gap-2 text-[12px]">
-                  <span className="text-danger">Falhou: {f.error}</span>
+                {f.arquivo && <span className="max-w-full break-words font-medium">{f.arquivo}</span>}
+                {f.text && <span className="max-w-full whitespace-pre-wrap break-words">{f.text}</span>}
+                {f.arquivo && !f.file && (
+                  <label className="mt-2 max-w-full cursor-pointer rounded text-[12px] text-accent underline underline-offset-2 focus-within:ring-2">
+                    Anexe o arquivo de novo para enviar.
+                    <input
+                      type="file"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) atualizarFalhas((lista) => lista.map((x) => x.id === f.id ? { ...x, file, arquivo: file.name || "Arquivo" } : x));
+                      }}
+                    />
+                  </label>
+                )}
+                <div className="mt-2 flex flex-wrap items-center justify-end gap-2 text-[12px]">
+                  <span className="text-danger">{f.error}</span>
                   <Button
                     type="button"
                     size="sm"
                     variant="subtle"
-                    loading={f.retrying}
+                    loading={reenviando === f.id}
+                    disabled={Boolean(aguardando || reenviando || (f.arquivo && !f.file))}
                     onClick={() => void retryFailed(f)}
                   >
                     Tentar novamente
                   </Button>
                   <button
                     type="button"
-                    onClick={() => setFailedMsgs((cur) => cur.filter((x) => x.id !== f.id))}
-                    className="text-fg-faint hover:text-fg"
+                    disabled={reenviando === f.id}
+                    onClick={() => atualizarFalhas((lista) => lista.filter((x) => x.id !== f.id))}
+                    className="text-fg-faint hover:text-fg max-[860px]:min-h-10"
                   >
                     Descartar
                   </button>
                 </div>
               </div>
             ))}
+            {!falhasSalvas && (
+              <p role="status" className="mt-2 self-end text-[12px] text-danger">
+                Não foi possível salvar as alterações neste aparelho. Confira a conversa antes de sair.
+              </p>
+            )}
           </div>
         </div>
 
@@ -1197,8 +1312,14 @@ export function Timeline({
         </div>
       )}
 
-      <Composer
+      {aguardando ? (
+        <p role="status" className="px-4 py-3 text-center text-[13px] text-fg-dim">
+          Você poderá atender assim que a primeira mensagem aparecer.
+        </p>
+      ) : <Composer
         slug={slug}
+        chaveLocal={chaveLocal}
+        contaEsperada={contaEsperada}
         nome={groupName}
         groupJid={groupJidAtual}
         onSent={aoEnviar}
@@ -1217,12 +1338,9 @@ export function Timeline({
         droppedFiles={droppedFiles}
         acoesBarra={acoesComposer}
         linhaInfo={linhaInfo}
-        onSendFailed={(item) =>
-          setFailedMsgs((cur) => [
-            ...cur,
-            { id: `fail-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...item },
-          ])
-        }
+        onSendFailed={(item) => atualizarFalhas((lista) =>
+          incluirFalha(lista, { id: `fail-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...item }),
+        )}
         rascunho={
           suggest
             ? (usar) => (
@@ -1238,11 +1356,12 @@ export function Timeline({
               )
             : undefined
         }
-      />
+      />}
 
       {forwardMsg && (
         <ForwardModal
           msg={forwardMsg}
+          contaEsperada={contaEsperada}
           origemValida={messages.some((m) => m.id === forwardMsg.id && !m.deleted && m.text === forwardMsg.text && m.mediaPath === forwardMsg.mediaPath)}
           onClose={() => setForwardMsg(null)}
           onForwarded={() => {
@@ -1264,11 +1383,13 @@ interface Destino {
 
 function ForwardModal({
   msg,
+  contaEsperada,
   origemValida,
   onClose,
   onForwarded,
 }: {
   msg: MessageView;
+  contaEsperada?: string;
   origemValida: boolean;
   onClose: () => void;
   onForwarded: () => void;
@@ -1325,7 +1446,7 @@ function ForwardModal({
         const arquivo = await res.blob();
         if (!arquivo.size || arquivo.size > 64 * 1024 * 1024) throw new Error("Arquivo vazio ou maior que 64 MB.");
         const file = new File([arquivo], baseName(msg.mediaPath), { type: arquivo.type });
-        await enviarArquivo(rotas, alvo, file, texto);
+        await enviarArquivo(rotas, alvo, file, texto, undefined, contaEsperada ? { contaEsperada } : undefined);
       } else {
         const pedido = texto && rotas.enviarTexto(slug, jid, texto);
         if (!pedido) throw new Error("Destino ou mensagem indisponível.");
@@ -1333,7 +1454,7 @@ function ForwardModal({
           await fetch(pedido.url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(pedido.body),
+            body: JSON.stringify({ ...pedido.body, ...(contaEsperada ? { contaEsperada } : {}) }),
           }), rotas,
         );
         const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };

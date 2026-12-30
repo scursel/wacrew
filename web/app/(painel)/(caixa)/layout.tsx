@@ -1,3 +1,4 @@
+import { AvisoDesconectado } from "@/app/components/AtendimentoSidebar";
 import { Caixa } from "@/app/components/caixa/Caixa";
 import { filaDoDono, quemOlhaACaixa } from "@/lib/caixa-dados";
 
@@ -6,5 +7,9 @@ export const dynamic = "force-dynamic";
 /** A fila da Caixa fica no layout: /inbox e /g/[slug] dividem a mesma coluna. */
 export default async function CaixaLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const { eu } = await quemOlhaACaixa();
-  return <Caixa dados={await filaDoDono(eu)}>{children}</Caixa>;
+  return (
+    <Caixa dados={await filaDoDono(eu)} aviso={<AvisoDesconectado />}>
+      {children}
+    </Caixa>
+  );
 }

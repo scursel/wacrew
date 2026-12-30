@@ -15,6 +15,7 @@ export async function enviarArquivo(
   file: File,
   caption: string,
   quotedId?: string,
+  extras?: { idempotencia?: string; contaEsperada?: string },
 ) {
   const form = new FormData();
   for (const [k, v] of Object.entries(alvo.campos)) form.set(k, v);
@@ -22,6 +23,8 @@ export async function enviarArquivo(
   form.set("file", file);
   if (caption.trim()) form.set("caption", caption.trim());
   if (quotedId) form.set("quotedId", quotedId);
+  if (extras?.idempotencia) form.set("idempotencia", extras.idempotencia);
+  if (extras?.contaEsperada) form.set("contaEsperada", extras.contaEsperada);
   const res = checarSessao(await fetch(alvo.url, { method: "POST", body: form }), rotas);
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
   if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");

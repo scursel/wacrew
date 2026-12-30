@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { slugValido } from "@/lib/api-v1";
+import { atendimentoComAutor, janelaComCitacoes } from "@/lib/autores-conversa";
 import { readGroupMessages } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDm } from "@/lib/dm-conversa";
 import { janelaDaConversa } from "@/lib/equipe/conversa";
-import { ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,9 +38,9 @@ export async function GET(req: Request) {
   const limit = Number.isFinite(rawLimit) && rawLimit > 0
     ? Math.min(rawLimit, MAX_LIMIT)
     : DEFAULT_LIMIT;
-  const mensagens = janelaDaConversa(irmaos, { limit, before });
+  const mensagens = janelaComCitacoes(irmaos, { limit, before });
   if (!before && url.searchParams.get("ultimoAtendimento") === "1") {
-    const [messages, atendimento] = await Promise.all([mensagens, ultimoAtendimento(irmaos)]);
+    const [messages, atendimento] = await Promise.all([mensagens, atendimentoComAutor(irmaos)]);
     return NextResponse.json({ messages, ultimoAtendimento: atendimento });
   }
   return NextResponse.json(await mensagens);

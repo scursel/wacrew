@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { buscarMensagens } from "@/lib/busca-mensagens";
+import { buscaComAutores } from "@/lib/autores-conversa";
 import { atendenteDoPedido, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 
 export const runtime = "nodejs";
@@ -14,7 +14,7 @@ export async function GET(req: Request) {
     if (slug) exigirChat(a, slug);
     const limit = Number(url.searchParams.get("limit") ?? 30) || 30;
     const offset = Number(url.searchParams.get("offset") ?? 0) || 0;
-    return NextResponse.json(await buscarMensagens({ q, slug, allowedSlugs: a.chats, limit, offset }));
+    return NextResponse.json(await buscaComAutores({ q, slug, allowedSlugs: a.chats, limit, offset }));
   } catch (e) {
     return respostaDeErro(e);
   }

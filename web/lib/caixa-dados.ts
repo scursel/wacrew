@@ -10,6 +10,7 @@ import {
   type EsperaFila,
   type EventoEntrega,
   OK_VALIDO_MS,
+  autoria,
 } from './caixa';
 import { lerContatosCrm } from './contatos-crm';
 import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
@@ -185,6 +186,22 @@ export function paraConversa(
   };
 }
 
+/**
+ * Prévia da última mensagem com a autoria de quem olha. O resumo achata todo
+ * envio da própria conta como "Você" (data.ts não sabe quem lê); com o carimbo
+ * de `lastAuthor`, a autoria é aplicada aqui: "Você" só no envio do próprio
+ * leitor, o nome da conta nos envios dos colegas e "Loja" na conta
+ * compartilhada (celular, web ou envio sem login).
+ */
+function previaPorLeitor(g: GroupSummary, eu: string, ctx: ContextoAtribuicao): string | null {
+  const carimbo = g.lastAuthor;
+  if (!carimbo || !g.lastPreview) return g.lastPreview;
+  const equipe = [{ id: DONO, nome: ctx.nomeDono }, ...[...ctx.nomeDe].map(([id, nome]) => ({ id, nome }))];
+  const autor = autoria(carimbo, process.env.PANEL_USER?.trim() || null, false, { eu, equipe });
+  // O prefixo achatado é sempre "Você" (ver `nomeEPrevia` em data.ts); só ele muda por leitor.
+  return autor ? g.lastPreview.replace(/^Você(?=: |$)/, autor.quem) : g.lastPreview;
+}
+
 export interface IaDaCaixa {
   entregas: EntregaViva[];
   aguardandoOk: AguardandoOk[];
@@ -339,7 +356,7 @@ export async function filaDoDono(eu: string = DONO): Promise<DadosFila> {
       grupos.map((g) => {
         const canonico = canonicoDe(chaveDoGrupo(g));
         const irmaos = [...new Set([canonico, ...(porCanonico.get(canonico) ?? [])])];
-        const conversa = paraConversa(g, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico), irmaos);
+        const conversa = paraConversa({ ...g, lastPreview: previaPorLeitor(g, eu, ctx) }, ctx, canonico, triage, agora, placasDe(chaveDoGrupo(g), g.slug, canonico), irmaos);
         conversa.silenciadaNoPainel = Boolean(triage.muted[conversa.slug]);
         return conversa;
       }),
@@ -400,7 +417,7 @@ export async function filaDaEquipe(
         const canonico = canonicoDe(chaveDoGrupo(g));
         const irmaos = [...new Set([canonico, ...(porCanonico.get(canonico) ?? [])])];
         return paraConversa(
-          g,
+          { ...g, lastPreview: previaPorLeitor(g, eu, ctx) },
           ctx,
           canonico,
           triage,

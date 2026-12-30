@@ -216,6 +216,7 @@ describe('montarClientesAutocenter', () => {
             desde: '2026-11-28T10:00:00.000Z',
             desde_brt: '28/11 07:00',
             ha: '5h',
+            ultimaEm: '2026-11-28T10:00:00.000Z',
             ultima_brt: '28/11 07:00',
             ultima_ha: '5h',
             faixa: 'warm',
@@ -265,6 +266,48 @@ describe('montarClientesAutocenter', () => {
       resolvido: true,
       zonaAutocenter: 'saindo',
     });
+  });
+
+  it('espera de 10 dias reativada há 1 h não fica atrás de espera de 1 h: a parada mede pela última fala', () => {
+    const item = (slug: string, desde: string, ultimaFalaCliente: string, ultimaMsgGrupo = ultimaFalaCliente) => ({
+      grupo: slug,
+      nome: slug,
+      projeto: null,
+      esperando: {
+        motivo: 'cliente_esperando' as const,
+        de: 'Cliente',
+        previa: 'oi',
+        desde,
+        desde_brt: '',
+        ha: '',
+        ultimaEm: ultimaFalaCliente,
+        ultima_brt: '',
+        ultima_ha: '',
+        faixa: 'warm' as const,
+      },
+      ultima: { quando: ultimaMsgGrupo, previa: 'oi' },
+      do_cliente_desde: 1,
+    });
+    const caixa: CaixaEntrada = {
+      ...caixaVazia,
+      itens: [
+        // 10 dias de espera (desde 18/11), mas o cliente voltou a escrever há 1 h;
+        // a última mensagem do grupo (14:30) é de terceiro, não a fala do cliente (14:00).
+        item('reativada', '2026-11-18T15:00:00.000Z', '2026-11-28T14:00:00.000Z', '2026-11-28T14:30:00.000Z'),
+        item('uma-hora', '2026-11-28T14:00:00.000Z', '2026-11-28T14:00:00.000Z'),
+      ],
+    };
+    const out = montar({
+      groups: [
+        grupo('reativada', 'Reativada', '2026-11-28T14:30:00.000Z'),
+        grupo('uma-hora', 'Uma Hora', '2026-11-28T14:00:00.000Z'),
+      ],
+      caixa,
+    });
+    // Sem o instante da última fala no card, a espera de 10 dias vira "parada" e perde para a de 1 h.
+    expect(out.map((c) => c.slug)).toEqual(['reativada', 'uma-hora']);
+    // Vale a fala do cliente (14:00), não a última mensagem do grupo (14:30).
+    expect(out[0]).toMatchObject({ ultimaEsperaEm: '2026-11-28T14:00:00.000Z' });
   });
 
   it('popula ultimaAtividadeMs a partir da última mensagem', () => {

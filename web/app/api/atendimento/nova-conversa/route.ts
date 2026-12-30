@@ -10,6 +10,13 @@ import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equi
 import { contatosDeIdentidade, slugsExistentes } from "@/lib/equipe/identidade";
 import { canonicoGlobal } from "@/lib/equipe/quem";
 import { DATA_DIR, controlUrlDaLinha, linhaResolvida, registroDeLinhas } from "@/lib/paths";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_ENVIO_INCERTO,
+  MSG_ENVIO_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -39,7 +46,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({ number: digits }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
-    if (!checkRes) return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
+    if (!checkRes) return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
     const check = (await checkRes.json().catch(() => ({}))) as { exists?: boolean; jid?: string | null; error?: string };
     if (!checkRes.ok) return NextResponse.json({ error: check.error ?? "falha ao validar número" }, { status: checkRes.status || 502 });
     if (!check.exists || !check.jid) throw new ErroHttp(400, "Este número não está cadastrado no WhatsApp.");
@@ -63,16 +70,36 @@ export async function POST(req: Request) {
     const usarAssinatura = await deveAssinar(a.usuario.login);
     const textFinal = usarAssinatura ? assinar(texto, await nomeDeQuemEnvia(a.usuario.login)) : texto;
 
-    const sendRes = await fetch(`${controle}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jid, text: textFinal, slug, ator: "painel", usuario: a.usuario.login }),
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    if (!sendRes) return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
-    const sendData = (await sendRes.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!sendRes.ok || !sendData.ok) {
-      return NextResponse.json({ error: sendData.error ?? "falha no envio" }, { status: sendRes.status || 502 });
+    let sendRes: Response | null = null;
+    let erroTransporte: unknown;
+    try {
+      sendRes = await fetch(`${controle}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jid, text: textFinal, slug, ator: "painel", usuario: a.usuario.login }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (e) {
+      erroTransporte = e;
+    }
+    if (!sendRes) {
+      return falhaDoControle({
+        status: 0,
+        data: null,
+        erroTransporte,
+        incerta: MSG_ENVIO_INCERTO,
+        semConexao: MSG_ENVIO_SEM_CONEXAO,
+      });
+    }
+    const sendData = await lerJsonControle(sendRes);
+    if (!sendRes.ok || !sendData || sendData.ok !== true) {
+      return falhaDoControle({
+        status: sendRes.status,
+        data: sendData,
+        incerta: MSG_ENVIO_INCERTO,
+        semConexao: MSG_ENVIO_SEM_CONEXAO,
+        extras: extrasAntiFlood,
+      });
     }
     // A atribuição mora no slug canônico (como nas outras rotas da equipe): o slug cru
     // derivado do jid pode ser o lado LID de uma DM partida já conhecida pelo telefone.

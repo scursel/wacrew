@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { readStatus } from './config';
 import { conversasDaRequisicao } from './caixa-dados';
 import { lerCsat } from './csat';
-import { lerConfigDono } from './equipe/departamentos';
+import { lerConfigDono, lerDepartamentos } from './equipe/departamentos';
 import {
   dataPorExtenso,
   type EstadoWhatsApp,
@@ -15,13 +15,15 @@ import {
   sinaisDoDia,
 } from './hoje';
 import { chaveDoGrupo } from './data';
-import { buildInbox } from './inbox';
+import { buildInbox, compararInboxItens } from './inbox';
 import { idDaLinhaPadrao, linhasAtivas } from './linhas';
 import { listarJobs } from './jobs';
 import { proximosAgendamentos } from './agendamento';
 import { buildContacts } from './contacts';
 import { lerContatosCrm } from './contatos-crm';
 import { lerExpedienteWeb } from './expediente-web';
+import { nivelSlaDaEspera } from './aparencia';
+import type { NivelSla } from './sla';
 import { lerOrcamentos } from './orcamentos';
 import { textoPosVenda, vencendoEstaSemana, type ItemPosVenda } from './posvenda';
 import { statusEfetivo } from './orcamento-status';
@@ -52,8 +54,10 @@ export interface LinhaEsperando {
   previa: string;
   waitingMs: number;
   naoLidas: number;
-  /** Mensagem nova do cliente numa espera antiga (verde no card). */
+  /** Mensagem nova do cliente numa espera antiga: só o título avisa; a cor segue a espera. */
   temNova?: boolean;
+  /** Nível do SLA de primeira resposta do departamento (a mesma avaliação da Caixa); ausente, o anel segue a régua de tempo. */
+  slaNivel?: NivelSla | null;
 }
 
 export interface DadosHoje {
@@ -153,7 +157,7 @@ export async function montarHojeAtual(): Promise<DadosHoje> {
   const agoraMs = Date.now();
   // Uma leitura da lista de conversas por requisição: a casca, a caixa e as contas dividem a mesma.
   const grupos = await conversasDaRequisicao();
-const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor, csatLista, configDono] = await Promise.all([
+const [inbox, status, triagem, conversas, transicoes, crm, expediente, jobsColetor, csatLista, configDono, departamentos] = await Promise.all([
     buildInbox({ grupos, priorizarNovas: true }),
     readStatus(),
     readTriage(),
@@ -164,6 +168,7 @@ lerContatosCrm().catch(() => ({})),
     listarJobs(),
     lerCsat().catch(() => []),
     lerConfigDono().catch(() => null),
+    lerDepartamentos().catch(() => []),
   ]);
   const contacts = await buildContacts().catch(() => null);
   const posVenda: PosVendaHoje[] = vencendoEstaSemana(crm, agoraMs, expediente.timezone, contacts ?? undefined).map(
@@ -203,6 +208,14 @@ lerContatosCrm().catch(() => ({})),
   });
   const hoje = resumoDeHoje(conversas, agoraMs);
 
+  // A cor do anel em Hoje segue a mesma avaliação de SLA da Caixa: a meta do departamento
+  // da conversa contra a espera comercial. Sem meta, o anel cai na régua de tempo.
+  const metasSla = new Map<string, number>();
+  for (const d of departamentos) {
+    if (d.metaPrimeiraRespostaMin && d.metaPrimeiraRespostaMin > 0) metasSla.set(d.id, d.metaPrimeiraRespostaMin);
+  }
+  const departamentoDe = new Map(conversas.map((c) => [c.slug, c.departamentoId ?? null]));
+
   return {
     agoraMs,
     data: dataPorExtenso(agoraMs),
@@ -218,8 +231,13 @@ lerContatosCrm().catch(() => ({})),
             ),
           }
         : {}),
-      linhas: inbox.filter((i) => (i.ultimaMsgMs ?? i.waitingMs) <= ESPERA_PARADA_MS).slice(0, LINHAS_POR_CARD).map((i) => {
+      linhas: inbox
+        .filter((i) => (i.ultimaMsgMs ?? i.waitingMs) <= ESPERA_PARADA_MS)
+        .sort((a, b) => compararInboxItens(a, b))
+        .slice(0, LINHAS_POR_CARD)
+        .map((i) => {
         const g = porSlug.get(i.slug);
+        const departamentoId = departamentoDe.get(i.slug);
         return {
           slug: i.slug,
           linha: i.linha,
@@ -232,6 +250,12 @@ lerContatosCrm().catch(() => ({})),
           waitingMs: i.waitingMs,
           naoLidas: i.temNova ? Math.max(1, g?.unread ?? 0) : (g?.unread ?? 0),
           temNova: Boolean(i.temNova),
+          slaNivel: nivelSlaDaEspera(
+            i.waitingSince,
+            departamentoId ? metasSla.get(departamentoId) : undefined,
+            agoraMs,
+            expediente,
+          ),
         };
       }),
     },

@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { iniciais, tipoPeloSlug } from "@/lib/aparencia";
 import type { GroupSummary } from "@/lib/data";
+import { chaveDaConversa } from "@/lib/paleta";
+import { useAtalhoDaPaleta } from "./AtalhoPaleta";
 import { PontoDeConexao, useStatusColetor } from "./ConnectionDot";
 import { MenuConta } from "./MenuConta";
 import { Notificacoes } from "./Notificacoes";
@@ -56,6 +58,7 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
     href: "/escritorio",
     rotulo: "Escritório",
     ativa: (p) => p.startsWith("/escritorio"),
+    mobileOculto: true,
     icone: icone(
       <>
         <rect x="4" y="2" width="16" height="20" rx="2" />
@@ -67,6 +70,7 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
     href: "/agenda",
     rotulo: "Agenda",
     ativa: (p) => p.startsWith("/agenda"),
+    mobileOculto: true,
     icone: icone(
       <>
         <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -78,6 +82,7 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
     href: "/dashboard",
     rotulo: "Painel",
     ativa: (p) => p.startsWith("/dashboard"),
+    mobileOculto: true,
     icone: icone(
       <>
         <path d="M3 3v18h18" />
@@ -88,7 +93,7 @@ const SECOES: Array<{ href: string; rotulo: string; ativa: (p: string) => boolea
 ];
 
 const ITEM_BASE =
-  "relative flex flex-col items-center gap-1 rounded-[10px] text-[11px] font-medium leading-none transition-colors max-[860px]:min-h-10 max-[860px]:justify-center max-[860px]:text-[10px] " +
+  "relative flex flex-col items-center gap-1 rounded-[10px] text-[11px] font-medium leading-none transition-colors max-[860px]:min-h-10 max-[860px]:justify-center " +
   "before:absolute before:left-[-6px] before:top-1/2 before:-mt-3.5 before:h-7 before:w-1 before:origin-center before:rounded-r before:bg-ink " +
   "before:scale-y-0 before:transition-transform before:duration-200 hover:before:scale-y-[.36] motion-reduce:before:transition-none " +
   "max-[860px]:before:hidden";
@@ -100,6 +105,7 @@ const ITEM_BASE =
 export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: string }) {
   const pathname = usePathname();
   const rotas = useRotas();
+  const atalho = useAtalhoDaPaleta();
   const { open, pairing } = useStatusColetor();
   const estadoConexao = open ? "conectado" : pairing ? "pareando" : "desconectado";
   const [menu, setMenu] = useState<null | "trilho" | "barra">(null);
@@ -113,12 +119,14 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
   }, [menu]);
 
   const naoLidas = groups.filter((g) => !g.archived && !g.muted && g.unread > 0).length;
-  const fixados = groups.filter((g) => g.pinned && !g.archived).slice(0, 5);
+  // Chave completa na key e no link: o mesmo slug fixado nas duas linhas abria a conversa errada.
+  const fixados = groups
+    .filter((g) => g.pinned && !g.archived)
+    .slice(0, 5)
+    .map((g) => ({ g, chave: chaveDaConversa(g) }));
 
-  // Na conversa aberta (/g/…) a barra inferior simplifica: 9 alvos espremidos viram 7 —
-  // Escritório e Painel continuam a um toque no menu "Mais", com os badges onde estavam.
-  const naConversa = pathname.startsWith("/g/");
-  const ocultoNaConversa = (href: string) => naConversa && (href === "/escritorio" || href === "/dashboard");
+  // No celular a barra tem 5 alvos; as outras seções e a busca ficam no menu "Mais".
+  const secaoNoMais = SECOES.some((s) => s.mobileOculto && s.ativa(pathname));
 
   return (
     <nav
@@ -144,7 +152,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
             href={s.href}
             aria-current={ativa ? "page" : undefined}
             className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 max-[860px]:w-auto max-[860px]:max-w-[76px] max-[860px]:flex-1 ${
-              s.mobileOculto || ocultoNaConversa(s.href) ? "max-[860px]:hidden " : ""
+              s.mobileOculto ? "max-[860px]:hidden " : ""
             }${
               ativa
                 ? "bg-accent-soft text-fg before:scale-y-100 [&_svg]:text-accent"
@@ -167,13 +175,13 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
           aria-label="Clientes fixados"
           className="relative mt-2 flex flex-col items-center gap-2 pt-3 before:absolute before:left-1/2 before:top-0 before:-ml-3.5 before:h-0.5 before:w-7 before:rounded-full before:bg-line max-[860px]:hidden [@media(max-height:640px)]:hidden"
         >
-          {fixados.map((g) => (
+          {fixados.map(({ g, chave }) => (
             <Link
-              key={g.slug}
-              href={rotas.chat(g.slug)}
+              key={chave}
+              href={rotas.chat(chave)}
               title={g.unread > 0 ? `${g.name}, ${g.unread} ${g.unread === 1 ? "não lida" : "não lidas"}` : g.name}
               aria-label={g.name}
-              aria-current={pathname === rotas.chat(g.slug) ? "page" : undefined}
+              aria-current={pathname === rotas.chat(chave) ? "page" : undefined}
               className="group relative block"
             >
               <Avatar
@@ -198,8 +206,8 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
       <button
         type="button"
         onClick={() => window.dispatchEvent(new Event("cmdk:open"))}
-        aria-label="Buscar ou ir para, atalho Command K"
-        className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:w-auto max-[860px]:max-w-[76px] max-[860px]:flex-1`}
+        aria-label={`Buscar ou ir para, atalho ${atalho}`}
+        className={`${ITEM_BASE} w-[60px] pb-1.5 pt-2 text-fg-faint hover:bg-elevated hover:text-fg max-[860px]:hidden`}
       >
         {icone(
           <>
@@ -207,7 +215,7 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
             <path d="m21 21-4.3-4.3" />
           </>,
         )}
-        <span className="max-w-full truncate max-[860px]:hidden">Buscar</span>
+        <span className="max-w-full truncate">Buscar</span>
       </button>
 
       <Notificacoes groups={groups} />
@@ -239,7 +247,9 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
           aria-expanded={menu === "barra"}
           onClick={() => setMenu((m) => (m === "barra" ? null : "barra"))}
           aria-label={`Mais, coletor ${estadoConexao}`}
-          className={`${ITEM_BASE} w-full pb-1.5 pt-2 text-fg-faint hover:bg-elevated hover:text-fg`}
+          className={`${ITEM_BASE} w-full pb-1.5 pt-2 ${
+            secaoNoMais ? "bg-accent-soft text-fg [&_svg]:text-accent" : "text-fg-faint hover:bg-elevated hover:text-fg"
+          }`}
         >
           {icone(
             <>

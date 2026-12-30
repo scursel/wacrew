@@ -665,6 +665,34 @@ describe('dividirPrevia', () => {
 });
 
 describe('autoria', () => {
+  const equipe = [
+    { id: '@dono', nome: 'Marcos' },
+    { id: 'ana', nome: 'Ana Luísa' },
+    { id: 'bia', nome: 'Beatriz' },
+    { id: 'gerente', nome: 'Carlos' },
+  ];
+  const painel = (usuario?: string) => ({ fromMe: true, ator: 'painel', usuario });
+  it('o dono vê Você nas próprias mensagens e o nome de exibição da equipe', () => {
+    const dono = { eu: '@dono', equipe };
+    expect(autoria(painel('operador'), 'operador', false, dono)?.quem).toBe('Você');
+    expect(autoria(painel('ana'), 'operador', false, dono)?.quem).toBe('Ana Luísa');
+    expect(autoria(painel('gerente'), 'operador', false, dono)?.quem).toBe('Carlos');
+  });
+  it.each(['ana', 'gerente'])('atendente ou administrador (%s) só vê Você no próprio envio pelo painel', (eu) => {
+    const leitor = { eu, equipe };
+    const ver = (m: Parameters<typeof autoria>[0]) => autoria(m, 'operador', false, leitor);
+    expect(ver(painel(eu))).toEqual({ id: 'painel', quem: 'Você', via: 'pelo painel' });
+    expect(ver(painel('operador'))?.quem).toBe('Marcos');
+    expect(ver(painel('bia'))?.quem).toBe('Beatriz');
+    expect(ver(painel('conta-antiga'))?.quem).toBe('conta-antiga');
+    expect(ver(painel())?.quem).toBe('Loja');
+    expect(ver({ fromMe: true, origem: 'celular' })).toEqual({ id: 'celular', quem: 'Loja', via: 'pelo celular' });
+    expect(ver({ fromMe: true, origem: 'web' })).toEqual({ id: 'web', quem: 'Loja', via: 'pelo WhatsApp Web' });
+    expect(ver({ fromMe: true })?.quem).toBe('Loja');
+    expect(ver({ fromMe: true, origem: 'coletor' })?.quem).toBe('Loja');
+    expect(ver({ fromMe: true, origem: 'ia_meta' })?.quem).toBe('IA da Meta');
+    expect(autoria({ fromMe: true, origem: 'coletor' }, 'operador', true, leitor)?.quem).toBe('IA');
+  });
   it('recebida não tem autoria própria', () => {
     expect(autoria({ fromMe: false }, 'dono')).toBeNull();
   });
@@ -709,6 +737,13 @@ describe('continuaSequencia', () => {
   });
   it('chamada nunca agrupa', () => {
     expect(continuaSequencia(m('a', '2026-10-07T12:00:00Z', { type: 'call' }), m('a', '2026-10-07T12:01:00Z'), null)).toBe(false);
+  });
+  it('contas diferentes nunca se juntam em um bloco, mesmo com nome de exibição igual', () => {
+    const a = m('eu', '2026-10-07T12:00:00Z', { fromMe: true, ator: 'painel', usuario: 'ana' });
+    const b = { ...a, timestamp: '2026-10-07T12:01:00Z' };
+    expect(continuaSequencia(a, b, 'dono')).toBe(true);
+    expect(continuaSequencia(a, { ...b, usuario: 'ana2' }, 'dono')).toBe(false);
+    expect(continuaSequencia(a, { ...b, usuario: 'dono' }, 'dono')).toBe(false);
   });
 });
 

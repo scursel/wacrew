@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { CollectorStatus } from "@/lib/config";
 import { motivoDegradado } from "@/lib/status-saude";
@@ -7,22 +8,52 @@ import { checarSessao, useRotas } from "./RotasPainel";
 
 type Status = Partial<CollectorStatus>;
 
+/** Uma linha com conversa liberada e o estado da conexão dela (rota de status da equipe). */
+export interface LinhaConexao {
+  id: string;
+  rotulo: string;
+  connection: CollectorStatus["connection"];
+}
+
+type RespostaStatus = Status & {
+  /** Equipe, sem conversa aberta: uma entrada por linha com conversa liberada. */
+  linhas?: LinhaConexao[];
+  /** Equipe, com `?slug=`: id e rótulo da linha da conversa consultada. */
+  linha?: string;
+  rotulo?: string;
+};
+
 export interface EstadoColetor {
   /** Já veio a primeira resposta (ou falha) — antes disso nada é afirmado. */
   carregado: boolean;
   open: boolean;
   pairing: boolean;
   degradado?: string | null;
+  /** Linha da conversa aberta na área da equipe (null no painel do dono e na lista). */
+  linhaAberta: { id: string; rotulo: string } | null;
+  /** Estado de cada linha com conversa liberada (equipe, sem conversa aberta; null no dono). */
+  linhas: LinhaConexao[] | null;
 }
 
 /** Polling leve do status do coletor: 15 s quando open, 5 s nos demais; pausa com a aba oculta. */
 export function useStatusColetor(): EstadoColetor {
   const rotas = useRotas();
+  const pathname = usePathname();
   const [status, setStatus] = useState<Status | null>(null);
+  const [linhas, setLinhas] = useState<LinhaConexao[] | null>(null);
+  const [linhaAberta, setLinhaAberta] = useState<{ id: string; rotulo: string } | null>(null);
   const [reachable, setReachable] = useState(true);
   const [carregado, setCarregado] = useState(false);
   const statusRef = useRef<Status | null>(null);
   statusRef.current = status;
+
+  // Na área da equipe a conversa aberta define a linha consultada: a rota
+  // resolve a linha DA CHAVE no servidor e exige o chat na lista do atendente.
+  const prefixoChat = rotas.chat("");
+  const slug =
+    rotas.modo === "atendimento" && pathname.startsWith(prefixoChat)
+      ? decodeURIComponent(pathname.slice(prefixoChat.length))
+      : null;
 
   useEffect(() => {
     let alive = true;
@@ -31,18 +62,33 @@ export function useStatusColetor(): EstadoColetor {
 
     const tick = async () => {
       try {
-        const res = checarSessao(await fetch(rotas.status, { cache: "no-store" }), rotas);
+        const url = slug ? `${rotas.status}?slug=${encodeURIComponent(slug)}` : rotas.status;
+        const res = checarSessao(await fetch(url, { cache: "no-store" }), rotas);
         if (!res.ok) {
           falhas += 1;
           if (alive && falhas >= 2) setReachable(false);
           return;
         }
-        const data = (await res.json()) as Status;
+        const data = (await res.json()) as RespostaStatus;
         falhas = 0;
         if (alive) {
-          setStatus(data);
+          let proximo: Status;
+          if (Array.isArray(data.linhas)) {
+            // Lista da equipe: o ponto resume a pior linha (todas open = open).
+            setLinhas(data.linhas);
+            setLinhaAberta(null);
+            const pior = data.linhas.find((l) => l.connection !== "open");
+            proximo = { connection: pior ? pior.connection : "open" };
+          } else {
+            setLinhas(null);
+            setLinhaAberta(
+              rotas.modo === "atendimento" && data.linha ? { id: data.linha, rotulo: data.rotulo ?? data.linha } : null,
+            );
+            proximo = data;
+          }
+          setStatus(proximo);
           setReachable(true);
-          statusRef.current = data;
+          statusRef.current = proximo;
         }
       } catch {
         falhas += 1;
@@ -84,12 +130,12 @@ export function useStatusColetor(): EstadoColetor {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", aoVisibilidade);
     };
-  }, [rotas]);
+  }, [rotas, slug]);
 
   const open = reachable && status?.connection === "open";
   const pairing = Boolean(reachable && (status?.qr || status?.connection === "connecting"));
   const degradado = open ? motivoDegradado(status as CollectorStatus) : null;
-  return { carregado, open, pairing, degradado };
+  return { carregado, open, pairing, degradado, linhaAberta, linhas };
 }
 
 /** Bolinha a partir de um estado já lido (quem mostra mais coisa reaproveita o mesmo polling). */

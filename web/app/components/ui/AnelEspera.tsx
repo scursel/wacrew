@@ -16,14 +16,14 @@ export function AnelEspera({
   className?: string;
   /** Nível do SLA do departamento, quando há meta: a cor segue a meta, não o tempo corrido. */
   nivel?: "ok" | "alerta80" | "estourada" | null;
-  /** Mensagem nova do cliente numa espera antiga: fica verde e o título avisa. */
+  /** Mensagem nova do cliente numa espera antiga: só o título avisa; a cor segue a espera. */
   nova?: boolean;
 }) {
   const fracao = fracaoAnel(ms);
   const partes = formatarEspera(ms);
   const extenso = partes.map((p) => `${p.valor}${p.unidade}`).join(" ");
   const prefixo = nova ? "mensagem nova · " : "";
-  const cor = COR[nivelCorAnelEspera({ ms, nivel, nova })];
+  const cor = COR[nivelCorAnelEspera({ ms, nivel })];
   return (
     <span
       title={

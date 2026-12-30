@@ -1,18 +1,20 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
+import { atendimentoComAutor, janelaComCitacoes, leitorDaConversa } from "@/lib/autores-conversa";
 import { atribuicaoDaConversaAberta, resumoDoAtendente } from "@/lib/caixa-dados";
 import { contatosDaConversa } from "@/lib/contacts";
+import { chaveDeConversaValida, conversaVazia } from "@/lib/conversa-vazia";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
 import { irmaosLiberados } from "@/lib/equipe/acesso";
-import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
+import { totalDaConversa } from "@/lib/equipe/conversa";
 import { paginaDoAtendente } from "@/lib/equipe/pagina";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { registroDeLinhas } from "@/lib/paths";
 import { readTriage } from "@/lib/triage";
-import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
+import { estaResolvida } from "@/lib/ultimo-atendimento";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +26,7 @@ export const dynamic = "force-dynamic";
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const p = await paginaDoAtendente();
-  if (!p || !p.a.chats.has(slug)) return { title: "Conversa" };
+  if (!p || !p.a.chats.has(slug) || !chaveDeConversaValida(slug)) return { title: "Conversa" };
   const canonico = p.canonicoDe(slug);
   const item = (await resumoDoAtendente(canonico, p.a.usuario.login)) ?? (await resumoDoAtendente(slug, p.a.usuario.login));
   return { title: item?.name ?? "Conversa" };
@@ -35,7 +37,7 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
   const { slug } = await params;
   const p = await paginaDoAtendente();
   // Acesso validado ANTES de ler qualquer dado da conversa (etapa 2/O5): sem o chat liberado, nem o nome sai.
-  if (!p || !p.a.chats.has(slug)) notFound();
+  if (!p || !p.a.chats.has(slug) || !chaveDeConversaValida(slug)) notFound();
   const irmaos = await irmaosLiberados(p.a, slug);
   const canonico = p.canonicoDe(slug);
   const [listas, triage, itemRes] = await Promise.all([
@@ -45,10 +47,14 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
   ]);
   const item = itemRes ?? (await resumoDoAtendente(slug, p.a.usuario.login));
   const registros = fundirMensagens(listas);
+  // A existência decide pelo histórico VÁLIDO fundido, não pelo resumo: JSONL vazio
+  // ou só inválido não pode liberar gestão nem envio (fica aguardando o histórico).
+  const vazia = !registros.length ? await conversaVazia(canonico) : undefined;
+  if (vazia === null) notFound();
   const registro = registroDeLinhas();
   const contatos = await contatosDaConversa(linhaDeChave(canonico, registro), registros);
   const [messages, total, atribuicao] = await Promise.all([
-    janelaDaConversa(irmaos, { limit: 150, contatos }),
+    janelaComCitacoes(irmaos, { limit: 150, contatos }),
     totalDaConversa(irmaos),
     atribuicaoDaConversaAberta(canonico, p.a.usuario.login),
   ]);
@@ -57,15 +63,16 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
   const linhaInfo = linhasAtivas(registro).length > 1 && linhaRec
     ? { id: linhaRec.id, rotulo: linhaRec.rotulo, cor: linhaRec.cor, ultimos4: linhaRec.ultimos4 }
     : null;
-  const groupName = item?.name ?? fallback;
+  const groupName = item?.name ?? vazia?.nome ?? fallback;
   const painel = await dadosDoPainel(
     { slug, nome: groupName, avatarPath: item?.avatarPath ?? null, registros },
     null,
     { contatos },
   );
-  const [atendimento, resolvida] = await Promise.all([
-    ultimoAtendimento(irmaos, undefined, registros, contatos),
+  const [atendimento, resolvida, leitor] = await Promise.all([
+    atendimentoComAutor(irmaos, triage.resolved, registros, contatos),
     estaResolvida(irmaos, undefined, registros, contatos),
+    leitorDaConversa(atribuicao, registros),
   ]);
   return (
     <GroupWorkspace
@@ -77,6 +84,8 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
       total={total}
       painel={painel}
       agora={Date.now()}
+      leitor={leitor}
+      aguardandoHistorico={vazia?.aguardando && !messages.length}
       atribuicao={atribuicao}
       resolvida={resolvida}
       copilotoLiberado={Boolean(p.a.usuario.copilotoLiberado)}

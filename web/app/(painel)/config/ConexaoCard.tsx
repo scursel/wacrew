@@ -45,7 +45,7 @@ function explicacao(conn: Conn, status: CollectorStatus | null): ReactNode {
     case "unknown":
       return "Ainda não sabemos o estado da conexão. Tente Reconectar agora.";
     case "offline":
-      return "O WhatsApp não está respondendo no servidor agora. Tente Reconectar agora; se continuar, reinicie o serviço do painel.";
+      return "O serviço que recebe e envia as mensagens do WhatsApp está parado. Para voltar a funcionar, ele precisa ser reiniciado no servidor.";
     default:
       return null;
   }

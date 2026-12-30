@@ -92,9 +92,15 @@ describe('POST /api/send', () => {
     expect(r1.status).toBe(429);
     expect(await r1.json()).toEqual({ error: 'anti-flood', anti_flood: { espera: 3 } });
 
-    fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }));
     const r2 = await ENVIAR(post('/api/send', { jid: '1@g.us', text: 'oi' }));
     expect(r2.status).toBe(502);
+    expect((await r2.json()).error).toContain('não saiu');
+
+    // Caiu no meio: pode ter saído, então não afirma que não saiu.
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }));
+    const r3 = await ENVIAR(post('/api/send', { jid: '1@g.us', text: 'oi' }));
+    expect((await r3.json()).error).toContain('Confira a conversa');
   });
 
   it('sanitiza campos ausentes e nunca envia undefined', async () => {

@@ -645,24 +645,30 @@ export interface Autoria {
  * painel (o operador, quando o login é o dele, ou alguém da equipe); a origem
  * diz se saiu do celular, do WhatsApp Web ou da IA da Meta. O que o coletor
  * mandou só é da IA quando a mensagem está ligada a uma entrega da fila
- * (`daEntrega`): sem isso pode ser envio antigo do painel ou da API, e fica
- * neutro, como "Você".
+ * (`daEntrega`). Sem login, a conta compartilhada é "Loja" para a equipe,
+ * inclusive para administradores que abriram a área do dono.
  */
 export function autoria(
   m: { fromMe?: boolean; origem?: string; ator?: string; usuario?: string },
   donoLogin: string | null,
   daEntrega = false,
+  leitor?: Pick<DadosFila, 'eu' | 'equipe'>,
 ): Autoria | null {
   if (!m.fromMe) return null;
+  const eu = leitor?.eu ?? '@dono';
+  const quem = eu === '@dono' ? 'Você' : 'Loja';
   if (m.ator === 'painel') {
-    const dono = !m.usuario || (donoLogin !== null && m.usuario === donoLogin);
-    return dono ? { id: 'painel', quem: 'Você', via: 'pelo painel' } : { id: 'equipe', quem: m.usuario as string, via: 'pelo painel' };
+    if (!m.usuario) return { id: 'painel', quem, via: 'pelo painel' };
+    const id = m.usuario === donoLogin ? '@dono' : m.usuario;
+    if (id === eu) return { id: 'painel', quem: 'Você', via: 'pelo painel' };
+    const nome = leitor?.equipe?.find((u) => u.id === id)?.nome.trim() || m.usuario;
+    return { id: 'equipe', quem: nome, via: 'pelo painel' };
   }
-  if (m.origem === 'celular') return { id: 'celular', quem: 'Você', via: 'pelo celular' };
-  if (m.origem === 'web') return { id: 'web', quem: 'Você', via: 'pelo WhatsApp Web' };
+  if (m.origem === 'celular') return { id: 'celular', quem, via: 'pelo celular' };
+  if (m.origem === 'web') return { id: 'web', quem, via: 'pelo WhatsApp Web' };
   if (m.origem === 'ia_meta') return { id: 'meta', quem: 'IA da Meta', via: 'em nome da conta' };
   if (m.origem === 'coletor' && daEntrega) return { id: 'ia', quem: 'IA', via: 'pelo agente' };
-  return { id: 'voce', quem: 'Você', via: null };
+  return { id: 'voce', quem, via: null };
 }
 
 const SEQUENCIA_MS = 5 * 60_000;
@@ -671,7 +677,8 @@ type Encadeavel = { sender: string; timestamp: string; type: string; fromMe?: bo
 
 function chaveAutor(m: Encadeavel, donoLogin: string | null): string {
   const a = autoria(m, donoLogin);
-  return a ? `eu:${a.id}:${a.quem}` : `de:${m.sender}`;
+  // Duas contas podem ter o mesmo nome de exibição.
+  return a ? `eu:${a.id}:${m.ator === 'painel' ? m.usuario ?? '' : ''}` : `de:${m.sender}`;
 }
 
 /** A mensagem `b` continua o bloco de `a` (mesmo autor, mesmo dia, menos de 5 min)? */

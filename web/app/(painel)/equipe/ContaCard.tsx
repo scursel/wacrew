@@ -134,7 +134,7 @@ export function ContaCard({
       </div>
 
       <div className="mt-3 flex flex-col gap-2.5 rounded-control border border-line bg-surface-2 p-3 text-[12.5px]">
-        <label className={`flex items-center justify-between gap-3 ${temDepartamento ? "cursor-pointer text-fg" : "cursor-not-allowed text-fg-faint"}`}>
+        <label className={`flex min-h-6 max-[860px]:min-h-10 items-center justify-between gap-3 ${temDepartamento ? "cursor-pointer text-fg" : "cursor-not-allowed text-fg-faint"}`}>
           <span>
             Assinar mensagens (*{rotuloAssinatura}:*)
             {!temDepartamento && (
@@ -186,7 +186,7 @@ export function ContaCard({
             Salvar assinatura
           </Button>
         </form>
-        <label className="flex cursor-pointer items-center justify-between gap-3 text-fg">
+        <label className="flex min-h-6 max-[860px]:min-h-10 cursor-pointer items-center justify-between gap-3 text-fg">
           <span>Restringir fila aos departamentos do agente</span>
           <input
             type="checkbox"
@@ -199,7 +199,7 @@ export function ContaCard({
             }
           />
         </label>
-        <label className="flex cursor-pointer items-center justify-between gap-3 text-fg">
+        <label className="flex min-h-6 max-[860px]:min-h-10 cursor-pointer items-center justify-between gap-3 text-fg">
           <span>Liberar Copiloto IA na conversa</span>
           <input
             type="checkbox"

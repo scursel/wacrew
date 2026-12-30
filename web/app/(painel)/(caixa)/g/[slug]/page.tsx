@@ -1,24 +1,27 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { GroupWorkspace } from "@/app/components/GroupWorkspace";
+import { atendimentoComAutor, janelaComCitacoes, leitorDaConversa } from "@/lib/autores-conversa";
 import { atribuicaoDaConversaAberta, quemOlhaACaixa, resumoDaRequisicao } from "@/lib/caixa-dados";
 import { contatosDaConversa } from "@/lib/contacts";
+import { chaveDeConversaValida, conversaVazia } from "@/lib/conversa-vazia";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { autonomoDosIrmaos, fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDmDireto } from "@/lib/dm-conversa";
-import { janelaDaConversa, totalDaConversa } from "@/lib/equipe/conversa";
+import { totalDaConversa } from "@/lib/equipe/conversa";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { registroDeLinhas } from "@/lib/paths";
 import { readTriage, vistoEfetivo } from "@/lib/triage";
 import { lerBaseline } from "@/lib/triage-baseline";
-import { estaResolvida, ultimoAtendimento } from "@/lib/ultimo-atendimento";
+import { estaResolvida } from "@/lib/ultimo-atendimento";
 
 export const dynamic = "force-dynamic";
 
 /** Título da aba com o nome da conversa ("Maria Silva · WACrew"): quem troca de aba sabe onde estava. */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
+  if (!chaveDeConversaValida(slug)) return { title: "Conversa" };
   try {
     const { canonico } = await resolverIrmaosDmDireto(slug);
     const g = (await resumoDaRequisicao(canonico)) ?? (await resumoDaRequisicao(slug));
@@ -35,6 +38,7 @@ export default async function GroupPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  if (!chaveDeConversaValida(slug)) notFound();
   // Etapa 2: só esta conversa (e os irmãos DM dela) é lida — nada de listar todos os históricos.
   const { irmaos, canonico } = await resolverIrmaosDmDireto(slug);
   const [resSlug, resCanonico] =
@@ -56,15 +60,19 @@ export default async function GroupPage({
     lerBaseline(),
   ]);
   const registros = fundirMensagens(listas);
+  // A existência decide pelo histórico VÁLIDO fundido, não pelo resumo: JSONL vazio
+  // ou só inválido não pode liberar gestão nem envio (fica aguardando o histórico).
+  const vazia = !registros.length ? await conversaVazia(canonico) : undefined;
+  if (vazia === null) notFound();
   const registro = registroDeLinhas();
   const contatos = await contatosDaConversa(linhaDeChave(canonico, registro), registros);
   const [messages, total, atribuicao] = await Promise.all([
-    janelaDaConversa(irmaos, { limit: 150, contatos }),
+    janelaComCitacoes(irmaos, { limit: 150, contatos }),
     totalDaConversa(irmaos),
     atribuicaoDaConversaAberta(canonico, quem.eu),
   ]);
   // Conversa direta mostra o nome do contato (das mensagens recebidas), não o número.
-  const groupName = conversationName(slug, messages.at(-1)?.group ?? slug, messages);
+  const groupName = vazia?.nome ?? conversationName(slug, messages.at(-1)?.group ?? slug, messages);
   const painel = await dadosDoPainel(
     { slug: canonico, nome: g?.name ?? groupName, avatarPath: g?.avatarPath ?? null, registros, irmaos },
     triage,
@@ -75,9 +83,10 @@ export default async function GroupPage({
   const linhaInfo = linhasAtivas(registro).length > 1 && linhaRec
     ? { id: linhaRec.id, rotulo: linhaRec.rotulo, cor: linhaRec.cor, ultimos4: linhaRec.ultimos4 }
     : null;
-  const [atendimento, resolvida] = await Promise.all([
-    ultimoAtendimento(irmaos, triage.resolved, registros, contatos),
+  const [atendimento, resolvida, leitor] = await Promise.all([
+    atendimentoComAutor(irmaos, triage.resolved, registros, contatos),
     estaResolvida(irmaos, triage.resolved, registros, contatos),
+    leitorDaConversa(atribuicao, registros),
   ]);
 
   return (
@@ -90,8 +99,9 @@ export default async function GroupPage({
       total={total}
       painel={painel}
       agora={Date.now()}
-      donoLogin={quem.donoLogin}
-      jidReserva={g?.jid ?? null}
+      leitor={leitor}
+      jidReserva={g?.jid ?? vazia?.jid ?? null}
+      aguardandoHistorico={vazia?.aguardando && !messages.length}
       atribuicao={atribuicao}
       linhaInfo={linhaInfo}
       resolvida={resolvida}

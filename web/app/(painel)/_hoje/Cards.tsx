@@ -15,7 +15,7 @@ import { FOCO, Linha, Texto, Vazio } from "./pecas";
 const rotas = rotasPainel("dono");
 const foto = (avatarPath: string | null) => (avatarPath ? rotas.midia(avatarPath) : null);
 
-/** Quem está esperando resposta, o mais antigo primeiro (a mesma régua da Caixa). */
+/** Quem está esperando resposta, o mais antigo primeiro. */
 export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"] }) {
   return (
     <Card
@@ -23,7 +23,7 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
       altura="padrao"
       icone={<Icone nome="inbox" />}
       titulo="Esperando você"
-      meta="novas no topo · maior espera"
+      meta="maior espera primeiro"
       rodape={
         <>
           <span className="font-mono tabular-nums">
@@ -72,7 +72,7 @@ export function CardEsperando({ esperando }: { esperando: DadosHoje["esperando"]
               apoio={l.previa ? `${l.quem}: ${l.previa}` : l.quem}
             />
             <span className="flex shrink-0 flex-col items-end gap-1.5">
-              <AnelEspera ms={l.waitingMs} nova={l.temNova} />
+              <AnelEspera ms={l.waitingMs} nivel={l.slaNivel ?? null} nova={l.temNova} />
               <Contador n={l.naoLidas} destaque={l.mencao} tom={l.temNova ? "ok" : undefined} />
             </span>
           </Linha>

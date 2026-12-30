@@ -11,6 +11,7 @@ import {
   matizDoNome,
   nivelCorAnelEspera,
   nivelEspera,
+  nivelSlaDaEspera,
   tipoPeloSlug,
 } from './aparencia';
 
@@ -198,17 +199,37 @@ describe('barrasDaAtividade', () => {
 
 describe('nivelCorAnelEspera', () => {
   const H = 3_600_000;
-  it('quando nova=true, retorna neutro (verde) mesmo com 2d de espera e SLA estourado', () => {
-    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: 'estourada', nova: true })).toBe('neutro');
-    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: null, nova: true })).toBe('neutro');
+  it('respeita SLA de departamento ou a régua padrão de tempo', () => {
+    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'estourada' })).toBe('urgente');
+    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'alerta80' })).toBe('atencao');
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: 'ok' })).toBe('neutro');
+    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: null })).toBe('urgente');
+    expect(nivelCorAnelEspera({ ms: 2 * H, nivel: null })).toBe('atencao');
+    expect(nivelCorAnelEspera({ ms: 5 * 60_000, nivel: null })).toBe('neutro');
+  });
+});
+
+describe('nivelSlaDaEspera', () => {
+  // 15:00 em Brasília; sem expediente, a espera corre no relógio.
+  const AGORA = Date.parse('2026-10-12T18:00:00Z');
+
+  it('sem meta de departamento, null: o anel cai na régua de tempo', () => {
+    const desde = '2026-10-12T17:49:00Z';
+    expect(nivelSlaDaEspera(desde, null, AGORA, null)).toBeNull();
+    expect(nivelSlaDaEspera(desde, undefined, AGORA, null)).toBeNull();
+    expect(nivelSlaDaEspera(desde, 0, AGORA, null)).toBeNull();
   });
 
-  it('quando nova=false, respeita SLA de departamento ou a régua padrão de tempo', () => {
-    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'estourada', nova: false })).toBe('urgente');
-    expect(nivelCorAnelEspera({ ms: 10 * 60_000, nivel: 'alerta80', nova: false })).toBe('atencao');
-    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: 'ok', nova: false })).toBe('neutro');
-    expect(nivelCorAnelEspera({ ms: 48 * H, nivel: null, nova: false })).toBe('urgente');
-    expect(nivelCorAnelEspera({ ms: 2 * H, nivel: null, nova: false })).toBe('atencao');
-    expect(nivelCorAnelEspera({ ms: 5 * 60_000, nivel: null, nova: false })).toBe('neutro');
+  it('meta de 1 min com 11 min de espera estoura: vermelho, como na Caixa', () => {
+    expect(nivelSlaDaEspera('2026-10-12T17:49:00Z', 1, AGORA, null)).toBe('estourada');
+  });
+
+  it('dentro da meta fica ok; a partir de 80% da meta vira alerta80', () => {
+    // 11 min contra meta de 100 min (11%)
+    expect(nivelSlaDaEspera('2026-10-12T17:49:00Z', 100, AGORA, null)).toBe('ok');
+    // 24 min contra meta de 30 min (80% exatos)
+    expect(nivelSlaDaEspera('2026-10-12T17:36:00Z', 30, AGORA, null)).toBe('alerta80');
+    // 28 min contra meta de 30 min (93%)
+    expect(nivelSlaDaEspera('2026-10-12T17:32:00Z', 30, AGORA, null)).toBe('alerta80');
   });
 });

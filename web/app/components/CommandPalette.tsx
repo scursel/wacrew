@@ -5,18 +5,35 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ResultadoBuscaMensagem, ResultadoBuscaVeiculo } from "@/lib/busca-mensagens";
 import type { GroupSummary } from "@/lib/data";
 import { casaBusca } from "@/lib/busca";
+import { autoria } from "@/lib/caixa";
+import {
+  MAX_OPCOES_PALETA,
+  MIN_BUSCA_MENSAGENS,
+  agruparPorSecao,
+  chaveDaConversa,
+  hintDoGrupo,
+  hitsDaConsulta,
+  textoInicialDaPaleta,
+  type HitsDaPaleta,
+} from "@/lib/paleta";
 import { Kbd } from "./ui/Kbd";
 
 type Cmd = { id: string; label: string; hint?: string; section: string; run: () => void };
 
+/** Quem lê a paleta (só existe no painel do dono): a autoria dos hits é por leitor. */
+export interface LeitorPaleta {
+  eu: string;
+  donoLogin: string | null;
+  equipe: { id: string; nome: string }[];
+}
+
 /** Command palette estilo Raycast (⌘K) — pular de grupo, buscar mensagens / rodar ação, teclado-first. */
-export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
+export function CommandPalette({ groups, leitor }: { groups: GroupSummary[]; leitor?: LeitorPaleta }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const [msgHits, setMsgHits] = useState<ResultadoBuscaMensagem[]>([]);
-  const [veiculoHits, setVeiculoHits] = useState<ResultadoBuscaVeiculo[]>([]);
+  const [hits, setHits] = useState<HitsDaPaleta>({ q: "", msgs: [], veiculos: [] });
   const inputRef = useRef<HTMLInputElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
   const uid = useId();
@@ -31,6 +48,9 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       setOpen(false);
       router.push(path);
     };
+    // Com mais de uma linha, o hint mostra a linha: o mesmo slug (ex.: "teste") existe
+    // na principal e na oficina e as opções precisavam se distinguir.
+    const multiLinha = new Set(groups.map((g) => g.linha).filter(Boolean)).size > 1;
     return [
       { id: "hoje", label: "Hoje", section: "Ir para", run: go("/") },
       { id: "inbox", label: "Caixa de entrada", section: "Ir para", run: go("/inbox") },
@@ -42,21 +62,25 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       { id: "contatos", label: "Contatos", section: "Ir para", run: go("/novo?modo=contato") },
       { id: "config", label: "Configurações", section: "Ir para", run: go("/config") },
       { id: "novo", label: "Nova conversa", section: "Ações", run: go("/novo") },
-      ...groups.map((g) => ({
-        id: `g-${g.slug}`,
-        label: g.name,
-        hint: `${g.messageCount} msg`,
-        section: "Ir para grupo",
-        run: go(`/g/${g.slug}`),
-      })),
+      // ID e destino pela chave completa (`<linha>--<slug>` fora da linha padrão):
+      // com o slug puro a opção da oficina abria /g/teste da principal e os IDs repetiam.
+      ...groups.map((g) => {
+        const chave = chaveDaConversa(g);
+        return {
+          id: `g-${chave}`,
+          label: g.name,
+          hint: hintDoGrupo(g, multiLinha),
+          section: "Ir para grupo",
+          run: go(`/g/${chave}`),
+        };
+      }),
     ];
   }, [groups, router]);
 
   useEffect(() => {
     const q = query.trim();
-    if (!open || q.length < 2) {
-      setMsgHits([]);
-      setVeiculoHits([]);
+    if (!open || q.length < MIN_BUSCA_MENSAGENS) {
+      setHits({ q, msgs: [], veiculos: [] });
       return;
     }
     const ac = new AbortController();
@@ -64,10 +88,14 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       fetch(`/api/busca?q=${encodeURIComponent(q)}&limit=8`, { signal: ac.signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { resultados?: ResultadoBuscaMensagem[]; veiculos?: ResultadoBuscaVeiculo[] } | null) => {
-          if (d?.resultados) setMsgHits(d.resultados);
-          setVeiculoHits(d?.veiculos ?? []);
+          // Os hits ficam vinculados a `q`: resposta do termo anterior não vale para o texto atual.
+          if (ac.signal.aborted) return;
+          setHits({ q, msgs: d?.resultados ?? [], veiculos: d?.veiculos ?? [] });
         })
-        .catch(() => {});
+        .catch(() => {
+          // Erro de verdade (não o abort da troca de texto): invalida os hits desta consulta.
+          if (!ac.signal.aborted) setHits({ q, msgs: [], veiculos: [] });
+        });
     }, 180);
     return () => {
       clearTimeout(timer);
@@ -77,24 +105,32 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
 
   const filtered = useMemo(() => {
     const q = query.trim();
-    const base = q ? commands.filter((c) => casaBusca(c.label, q)) : commands;
-    if (q.length < 2 || (msgHits.length === 0 && veiculoHits.length === 0)) return base;
+    // Teto de opções montadas (3 mil grupos travavam a digitação); os hits da busca
+    // entram depois do teto, então nunca ficam de fora da lista.
+    const base = (q ? commands.filter((c) => casaBusca(c.label, q)) : commands).slice(0, MAX_OPCOES_PALETA);
+    const { msgs, veiculos } = hitsDaConsulta(hits, q);
+    if (q.length < MIN_BUSCA_MENSAGENS || (msgs.length === 0 && veiculos.length === 0)) return base;
     const go = (path: string) => () => {
       devolverFoco.current = false;
       setOpen(false);
       router.push(path);
     };
-    const veiculoCmds: Cmd[] = veiculoHits.map((v) => ({
+    const veiculoCmds: Cmd[] = veiculos.map((v) => ({
       id: `v-${v.id}-${v.placa}`,
       label: `Veículo ${v.placa} — ${v.nome}`,
       hint: v.modelo,
       section: "Veículos",
       run: go(`/g/${v.slug}`),
     }));
-    const msgCmds: Cmd[] = msgHits.map((m) => ({
+    const msgCmds: Cmd[] = msgs.map((m) => ({
       id: `m-${m.slug}-${m.id}`,
       label: `${m.groupName}: ${m.trecho}`,
-      hint: m.source === "transcricao" ? "transcrição" : m.senderName,
+      // senderName achata todo envio próprio como "Você"; com o carimbo, a autoria é de quem lê.
+      hint: m.source === "transcricao"
+        ? "transcrição"
+        : leitor
+          ? (autoria(m, leitor.donoLogin, false, leitor)?.quem ?? m.senderName)
+          : m.senderName,
       section: "Mensagens",
       run: () => {
         setOpen(false);
@@ -102,14 +138,15 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       },
     }));
     return [...base, ...veiculoCmds, ...msgCmds];
-  }, [commands, query, msgHits, veiculoHits, router]);
+  }, [commands, query, hits, router, leitor]);
 
-  const sections = useMemo(() => [...new Set(filtered.map((c) => c.section))], [filtered]);
+  const secoes = useMemo(() => agruparPorSecao(filtered), [filtered]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setQuery("");
         setOpen((o) => !o);
       } else if (e.key === "Escape") {
         setOpen(false);
@@ -117,7 +154,12 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
     };
     // Affordance visível (botão ⌘K na sidebar) abre via evento — sem prop drilling
     // já que a paleta é montada no layout, separada da Sidebar.
-    const onOpen = () => setOpen(true);
+    // O evento pode trazer o texto inicial da busca (ver lib/paleta).
+    const onOpen = (e: Event) => {
+      setQuery(textoInicialDaPaleta(e));
+      setActive(0);
+      setOpen(true);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("cmdk:open", onOpen);
     return () => {
@@ -131,7 +173,6 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
       // Guarda quem tinha o foco antes de abrir e devolve ao fechar (Esc, clique fora, comando).
       const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       devolverFoco.current = true;
-      setQuery("");
       setActive(0);
       requestAnimationFrame(() => inputRef.current?.focus());
       return () => {
@@ -222,41 +263,38 @@ export function CommandPalette({ groups }: { groups: GroupSummary[] }) {
           {filtered.length === 0 ? (
             <p className="mono px-3 py-8 text-center text-xs text-fg-faint">nada encontrado</p>
           ) : (
-            sections.map((section) => (
+            secoes.map(([section, itens]) => (
               <div key={section} role="group" aria-label={section}>
                 <div className="px-2.5 pt-2 pb-1 text-[12px] text-fg-faint font-medium first-letter:uppercase" aria-hidden>
                   {section}
                 </div>
-                {filtered
-                  .filter((c) => c.section === section)
-                  .map((c) => {
-                    const idx = filtered.indexOf(c);
-                    const isActive = idx === active;
-                    return (
-                      <button
-                        key={c.id}
-                        id={optionId(c.id)}
-                        role="option"
-                        aria-selected={isActive}
-                        ref={isActive ? activeRef : null}
-                        type="button"
-                        onMouseMove={() => setActive(idx)}
-                        onClick={() => c.run()}
-                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors max-[860px]:min-h-10 ${
-                          isActive ? "bg-accent/12" : "hover:bg-surface-2"
-                        }`}
-                      >
-                        <span className={`truncate ${isActive ? "text-accent" : "text-fg/85"}`}>
-                          {c.label}
+                {itens.map(({ c, idx }) => {
+                  const isActive = idx === active;
+                  return (
+                    <button
+                      key={c.id}
+                      id={optionId(c.id)}
+                      role="option"
+                      aria-selected={isActive}
+                      ref={isActive ? activeRef : null}
+                      type="button"
+                      onMouseMove={() => setActive(idx)}
+                      onClick={() => c.run()}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors max-[860px]:min-h-10 ${
+                        isActive ? "bg-accent/12" : "hover:bg-surface-2"
+                      }`}
+                    >
+                      <span className={`truncate ${isActive ? "text-accent" : "text-fg/85"}`}>
+                        {c.label}
+                      </span>
+                      {c.hint && (
+                        <span className="mono ml-auto shrink-0 text-[10px] text-fg-faint">
+                          {c.hint}
                         </span>
-                        {c.hint && (
-                          <span className="mono ml-auto shrink-0 text-[10px] text-fg-faint">
-                            {c.hint}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             ))
           )}

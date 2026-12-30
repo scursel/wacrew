@@ -59,6 +59,8 @@ interface SendBody {
   citar?: string;
   /** true = segura a resposta até a entrega terminar (formato v1). */
   aguardar?: boolean;
+  /** Chave de idempotência do reenvio de falha (id da falha no navegador do painel). */
+  idempotencia?: string;
   decorrido_s?: number;
   latenciaMaxima_s?: number;
   tempoHumano_s?: number;
@@ -88,6 +90,8 @@ interface SendMediaBody {
   fileName?: string;
   mimetype?: string;
   quotedId?: string;
+  /** Chave de idempotência do reenvio de falha (id da falha no navegador do painel). */
+  idempotencia?: string;
 }
 
 interface DeleteBody {
@@ -222,6 +226,45 @@ interface SendMediaUrlBody {
   kind?: string;
   fileName?: string;
   caption?: string;
+}
+
+/**
+ * Idempotência de envio: a mesma chave (id da falha guardada no navegador) não envia
+ * duas vezes — segunda aba ou reenvio após resposta perdida recebem o mesmo ok sem
+ * repetir no WhatsApp. A chave expira em 10 min; tentativa que falhou de verdade sai
+ * do mapa e permite nova tentativa com a mesma chave.
+ */
+const enviosPorChave = new Map<string, { em: number; conclusao: Promise<void> }>();
+const IDEMPOTENCIA_TTL_MS = 10 * 60_000;
+
+export async function comIdempotencia(
+  chave: string | undefined,
+  enviar: () => Promise<void>,
+): Promise<'enviado' | 'duplicado'> {
+  if (!chave) {
+    await enviar();
+    return 'enviado';
+  }
+  const agora = Date.now();
+  for (const [k, v] of enviosPorChave) {
+    if (agora - v.em > IDEMPOTENCIA_TTL_MS) enviosPorChave.delete(k);
+  }
+  const anterior = enviosPorChave.get(chave);
+  if (anterior) {
+    try {
+      await anterior.conclusao;
+      return 'duplicado';
+    } catch {
+      enviosPorChave.delete(chave); // a tentativa anterior falhou antes de enviar
+    }
+  }
+  const conclusao = enviar();
+  enviosPorChave.set(chave, { em: agora, conclusao });
+  conclusao.catch(() => {
+    if (enviosPorChave.get(chave)?.conclusao === conclusao) enviosPorChave.delete(chave);
+  });
+  await conclusao;
+  return 'enviado';
 }
 
 /** Uma mensagem já achatada para consumo externo (ex.: painel do Radar). */
@@ -814,20 +857,27 @@ export function startControlServer(
             });
             return;
           }
-          await gateway
-            .sendText(
-              jid,
-              text,
-              Array.isArray(mentions) ? mentions : undefined,
-              metaDoCorpo(body),
-              typeof body.citar === 'string' && body.citar ? body.citar : undefined,
-            )
-            .catch((err) => {
-              antiFlood?.estornar(reserva);
-              throw err;
-            });
+          const resultadoEnvio = await comIdempotencia(
+            typeof body.idempotencia === 'string' && body.idempotencia
+              ? body.idempotencia
+              : undefined,
+            () =>
+              gateway
+                .sendText(
+                  jid,
+                  text,
+                  Array.isArray(mentions) ? mentions : undefined,
+                  metaDoCorpo(body),
+                  typeof body.citar === 'string' && body.citar ? body.citar : undefined,
+                )
+                .catch((err) => {
+                  antiFlood?.estornar(reserva);
+                  throw err;
+                }),
+          );
+          if (resultadoEnvio === 'duplicado') antiFlood?.estornar(reserva);
           logger.info({ jid }, '📤 Mensagem enviada via API de controle.');
-          json(200, { ok: true });
+          json(200, { ok: true, ...(resultadoEnvio === 'duplicado' ? { duplicado: true } : {}) });
         })
         .catch((err) =>
           json(
@@ -1099,22 +1149,30 @@ export function startControlServer(
             citou: !!bodyMedia.quotedId,
             ticket: reserva,
           });
-          await gateway
-            .sendMedia(
-              destino.jid,
-              media,
-              metaDoCorpo(bodyMedia),
-              typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
-                ? bodyMedia.quotedId
-                : undefined,
-            )
-            .catch((err) => {
-              antiFlood?.estornar(reserva);
-              throw err;
-            });
+          const resultadoMedia = await comIdempotencia(
+            typeof bodyMedia.idempotencia === 'string' && bodyMedia.idempotencia
+              ? bodyMedia.idempotencia
+              : undefined,
+            () =>
+              gateway
+                .sendMedia(
+                  destino.jid,
+                  media,
+                  metaDoCorpo(bodyMedia),
+                  typeof bodyMedia.quotedId === 'string' && bodyMedia.quotedId
+                    ? bodyMedia.quotedId
+                    : undefined,
+                )
+                .catch((err) => {
+                  antiFlood?.estornar(reserva);
+                  throw err;
+                }),
+          );
+          if (resultadoMedia === 'duplicado') antiFlood?.estornar(reserva);
           logger.info({ kind: media.kind }, '📎 Mídia enviada via API de controle.');
           json(200, {
             ok: true,
+            ...(resultadoMedia === 'duplicado' ? { duplicado: true } : {}),
             ...(destino.corrigidoDe ? { jid_corrigido_de: destino.corrigidoDe } : {}),
           });
         })

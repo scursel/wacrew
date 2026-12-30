@@ -7,8 +7,12 @@ import { EditorEtiquetas } from "@/app/components/Etiqueta";
 import { useRotas } from "@/app/components/RotasPainel";
 import { AnelEspera, Avatar, Contador, Etiqueta, cn } from "@/app/components/ui";
 import type { ClienteCard } from "@/lib/clientes";
+import type { NivelSla } from "@/lib/sla";
 import { ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 import { IcEtiqueta, IcNota, IcSilencio, IcSincronizar } from "./icones";
+
+/** Card com o nível do SLA avizado pelo servidor, quando o departamento tem meta; ausente, o anel segue a régua de tempo. */
+type CardComSla = ClienteCard & { slaNivel?: NivelSla | null };
 
 /**
  * Cartão do cliente no Quadro: conversa, etiquetas (com o editor), nota e quanto espera.
@@ -19,7 +23,7 @@ export function CartaoCliente({
   conhecidas = [],
   editarEtiquetas = true,
 }: {
-  c: ClienteCard;
+  c: CardComSla;
   conhecidas?: string[];
   /** Na faixa que rola para o lado o editor seria cortado: lá o cartão só mostra as etiquetas. */
   editarEtiquetas?: boolean;
@@ -46,7 +50,7 @@ export function CartaoCliente({
         </Link>
         {c.linhaRotulo && <SeloLinha rotulo={c.linhaRotulo} cor={c.linhaCor} />}
         <Contador n={c.naoLidas} destaque={!c.silenciado} tom={c.temMsgNova ? "ok" : undefined} />
-        {c.aguardando && <AnelEspera ms={c.waitingMs} nova={c.temMsgNova} />}
+        {c.aguardando && <AnelEspera ms={c.waitingMs} nivel={c.slaNivel ?? null} nova={c.temMsgNova} />}
       </div>
 
 {c.veiculo && (

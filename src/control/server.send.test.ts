@@ -314,3 +314,57 @@ it('preserva o regime de painel no ticket criado pela API', async () => {
   const arquivo = JSON.parse(await readFile(join(dataDir, '.fila-envio.json'), 'utf8'));
   expect(arquivo.tickets[0].opts.regimeAntiFlood).toBe('painel');
 });
+
+describe('control /send — idempotência do reenvio de falha', () => {
+  it('mesma chave não envia duas vezes: segunda resposta vem como duplicado', async () => {
+    const { gw, estado } = gatewayFalso();
+    const base = await subir(gw);
+    const corpo = { jid: JID, text: 'oi', idempotencia: 'fail-1' };
+    const r1 = await post(base, '/send', corpo);
+    const r2 = await post(base, '/send', corpo);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(((await r2.json()) as { duplicado?: boolean }).duplicado).toBe(true);
+    expect(estado.textosDiretos).toHaveLength(1);
+  });
+
+  it('duas abas simultâneas com a mesma chave disparam um único envio', async () => {
+    const { gw, estado } = gatewayFalso();
+    const original = gw.sendText.bind(gw);
+    gw.sendText = (async (...args: unknown[]) => {
+      await new Promise((r) => setTimeout(r, 50)); // primeira aba ainda enviando
+      return (original as (...a: unknown[]) => Promise<void>)(...args);
+    }) as typeof gw.sendText;
+    const base = await subir(gw);
+    const corpo = { jid: JID, text: 'oi', idempotencia: 'fail-2' };
+    const [r1, r2] = await Promise.all([post(base, '/send', corpo), post(base, '/send', corpo)]);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(estado.textosDiretos).toHaveLength(1);
+  });
+
+  it('chaves diferentes enviam normalmente', async () => {
+    const { gw, estado } = gatewayFalso();
+    const base = await subir(gw);
+    await post(base, '/send', { jid: JID, text: 'a', idempotencia: 'fail-3a' });
+    await post(base, '/send', { jid: JID, text: 'b', idempotencia: 'fail-3b' });
+    expect(estado.textosDiretos).toHaveLength(2);
+  });
+
+  it('tentativa que falhou de verdade sai do mapa e permite reenviar com a mesma chave', async () => {
+    const { gw, estado } = gatewayFalso();
+    let falhas = 1;
+    const original = gw.sendText.bind(gw);
+    gw.sendText = (async (...args: unknown[]) => {
+      if (falhas-- > 0) throw new Error('rede caiu antes de enviar');
+      return (original as (...a: unknown[]) => Promise<void>)(...args);
+    }) as typeof gw.sendText;
+    const base = await subir(gw);
+    const corpo = { jid: JID, text: 'oi', idempotencia: 'fail-4' };
+    const r1 = await post(base, '/send', corpo);
+    expect(r1.status).toBe(500);
+    const r2 = await post(base, '/send', corpo);
+    expect(r2.status).toBe(200);
+    expect(estado.textosDiretos).toHaveLength(1);
+  });
+});

@@ -47,7 +47,7 @@ export async function POST(req: Request) {
     });
   } catch {
     return NextResponse.json(
-      { error: "Coletor offline — inicie o coletor para verificar o número." },
+      { error: "O WhatsApp está desconectado. Não foi possível verificar o número." },
       { status: 502 },
     );
   }

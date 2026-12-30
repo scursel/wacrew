@@ -12,6 +12,13 @@ import { jidConfereComChave } from "@/lib/equipe/destino";
 import { registrarResposta } from "@/lib/equipe/quem";
 import { mimeDoNome, nomeSeguro } from "@/lib/nome-arquivo";
 import { urlDeControleDoPedido } from "@/lib/paths";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_MIDIA_INCERTA,
+  MSG_MIDIA_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -39,6 +46,7 @@ export async function POST(req: Request) {
   const slug = form.get("slug");
   const linhaForm = form.get("linha");
   const quotedId = form.get("quotedId");
+  const idempotencia = form.get("idempotencia");
 
   if (typeof jid !== "string" || !jid) {
     return NextResponse.json({ error: "jid é obrigatório" }, { status: 400 });
@@ -84,8 +92,10 @@ export async function POST(req: Request) {
   const legendaEnviada =
     meta && (await deveAssinar(meta.usuario)) ? assinar(legenda, await nomeDeQuemEnvia(meta.usuario)) : legenda;
 
+  let res: Response | null = null;
+  let erroTransporte: unknown;
   try {
-    const res = await fetch(`${controle}/send-media`, {
+    res = await fetch(`${controle}/send-media`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -96,25 +106,37 @@ export async function POST(req: Request) {
         fileName: kind === "document" ? fileName : undefined,
         mimetype: file.type || mimeDoNome(fileName),
         ...(typeof quotedId === "string" && quotedId ? { quotedId } : {}),
+        ...(typeof idempotencia === "string" && idempotencia ? { idempotencia } : {}),
         ...(meta ?? {}),
       }),
-      // Vídeo grande demora no /send-media; 15s abortava e o reenvio duplicava.
+      // Vídeo grande demora no /send-media; 60s evita abortar e duplicar no reenvio.
       signal: AbortSignal.timeout(60_000),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return NextResponse.json(
-        { error: data.error ?? "falha no envio" },
-        { status: res.status || 502 },
-      );
+  } catch (e) {
+    erroTransporte = e;
+  }
+  try {
+    if (!res) {
+      return falhaDoControle({
+        status: 0,
+        data: null,
+        erroTransporte,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+      });
+    }
+    const data = await lerJsonControle(res);
+    if (!res.ok || !data || data.ok !== true) {
+      return falhaDoControle({
+        status: res.status,
+        data,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+        extras: extrasAntiFlood,
+      });
     }
     if (meta && typeof slug === "string" && slug) await registrarResposta(slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
     return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json(
-      { error: "Coletor offline — inicie o coletor para enviar." },
-      { status: 502 },
-    );
   } finally {
     await unlink(abs).catch(() => {});
   }

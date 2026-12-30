@@ -50,7 +50,7 @@ async function apagar(req: Request) {
     }
     return NextResponse.json({ ok: true });
   } catch {
-    return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
+    return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
   }
 }
 

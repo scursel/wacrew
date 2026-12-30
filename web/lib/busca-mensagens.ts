@@ -13,6 +13,14 @@ export interface ResultadoBuscaMensagem {
   groupName: string;
   senderName: string;
   fromMe: boolean;
+  /**
+   * Carimbo do envio pela própria conta. `senderName` achata todo envio próprio
+   * como "Você"; com estes campos a exibição aplica a autoria de quem lê
+   * (ver `autoria` em caixa.ts — a Timeline já a aplica sobre eles).
+   */
+  ator?: string;
+  usuario?: string;
+  origem?: string;
   timestamp: string;
   trecho: string;
   source: 'mensagem' | 'transcricao';
@@ -125,6 +133,9 @@ export async function buscarMensagens(opts: {
           group?: string;
           senderName?: string;
           fromMe?: boolean;
+          ator?: string;
+          usuario?: string;
+          origem?: string;
           timestamp?: string;
           text?: string;
           mediaPath?: string | null;
@@ -141,6 +152,7 @@ export async function buscarMensagens(opts: {
             groupName: rec.group || slug,
             senderName: rec.fromMe ? 'Você' : rec.senderName || 'Contato',
             fromMe: Boolean(rec.fromMe),
+            ...(rec.fromMe ? { ator: rec.ator, usuario: rec.usuario, origem: rec.origem } : {}),
             timestamp: rec.timestamp ?? '',
             trecho: extrairTrecho(text, consulta),
             source: 'mensagem',
@@ -152,6 +164,7 @@ export async function buscarMensagens(opts: {
             groupName: rec.group || slug,
             senderName: rec.fromMe ? 'Você' : rec.senderName || 'Contato',
             fromMe: Boolean(rec.fromMe),
+            ...(rec.fromMe ? { ator: rec.ator, usuario: rec.usuario, origem: rec.origem } : {}),
             timestamp: rec.timestamp ?? '',
             trecho: extrairTrecho(trans, consulta),
             source: 'transcricao',

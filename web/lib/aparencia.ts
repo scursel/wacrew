@@ -2,6 +2,8 @@
  * Contas da aparência do WACrew: matiz por nome, iniciais e a régua de espera.
  * Puras e sem dependência de React, para servir ao servidor, ao cliente e aos testes.
  */
+import { avaliarSlaPrimeiraResposta, type NivelSla } from './sla';
+import type { ExpedienteWebConfig } from './expediente-comum';
 
 export type Matiz = 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'sky' | 'indigo' | 'violet' | 'pink';
 
@@ -68,13 +70,27 @@ export function nivelEspera(ms: number): NivelEspera {
   return ms <= LIMITE_URGENTE ? 'atencao' : 'urgente';
 }
 
-/** Cor do anel: msg nova fica verde (neutro) mesmo com espera longa; senão segue o SLA do departamento ou a régua de tempo. */
-export function nivelCorAnelEspera(p: { ms: number; nivel?: 'ok' | 'alerta80' | 'estourada' | null; nova?: boolean }): NivelEspera {
-  if (p.nova) return 'neutro';
+/** Cor do anel: segue o SLA do departamento ou, sem meta, a régua de tempo. */
+export function nivelCorAnelEspera(p: { ms: number; nivel?: 'ok' | 'alerta80' | 'estourada' | null }): NivelEspera {
   if (p.nivel === 'estourada') return 'urgente';
   if (p.nivel === 'alerta80') return 'atencao';
   if (p.nivel === 'ok') return 'neutro';
   return nivelEspera(p.ms);
+}
+
+/**
+ * Nível do SLA de 1ª resposta que alimenta a cor do anel: a mesma avaliação da Caixa
+ * (a espera comercial contra a meta do departamento da conversa). Sem meta, null —
+ * o anel cai na régua de tempo.
+ */
+export function nivelSlaDaEspera(
+  esperaDesde: string,
+  metaMin: number | null | undefined,
+  agoraMs: number,
+  expediente: ExpedienteWebConfig | null,
+): NivelSla | null {
+  if (!metaMin || !(metaMin > 0)) return null;
+  return avaliarSlaPrimeiraResposta(esperaDesde, agoraMs, expediente, metaMin).nivel;
 }
 
 /** Número e unidade separados: o número vai em mono e a unidade na fonte de texto. */

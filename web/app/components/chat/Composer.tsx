@@ -10,6 +10,7 @@ import { buscarCatalogo, resumoPrecoItem, textoPrecoItem, type ItemCatalogo } fr
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { enviarArquivo, kindOf } from "./enviar-arquivo";
+import { erroDeEnvio, type FalhaEnvio } from "./falhas-envio";
 import { Button, IconButton, Icone } from "../ui";
 
 /* Compositor da conversa: rascunho da IA, bandeja de anexos múltiplos + drag-and-drop,
@@ -60,6 +61,8 @@ export interface MembroEquipeInterna {
 
 export function Composer({
   slug,
+  chaveLocal,
+  contaEsperada,
   groupJid,
   nome,
   onSent,
@@ -82,6 +85,9 @@ export function Composer({
   linhaInfo,
 }: {
   slug: string;
+  chaveLocal: string;
+  /** Identidade da conta esperada no servidor (área de atendimento): aba de outra conta não envia. */
+  contaEsperada?: string;
   groupJid: string | null;
   nome: string;
   onSent: () => void;
@@ -100,7 +106,7 @@ export function Composer({
   /** Variáveis {{veiculo}}/{{placa}}/{{medida_pneu}}/{{proxima_revisao}} das respostas prontas. */
   variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   droppedFiles?: { files: File[]; nonce: number } | null;
-  onSendFailed?: (item: { text: string; quotedId?: string; mentions?: string[]; error: string }) => void;
+  onSendFailed: (item: Omit<FalhaEnvio, "id">) => boolean;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
   acoesBarra?: ReactNode;
   /** Linha desta conversa quando a instalação tem >1 (multi-linha): rótulo fixo, sem seletor — a resposta sai sempre por ela. */
@@ -117,7 +123,11 @@ export function Composer({
     mq.addEventListener("change", ler);
     return () => mq.removeEventListener("change", ler);
   }, []);
-  const draftKey = modoNota ? `wac-nota:${slug}` : `wac-draft:${slug}`;
+  const draftKey = modoNota ? `wac-nota:${chaveLocal}` : `wac-draft:${chaveLocal}`;
+  // Ref para envio assíncrono comparar com a chave ATUAL: trocar Responder↔Nota não remonta o compositor.
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  const [rascunhoCarregado, setRascunhoCarregado] = useState("");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,7 +188,21 @@ export function Composer({
     }
     mentionsRef.current.clear();
     setError(null);
+    setRascunhoCarregado(draftKey);
+    const concluir = (e: Event) => setText((prev) => prev.trim() === (e as CustomEvent<string>).detail ? "" : prev);
+    window.addEventListener(draftKey, concluir);
+    return () => window.removeEventListener(draftKey, concluir);
   }, [draftKey]);
+
+  // A resposta pode chegar após trocar de conversa ou já ter escrito outro rascunho.
+  function concluirRascunho(enviado: string) {
+    try {
+      if (window.localStorage.getItem(draftKey)?.trim() === enviado) window.localStorage.removeItem(draftKey);
+    } catch {
+      /* storage indisponível */
+    }
+    window.dispatchEvent(new CustomEvent(draftKey, { detail: enviado }));
+  }
 
 // A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
 // (Só o slug: o groupJid pode resolver de null para o jid depois que a imagem já foi colada.)
@@ -198,13 +222,14 @@ export function Composer({
 
   // Persiste rascunho em localStorage.
   useEffect(() => {
+    if (rascunhoCarregado !== draftKey) return;
     try {
       if (text) window.localStorage.setItem(draftKey, text);
       else window.localStorage.removeItem(draftKey);
     } catch {
       /* storage indisponível */
     }
-  }, [draftKey, text]);
+  }, [draftKey, text, rascunhoCarregado]);
 
   // Notifica digitação apenas quando respondendo ao cliente.
   useEffect(() => {
@@ -563,25 +588,36 @@ export function Composer({
   async function sendAudio() {
     if (!recBlob || sending) return;
     const file = new File([recBlob], `audio-${Date.now()}.${extensaoDoAudio(recBlob.type)}`, { type: recBlob.type || "audio/webm" });
-    const ok = await sendSingleFile(file, "", replyTo?.id);
-    if (ok) {
+    const resultado = await sendSingleFile(file, "", replyTo?.id);
+    // Sem salvar a falha (cota cheia), a gravação só existe aqui: mantém o preview.
+    if (resultado !== "falha-sem-salvar") {
       cancelRecording();
       onCancelReply?.();
-      setTimeout(onSent, 1200);
     }
+    if (resultado === "enviado") setTimeout(onSent, 1200);
   }
 
-  async function sendSingleFile(file: File, caption: string, quotedId?: string): Promise<boolean> {
+  // 'enviado' = saiu; 'falha-salva' = não saiu mas a falha ficou gravada (pode soltar o
+  // anexo local); 'falha-sem-salvar' = cota cheia, o anexo só existe nesta aba.
+  async function sendSingleFile(
+    file: File,
+    caption: string,
+    quotedId?: string,
+  ): Promise<"enviado" | "falha-salva" | "falha-sem-salvar"> {
     const alvo = rotas.enviarMidia(slug, groupJid);
-    if (!alvo) return false;
     setSending(true);
     setError(null);
     try {
-      await enviarArquivo(rotas, alvo, file, caption, quotedId);
-      return true;
+      if (!alvo) throw new Error("O destino desta mensagem ainda não está disponível.");
+      await enviarArquivo(rotas, alvo, file, caption, quotedId, contaEsperada ? { contaEsperada } : undefined);
+      return "enviado";
     } catch (e) {
-      setError(e instanceof Error ? e.message : "erro");
-      return false;
+      const salva = onSendFailed({ text: caption, quotedId, arquivo: file.name || "Arquivo", file, error: erroDeEnvio(e) });
+      if (!salva) {
+        setError("Não foi possível salvar a falha neste aparelho. O arquivo fica só nesta aba até recarregar a página.");
+        return "falha-sem-salvar";
+      }
+      return "falha-salva";
     } finally {
       setSending(false);
     }
@@ -589,6 +625,9 @@ export function Composer({
 
   async function sendNota() {
     const body = text.trim();
+    // A nota pode terminar depois de trocar para "Responder": concluir só a chave e o
+    // texto ORIGINAL não apaga o rascunho do cliente nem preserva a nota já enviada.
+    const chaveNota = draftKey;
     if (!body || sending) return;
     setSending(true);
     setError(null);
@@ -603,7 +642,12 @@ export function Composer({
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; nota?: NotaInterna; error?: string };
       if (!res.ok || !data.ok || !data.nota) throw new Error(data.error ?? "falha ao salvar nota");
-      setText("");
+      setText((atual) => (draftKeyRef.current === chaveNota && atual.trim() === body ? "" : atual));
+      try {
+        if (window.localStorage.getItem(chaveNota)?.trim() === body) window.localStorage.removeItem(chaveNota);
+      } catch {
+        /* storage indisponível */
+      }
       onNotaCriada?.(data.nota);
     } catch (e) {
       setError(e instanceof Error ? e.message : "erro ao salvar nota");
@@ -625,12 +669,15 @@ export function Composer({
       for (let i = 0; i < items.length; i++) {
         const item = items[i]!;
         const cap = item.caption.trim() || (i === 0 ? fallbackCaption : "");
-        const ok = await sendSingleFile(item.file, cap, i === 0 ? replyTo?.id : undefined);
-        if (!ok) return;
-removePending(item.id);
+        const resultado = await sendSingleFile(item.file, cap, i === 0 ? replyTo?.id : undefined);
+        // Sem salvar a falha (cota cheia), o anexo fica na bandeja: é a única cópia.
+        if (resultado !== "falha-sem-salvar") removePending(item.id);
+        if (i === 0 && resultado !== "falha-sem-salvar") {
+          if (!item.caption.trim()) concluirRascunho(fallbackCaption);
+          onCancelReply?.();
+        }
+        if (resultado !== "enviado") return;
       }
-      setText((prev) => (prev.trim() === fallbackCaption ? "" : prev));
-      onCancelReply?.();
       setTimeout(onSent, 1200);
       return;
     }
@@ -641,36 +688,37 @@ removePending(item.id);
     const body = text.trim();
     const mentions = body ? activeMentions(body) : undefined;
     const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId: replyTo?.id }) : null;
-if (!pedido || sending) return;
+    if (!pedido || sending) return;
     const focoNoCampo = document.activeElement === taRef.current;
     setSending(true);
     setError(null);
+    // Só limpa o rascunho quando o envio saiu ou a falha ficou gravada: com a cota do
+    // navegador cheia, limpar aqui apagaria o único texto que existe.
+    let podeLimpar = false;
     try {
       const res = checarSessao(
         await fetch(pedido.url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(pedido.body),
+          body: JSON.stringify({ ...pedido.body, ...(contaEsperada ? { contaEsperada } : {}) }),
         }),
         rotas,
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
-      setText((prev) => (prev.trim() === body ? "" : prev));
-      mentionsRef.current.clear();
-      onCancelReply?.();
+      if (!res.ok || !data.ok) throw new Error(data.error ?? erroDeEnvio(null));
+      podeLimpar = true;
       setTimeout(onSent, 1000);
     } catch (e) {
-      const errMsg = e instanceof Error ? e.message : "erro";
-      if (onSendFailed) {
-        onSendFailed({ text: body, quotedId: replyTo?.id, mentions, error: errMsg });
-        setText("");
-        mentionsRef.current.clear();
-        onCancelReply?.();
-} else {
-        setError(errMsg);
+      podeLimpar = onSendFailed({ text: body, quotedId: replyTo?.id, mentions, error: erroDeEnvio(e) });
+      if (!podeLimpar) {
+        setError("Não foi possível salvar a falha neste aparelho. Seu texto continua aqui — copie antes de recarregar a página.");
       }
     } finally {
+      if (podeLimpar) {
+        concluirRascunho(body);
+        mentionsRef.current.clear();
+        onCancelReply?.();
+      }
       setSending(false);
       if (focoNoCampo && !semDestino) requestAnimationFrame(() => taRef.current?.focus());
     }

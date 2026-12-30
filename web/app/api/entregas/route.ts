@@ -24,6 +24,6 @@ export async function GET(req: Request) {
     const data = (await res.json()) as unknown;
     return NextResponse.json(data, { status: res.status });
   } catch {
-    return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
+    return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
   }
 }

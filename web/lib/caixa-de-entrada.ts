@@ -30,6 +30,8 @@ export interface EsperaDoChat {
   desde: string;
   desde_brt: string;
   ha: string;
+  /** ISO da última fala do cliente na espera (a mensagem-gatilho); ultima_brt/ultima_ha são ele formatados. */
+  ultimaEm: string;
   /** Última fala do cliente, em Brasília, e quanto tempo faz. */
   ultima_brt: string;
   ultima_ha: string;
@@ -91,6 +93,7 @@ function paraEspera(i: InboxItem, agora: number): EsperaDoChat {
     desde: i.waitingSince,
     desde_brt: horaBRT(i.waitingSince),
     ha: i.waitingLabel,
+    ultimaEm: i.timestamp,
     ultima_brt: horaBRT(i.timestamp),
     ultima_ha: relativeLabel(Math.max(0, agora - new Date(i.timestamp).getTime())),
     faixa: i.band,

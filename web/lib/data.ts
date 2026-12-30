@@ -223,6 +223,13 @@ export interface GroupSummary {
   avatarPath: string | null;
   /** Prévia da última mensagem ("Fulano: texto" / "Você: [áudio]"). */
   lastPreview: string | null;
+  /**
+   * Carimbo de quem escreveu a última mensagem, quando é da própria conta.
+   * A prévia acima achata todo envio próprio como "Você" (o resumo não sabe
+   * quem lê): com o carimbo, a Caixa aplica a autoria de quem olha
+   * (ver `previaPorLeitor` em caixa-dados).
+   */
+  lastAuthor?: Pick<MessageRecord, 'fromMe' | 'ator' | 'usuario' | 'origem'> | null;
   /** Mensagens não-lidas (de terceiros) desde a última visita (lastSeen). */
   unread: number;
   /** true se o chat está fixado no topo pelo usuário. */
@@ -307,10 +314,14 @@ function nomeEPrevia(linha: string, slug: string, records: MessageRecord[], cont
   const raw = conversationName(slug, last?.group ?? slug, records);
   const dm = slug.startsWith('dm-');
   const name = dm ? nomeDaDm(contacts, linha, slug.slice(3), raw === slug ? '' : raw) : raw;
-  if (!last) return { name, lastPreview: null };
+  if (!last) return { name, lastPreview: null, lastAuthor: null };
   const who = last.fromMe ? 'Você' : dm ? name : displayNameOf(contacts, last.senderName, numberFromJid(last.sender));
   const body = last.text?.trim() || (last.type !== 'text' ? `[${TYPE_LABEL[last.type] ?? last.type}]` : '');
-  return { name, lastPreview: body ? `${who}: ${body}` : who };
+  return {
+    name,
+    lastPreview: body ? `${who}: ${body}` : who,
+    lastAuthor: last.fromMe ? { fromMe: true, ator: last.ator, usuario: last.usuario, origem: last.origem } : null,
+  };
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -484,7 +495,9 @@ export async function listGroups(opts: { lastSeen?: Record<string, string> } = {
     const jsonlPath = safeDataPathLinha(linha.id, slug, 'messages.jsonl');
 
     const records = await cachedByStat(jsonlPath, parseJsonl);
-    if (!records) return null;
+    // Arquivo vazio ou só com linhas inválidas não é histórico: vale o mesmo
+    // caminho de ausente (a config pode readicionar o monitorado sem mensagens).
+    if (!records?.length) return null;
     const last = records.at(-1);
     const hasAvatar = await exists(safeDataPathLinha(linha.id, slug, 'avatar.jpg'));
     const seen = vistosPorChave[chave];
@@ -644,7 +657,9 @@ export async function resumoDoGrupo(
   const seen = (opts.lastSeen ?? triage.lastSeen)[chave];
 
   const records = await cachedByStat(safeDataPathLinha(linha.id, slug, 'messages.jsonl'), parseJsonl);
-  if (!records) {
+  // Vazio ou só inválido conta como ausente: sem histórico válido não há resumo
+  // (a não ser o monitorado da config, que entra pelo caminho abaixo).
+  if (!records?.length) {
     const config = await readGroupsConfig(linha.id).catch(() => []);
     const entrada = config.find((g) => g.watch && canonicalSlug(g) === slug);
     return entrada ? resumoDeMonitoradoSemMensagem(entrada, linha, chatStates, etiquetas, registro) : null;

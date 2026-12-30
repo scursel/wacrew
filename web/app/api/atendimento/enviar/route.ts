@@ -6,6 +6,13 @@ import { destinoDaChave } from "@/lib/equipe/destino";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
 import { registrarResposta } from "@/lib/equipe/quem";
 import { slugPuroDoPedido, urlDeControleDoPedido } from "@/lib/paths";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_ENVIO_INCERTO,
+  MSG_ENVIO_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -13,7 +20,26 @@ export const runtime = "nodejs";
 export async function POST(req: Request) {
   try {
     const a = await atendenteDoPedido();
-    const body = (await req.json().catch(() => ({}))) as { slug?: string; texto?: string; mentions?: string[]; citar?: string };
+    const body = (await req.json().catch(() => ({}))) as {
+      slug?: string;
+      texto?: string;
+      mentions?: string[];
+      citar?: string;
+      contaEsperada?: string;
+      idempotencia?: string;
+    };
+    // O cookie é compartilhado entre abas: uma aba velha, de outra conta, não pode
+    // enviar como a conta da sessão atual. Sem contaEsperada (cliente antigo), segue.
+    if (
+      typeof body.contaEsperada === "string" &&
+      body.contaEsperada &&
+      body.contaEsperada !== `${a.usuario.login}@${a.usuario.versao}`
+    ) {
+      return NextResponse.json(
+        { error: "Sua sessão trocou de conta. Recarregue a página antes de enviar." },
+        { status: 409 },
+      );
+    }
     const slug = typeof body.slug === "string" ? body.slug : "";
     exigirChat(a, slug);
     if (typeof body.texto !== "string") return NextResponse.json({ error: "texto inválido" }, { status: 400 });
@@ -28,24 +54,47 @@ export async function POST(req: Request) {
     const assinado = (await deveAssinar(a.usuario.login))
       ? assinar(texto, await nomeDeQuemEnvia(a.usuario.login))
       : texto;
-    const res = await fetch(`${urlDeControleDoPedido(slug)}/send`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jid,
-        text: assinado,
-        // O coletor da linha enxerga só o slug puro da pasta dele.
-        slug: slugPuroDoPedido(slug),
-        ator: "painel",
-        usuario: a.usuario.login,
-        ...(Array.isArray(body.mentions) && body.mentions.length ? { mentions: body.mentions } : {}),
-        ...(typeof body.citar === "string" && body.citar ? { citar: body.citar } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    if (!res) return NextResponse.json({ error: "WhatsApp fora do ar agora — tenta de novo em instantes." }, { status: 502 });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) return NextResponse.json({ error: data.error ?? "falha no envio" }, { status: res.status || 502 });
+    let res: Response | null = null;
+    let erroTransporte: unknown;
+    try {
+      res = await fetch(`${urlDeControleDoPedido(slug)}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jid,
+          text: assinado,
+          // O coletor da linha enxerga só o slug puro da pasta dele.
+          slug: slugPuroDoPedido(slug),
+          ator: "painel",
+          usuario: a.usuario.login,
+          ...(Array.isArray(body.mentions) && body.mentions.length ? { mentions: body.mentions } : {}),
+          ...(typeof body.citar === "string" && body.citar ? { citar: body.citar } : {}),
+          ...(typeof body.idempotencia === "string" && body.idempotencia ? { idempotencia: body.idempotencia } : {}),
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (e) {
+      erroTransporte = e;
+    }
+    if (!res) {
+      return falhaDoControle({
+        status: 0,
+        data: null,
+        erroTransporte,
+        incerta: MSG_ENVIO_INCERTO,
+        semConexao: MSG_ENVIO_SEM_CONEXAO,
+      });
+    }
+    const data = await lerJsonControle(res);
+    if (!res.ok || !data || data.ok !== true) {
+      return falhaDoControle({
+        status: res.status,
+        data,
+        incerta: MSG_ENVIO_INCERTO,
+        semConexao: MSG_ENVIO_SEM_CONEXAO,
+        extras: extrasAntiFlood,
+      });
+    }
     await registrarResposta(slug, a.usuario.login);
     return NextResponse.json({ ok: true });
   } catch (e) {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AtalhoPaleta } from "@/app/components/AtalhoPaleta";
 import { CabecalhoPagina, CorpoPagina, Grade12, Icone } from "@/app/components/ui";
 import { Kbd } from "@/app/components/ui/Kbd";
 import { montarHojeAtual } from "@/lib/hoje-atual";
@@ -28,7 +29,9 @@ export default async function HojePage() {
               <Buscar>
                 <Icone nome="search" />
                 Buscar
-                <Kbd className="ml-0.5 max-[860px]:hidden">⌘ K</Kbd>
+                <Kbd className="ml-0.5 max-[860px]:hidden">
+                  <AtalhoPaleta />
+                </Kbd>
               </Buscar>
               <LinkBotao href="/inbox" variante="tinta">
                 <Icone nome="inbox" />

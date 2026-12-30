@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import { NovaConversa } from "./NovaConversa";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Nova conversa" };
 
 /** `?modo=contato` abre direto em Contato (item "Contatos" do menu da conta e do ⌘K). */
 export default async function NovoPage({

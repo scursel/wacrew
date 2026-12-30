@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
+import { atendimentoComAutor, janelaComCitacoes } from "@/lib/autores-conversa";
 import { atendenteDoPedido, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
-import { janelaDaConversa } from "@/lib/equipe/conversa";
-import { ultimoAtendimento } from "@/lib/ultimo-atendimento";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,9 +22,9 @@ export async function GET(req: Request) {
     const limit = Number.isFinite(pedido) && pedido > 0 ? Math.min(pedido, LIMITE_MAX) : LIMITE_PADRAO;
     // DM partida em telefone × LID: os irmãos liberados entram fundidos na mesma janela.
     const slugs = await irmaosLiberados(a, slug);
-    const mensagens = janelaDaConversa(slugs, { limit, before });
+    const mensagens = janelaComCitacoes(slugs, { limit, before });
     if (!before && url.searchParams.get("ultimoAtendimento") === "1") {
-      const [messages, atendimento] = await Promise.all([mensagens, ultimoAtendimento(slugs)]);
+      const [messages, atendimento] = await Promise.all([mensagens, atendimentoComAutor(slugs)]);
       return NextResponse.json({ messages, ultimoAtendimento: atendimento });
     }
     return NextResponse.json(await mensagens);

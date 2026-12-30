@@ -359,7 +359,7 @@ export function FiltrosCaixa(props: Props) {
               className="wf-global"
               aria-label="Buscar conversa ou mensagem"
               title="Buscar conversa ou mensagem"
-              onClick={() => window.dispatchEvent(new Event("cmdk:aberto"))}
+              onClick={() => window.dispatchEvent(new Event("cmdk:open"))}
             >
               <Icone nome="search" tamanho={17} />
             </button>

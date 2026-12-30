@@ -9,6 +9,7 @@ import { BotaoOrcamento } from "@/app/components/BotaoOrcamento";
 import { useRotas } from "@/app/components/RotasPainel";
 import { AnelEspera, Avatar, Contador, Etiqueta, MiniBarras, cn } from "@/app/components/ui";
 import type { ClienteLinha } from "@/lib/clientes";
+import type { NivelSla } from "@/lib/sla";
 import { type ColunaId, type DefColuna, classeDaColuna, type EscolhaColunas } from "@/lib/clientes-colunas";
 import {
   type ChaveOrdem,
@@ -45,7 +46,10 @@ const ICONE: Record<ColunaId | "cliente", ReactNode> = {
   nota: <IcNota className="h-3.5 w-3.5" />,
 };
 
-const VAZIO = <span className="text-fg-mute">—</span>;
+const VAZIO = <span className="text-fg-faint">—</span>;
+
+/** Linha com o nível do SLA avizado pelo servidor, quando o departamento tem meta; ausente, o anel segue a régua de tempo. */
+type LinhaComSla = ClienteLinha & { slaNivel?: NivelSla | null };
 
 const TH =
   "sticky top-0 h-[38px] whitespace-nowrap border-b border-line bg-surface-2 px-3 text-left text-[12px] font-medium text-fg-dim";
@@ -67,7 +71,7 @@ export function TabelaClientes({
   agoraMs,
   vazio,
 }: {
-  linhas: ClienteLinha[];
+  linhas: LinhaComSla[];
   colunas: DefColuna[];
   escolha: EscolhaColunas;
   ordem: Ordem;
@@ -199,7 +203,7 @@ function Linha({
   conhecidas,
   agoraMs,
 }: {
-  l: ClienteLinha;
+  l: LinhaComSla;
   colunas: DefColuna[];
   escolha: EscolhaColunas;
   conhecidas: string[];
@@ -259,7 +263,7 @@ function Celula({
   agoraMs,
 }: {
   c: DefColuna;
-  l: ClienteLinha;
+  l: LinhaComSla;
   escolha: EscolhaColunas;
   conhecidas: string[];
   agoraMs: number;
@@ -292,7 +296,7 @@ function Celula({
         </td>
       );
     case "esperando":
-      return <td className={classe}>{l.aguardando ? <AnelEspera ms={l.waitingMs} nova={l.temMsgNova} /> : VAZIO}</td>;
+      return <td className={classe}>{l.aguardando ? <AnelEspera ms={l.waitingMs} nivel={l.slaNivel ?? null} nova={l.temMsgNova} /> : VAZIO}</td>;
     case "ultima":
       return (
         <td className={cn(classe, "font-mono tabular-nums text-fg-dim")} title={l.ultimaPreview ?? undefined}>
@@ -341,7 +345,7 @@ function EtiquetasDaLinha({ slug, iniciais, conhecidas }: { slug: string; inicia
       >
         {etiquetas.length === 0 ? (
           <>
-            <span className="text-fg-mute group-hover:hidden [@media(hover:none)]:hidden">—</span>
+            <span className="text-fg-faint group-hover:hidden [@media(hover:none)]:hidden">—</span>
             <span className="hidden items-center gap-1 text-[12px] text-fg-faint group-hover:inline-flex [@media(hover:none)]:inline-flex">
               <IcMais className="h-3 w-3" />
               etiqueta

@@ -296,6 +296,7 @@ export function Bubble({
   m,
   contacts,
   autoria,
+  autorCitado,
   entrega,
   continua = false,
   direta = false,
@@ -310,6 +311,7 @@ export function Bubble({
   m: MessageView;
   contacts: Contacts;
   autoria: Autoria | null;
+  autorCitado?: string;
   entrega?: { texto: string; ticket: string };
   continua?: boolean;
   direta?: boolean;
@@ -432,10 +434,11 @@ export function Bubble({
     }
   }
 
+  const nomeCitado = autorCitado ?? senderLabel(m.quotedSender, contacts);
   const citacaoConteudo = m.quotedText && (
     <>
-      {senderLabel(m.quotedSender, contacts) && (
-        <b className="block text-[12px] font-semibold text-fg">{senderLabel(m.quotedSender, contacts)}</b>
+      {nomeCitado && (
+        <b className="block text-[12px] font-semibold text-fg">{nomeCitado}</b>
       )}
       {renderMentions(m.quotedText, contacts)}
     </>
@@ -595,14 +598,19 @@ export function Bubble({
         setErroAcao(null);
       },
     });
-    const nome = mine ? (loginAtendente && m.usuario === loginAtendente ? "Você" : autoria?.quem ?? "Você") : m.senderName;
+    const nome = autoria?.quem ?? m.senderName;
     return <MenuContexto ancora={menu} titulo={`${nome} · ${horaCurta(m.timestamp)}`} trecho={m.text || m.type}
       opcoes={opcoes} reacoes={QUICK_REACTIONS} reagir={reagir} fechar={() => setMenu(null)} />;
   }
 
   const mensagem = (
     <>
-      <div ref={balao} tabIndex={-1} className="wc-msgrow flex min-w-0 max-w-full items-start gap-1" {...(podeAbrir && eventosMenu(setMenu))}>
+      <div
+        ref={balao}
+        tabIndex={-1}
+        className="wc-msgrow flex min-w-0 max-w-full items-start gap-1 max-[860px]:[&>.wc-msg]:bg-transparent! max-[860px]:[&>.wc-msg]:shadow-none! max-[860px]:[&>.wc-msg>span]:text-base max-[860px]:[&>.wc-msg>span]:text-fg-faint"
+        {...(podeAbrir && eventosMenu(setMenu))}
+      >
         {mine && gatilhoAcoes}
         {corpo}
         {!mine && gatilhoAcoes}

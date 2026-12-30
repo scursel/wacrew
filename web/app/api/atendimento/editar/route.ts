@@ -27,7 +27,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({ jid, msgId, text: assinado }),
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
-    if (!res) return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
+    if (!res) return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
     const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
     if (!res.ok || !data.ok) {
       return NextResponse.json({ error: data.error ?? "falha na edição" }, { status: res.status || 502 });

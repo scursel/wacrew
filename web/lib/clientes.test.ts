@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ordenarCards, primeiraLinha, tipoDoSlug } from './clientes';
 
-function card(over: Partial<Parameters<typeof ordenarCards>[0][number]> = {}) {
+function card(over: Partial<Parameters<typeof ordenarCards>[0][number]> & { temMsgNova?: boolean } = {}) {
   return {
     slug: 'x',
     aguardando: false,
@@ -43,13 +43,27 @@ describe('ordenarCards', () => {
     expect(ordenarCards(cards).map((c) => c.slug)).toEqual(['em-dia', 'mudo-esperando']);
   });
 
-  it('ordenarCards: aguardando com temMsgNova sobe acima dos já vistos, ordenado pela última msg desc', () => {
+  it('ordenarCards: mensagem nova não passa na frente de quem espera há mais tempo', () => {
+    const agora = Date.parse('2026-08-24T12:00:00Z');
     const cards = [
-      card({ slug: 'visto-5d', aguardando: true, waitingMs: 5 * 86_400_000, ultimaTimestamp: '2026-08-20T10:00:00Z' }),
+      // Espera longa JÁ VISTA (sem temMsgNova)...
+      card({ slug: 'visto-5d', aguardando: true, waitingMs: 5 * 86_400_000, ultimaEsperaEm: '2026-08-20T10:00:00Z' }),
+      // ...contra esperas curtas explicitamente NOVAS: a novidade não fura a fila.
       card({ slug: 'nova-mais-antiga', aguardando: true, temMsgNova: true, waitingMs: 3 * 86_400_000, ultimaEsperaEm: '2026-08-24T11:00:00Z' }),
       card({ slug: 'nova-agora', aguardando: true, temMsgNova: true, waitingMs: 2 * 86_400_000, ultimaEsperaEm: '2026-08-24T12:00:00Z' }),
     ];
-    expect(ordenarCards(cards).map((c) => c.slug)).toEqual(['nova-agora', 'nova-mais-antiga', 'visto-5d']);
+    expect(ordenarCards(cards, agora).map((c) => c.slug)).toEqual(['visto-5d', 'nova-mais-antiga', 'nova-agora']);
+  });
+
+  it('ordenarCards: parada há mais de 7 dias fica depois; se o cliente voltou a escrever, sobe', () => {
+    const agora = Date.parse('2026-08-24T12:00:00Z');
+    const d20 = { aguardando: true, waitingMs: 20 * 86_400_000 };
+    const cards = [
+      card({ slug: 'parada', ...d20, ultimaEsperaEm: '2026-08-04T12:00:00Z' }),
+      card({ slug: 'uma-hora', aguardando: true, waitingMs: 3_600_000, ultimaEsperaEm: '2026-08-24T11:00:00Z' }),
+      card({ slug: 'voltou', ...d20, ultimaEsperaEm: '2026-08-24T11:00:00Z' }),
+    ];
+    expect(ordenarCards(cards, agora).map((c) => c.slug)).toEqual(['voltou', 'uma-hora', 'parada']);
   });
 });
 

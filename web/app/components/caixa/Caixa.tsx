@@ -18,8 +18,9 @@ export function Caixa({ dados, aviso, children }: { dados: DadosCaixa; aviso?: R
   const lendo = usePathname() !== rotas.caixa;
   return (
     <CaixaConfirmacaoProvider>
+      {aviso}
       <div className="grid min-h-0 flex-1 grid-cols-[360px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] max-[1360px]:grid-cols-[320px_minmax(0,1fr)] max-[860px]:grid-cols-[minmax(0,1fr)]">
-        <ListaConversas dados={dados} aviso={aviso} className={cn(lendo && "max-[860px]:hidden")} />
+        <ListaConversas dados={dados} className={cn(lendo && "max-[860px]:hidden")} />
         <div className={cn("flex min-h-0 min-w-0 flex-col", !lendo && "max-[860px]:hidden")}>{children}</div>
       </div>
     </CaixaConfirmacaoProvider>

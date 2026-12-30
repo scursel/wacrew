@@ -36,7 +36,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, code: data.code });
   } catch {
     return NextResponse.json(
-      { error: "Coletor offline — inicie o coletor para gerar o código." },
+      { error: "O serviço do WhatsApp está parado. Não foi possível gerar o código." },
       { status: 502 },
     );
   }

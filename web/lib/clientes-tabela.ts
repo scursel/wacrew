@@ -4,6 +4,7 @@
  * navegador filtra e ordena com as mesmas funções. Datas sempre em Brasília.
  */
 import { hhmm, minutosBrt } from './agenda-semana';
+import { esperaParada } from './clientes-ordem';
 
 const DIA_MS = 86_400_000;
 const OFFSET_MS = 3 * 3_600_000;
@@ -172,6 +173,11 @@ export function ordenarLinhas<T extends LinhaCliente>(linhas: T[], o: Ordem): T[
     if (va === null || vb === null) return va === vb ? 0 : va === null ? 1 : -1;
     return (o.desc ? vb - va : va - vb) || b.msgsCliente30d - a.msgsCliente30d;
   });
+}
+
+/** Dos que esperam, quantos estão sem mensagem nova há mais de 7 dias. */
+export function contarParados(linhas: LinhaCliente[], agoraMs: number): number {
+  return linhas.filter((l) => esperando(l) && esperaParada(l, agoraMs)).length;
 }
 
 export interface TotaisTabela {

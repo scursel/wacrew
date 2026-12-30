@@ -10,7 +10,7 @@ export function CentroVazio() {
         </span>
         <h2 className="mt-4 text-[15px] font-semibold text-fg">Escolha uma conversa na fila</h2>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-dim">
-          Quem espera há mais tempo fica no topo. Abra uma conversa para ler, responder e ver o painel do cliente.
+          Abra uma conversa da lista para ler, responder e ver o painel do cliente.
         </p>
       </div>
     </div>

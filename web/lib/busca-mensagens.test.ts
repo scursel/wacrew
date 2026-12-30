@@ -32,6 +32,17 @@ beforeEach(async () => {
         text: '',
         mediaPath: 'oficina/audio/a1.ogg',
       }),
+      JSON.stringify({
+        id: 'm4',
+        group: 'Oficina Central',
+        senderName: 'Você',
+        fromMe: true,
+        ator: 'painel',
+        usuario: 'bia',
+        timestamp: '2026-11-26T10:00:00.000Z',
+        text: 'seguimento do serviço',
+        mediaPath: null,
+      }),
     ].join('\n'),
   );
   await writeFile(join(dataDir, 'oficina', 'transcripts', 'a1.ogg.txt'), 'Orçamento de suspensão aprovado');
@@ -63,6 +74,24 @@ describe('buscarMensagens', () => {
     const trans = await buscarMensagens({ q: 'orcamento', dataDir });
     expect(trans.total).toBe(1);
     expect(trans.resultados[0]).toMatchObject({ id: 'm2', source: 'transcricao' });
+  });
+
+  it('preserva o carimbo de autoria no resultado de envio da própria conta (a exibição aplica por leitor)', async () => {
+    const res = await buscarMensagens({ q: 'seguimento', dataDir });
+    expect(res.total).toBe(1);
+    expect(res.resultados[0]).toMatchObject({
+      id: 'm4',
+      fromMe: true,
+      senderName: 'Você',
+      ator: 'painel',
+      usuario: 'bia',
+    });
+    // Recebida não leva carimbo de envio próprio.
+    const recebida = await buscarMensagens({ q: 'embreagem', dataDir });
+    const m1 = recebida.resultados.find((r) => r.id === 'm1');
+    expect(m1?.fromMe).toBe(false);
+    expect(m1?.ator).toBeUndefined();
+    expect(m1?.usuario).toBeUndefined();
   });
 
   it('filtra por slug, allowedSlugs e paginação', async () => {

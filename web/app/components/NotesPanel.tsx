@@ -166,7 +166,7 @@ export function NotesPanel({ notas, nome }: { notas: Notas; nome: string }) {
       value={notas.valor}
       onChange={(e) => notas.mudar(e.target.value)}
       rows={4}
-      placeholder="Stack, contato, prazos, o que pesa para este cliente…"
+      placeholder="Veículo, contato, prazos, o que importa para este cliente…"
       aria-label={`Notas sobre ${nome}`}
       className="focus-ring block min-h-[84px] w-full resize-y rounded-control border border-line bg-surface px-3 py-2.5 text-[13px] leading-normal text-fg placeholder:text-fg-mute"
     />

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AtendimentoComAutor, LeitorConversa } from "@/lib/autores-conversa";
 import { podeAssumirConversa, type AtribuicaoFila, type PainelCliente as DadosPainel } from "@/lib/caixa";
 import {
   atribuicaoConfirmadaDe,
@@ -9,7 +10,6 @@ import {
   resolvidaAposConfirmacao,
 } from "@/lib/caixa-atualizacao";
 import type { MessageView } from "@/lib/data";
-import type { UltimoAtendimento } from "@/lib/ultimo-atendimento";
 import type { DadosAtribuicaoConversa } from "@/lib/caixa-dados";
 import { ErroAtribuicao, mensagemDeErro } from "@/lib/equipe/erro-atribuicao";
 import { variaveisDeResposta } from "@/lib/veiculos";
@@ -18,6 +18,8 @@ import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
 import { MenuConversa } from "./caixa/MenuConversa";
 import { BotaoOpcoes, type AncoraMenu } from "./ui/MenuContexto";
 import { PainelCliente } from "./caixa/PainelCliente";
+import { chaveConversa, identidadeConta } from "./chat/falhas-envio";
+import { atendimentoParaLeitor } from "./chat/format";
 import { useRotas } from "./RotasPainel";
 import { Timeline } from "./Timeline";
 import { Button, IconButton, Icone } from "./ui";
@@ -51,8 +53,9 @@ export function GroupWorkspace({
   total,
   painel,
   agora,
-  donoLogin = null,
+  leitor,
   jidReserva = null,
+  aguardandoHistorico = false,
   atribuicao,
   resolvida = false,
   lastSeenInicial = null,
@@ -64,16 +67,16 @@ export function GroupWorkspace({
   slug: string;
   groupName: string;
   messages: MessageView[];
-  ultimoAtendimento?: UltimoAtendimento | null;
+  ultimoAtendimento?: AtendimentoComAutor | null;
   /** Total real de mensagens do chat (a lista acima é só a janela final). */
   total?: number;
   painel: DadosPainel;
   /** Relógio do servidor na montagem. */
   agora: number;
-  /** Login do dono no painel, para separar o envio dele do da equipe. */
-  donoLogin?: string | null;
+  leitor: LeitorConversa;
   /** JID do grupo quando a conversa ainda não tem mensagem (captura recém-ligada). */
   jidReserva?: string | null;
+  aguardandoHistorico?: boolean;
   /** Responsável e departamento da conversa, e quem pode receber (ver `atribuicaoDaConversaAberta`). */
   atribuicao: DadosAtribuicaoConversa;
   /** Marcada como resolvida e o cliente não escreveu depois (ver `estaResolvida`): botão verde. */
@@ -89,6 +92,32 @@ export function GroupWorkspace({
   const rotas = useRotas();
   const router = useRouter();
   const dono = rotas.modo === "dono" ? painel.dono : null;
+  const [recebeuMensagem, setRecebeuMensagem] = useState(false);
+  const aguardando = aguardandoHistorico && !recebeuMensagem;
+  const chaveLocal = chaveConversa(leitor.eu, slug, leitor.donoLogin, leitor.versao);
+  const loginAtual = leitor.eu === "@dono" ? leitor.donoLogin : leitor.eu;
+
+  // O cookie de sessão é compartilhado entre abas: se outra aba entrar com OUTRA
+  // conta, esta aba velha recarrega em vez de enviar (ou rascunhar) como a conta nova.
+  // A conferência no servidor (contaEsperada) é a rede de segurança; isto é o aviso rápido.
+  useEffect(() => {
+    const CHAVE_SESSAO = "wac-identidade-sessao";
+    const minha = identidadeConta(leitor.eu, leitor.donoLogin, leitor.versao);
+    try {
+      if (window.localStorage.getItem(CHAVE_SESSAO) !== minha) {
+        window.localStorage.setItem(CHAVE_SESSAO, minha);
+      }
+    } catch {
+      /* sem armazenamento: a conferência no servidor continua valendo */
+    }
+    function emOutraAba(e: StorageEvent) {
+      if (e.key === CHAVE_SESSAO && e.newValue && e.newValue !== minha) {
+        window.location.reload();
+      }
+    }
+    window.addEventListener("storage", emOutraAba);
+    return () => window.removeEventListener("storage", emOutraAba);
+  }, [leitor.eu, leitor.donoLogin, leitor.versao]);
 
   // Rascunho do copiloto para o compositor; o nonce reaplica o mesmo texto.
   const [draft, setDraft] = useState<{ text: string; nonce: number } | null>(null);
@@ -240,6 +269,7 @@ export function GroupWorkspace({
 
   /** Mensagem nova do cliente: SEMPRE guardada (mesmo com a conversa aberta) e reabre se passou do corte (risco 1). */
   const aoChegarMensagem = useCallback((m: MessageView) => {
+    setRecebeuMensagem(true);
     if (m.fromMe) return;
     if (!ultimaMsgClienteRef.current || m.timestamp > ultimaMsgClienteRef.current) {
       ultimaMsgClienteRef.current = m.timestamp;
@@ -523,6 +553,10 @@ export function GroupWorkspace({
           </div>
         )}
         <Timeline
+          key={chaveLocal}
+          chaveLocal={chaveLocal}
+          leitor={leitor}
+          aguardando={aguardando}
           slug={slug}
           jidReserva={jidReserva}
           groupName={groupName}
@@ -530,7 +564,6 @@ export function GroupWorkspace({
           ultimoAtendimentoInicial={ultimoAtendimento}
           total={total}
           agoraInicial={agora}
-          donoLogin={donoLogin}
           loginAtendente={rotas.modo === "atendimento" ? atribuicao.eu : null}
           draft={draft}
           onPedirResumo={dono ? pedirResumo : undefined}
@@ -538,7 +571,7 @@ export function GroupWorkspace({
           participantes={painel.pessoas.map((p) => ({ id: p.id, nome: p.nome, jid: p.jid }))}
           copilotoInicial={painel.dono?.copiloto}
           aoChegarMensagem={aoChegarMensagem}
-          atendenteNome={inicialEfetivo.responsavelNome ?? donoLogin ?? null}
+          atendenteNome={inicialEfetivo.responsavelNome ?? (dono ? loginAtual : null)}
           departamentoNome={inicialEfetivo.departamentoNome}
           variaveisResposta={variaveisDeResposta(painel.veiculos)}
           acoesComposer={acoesComposer}
@@ -551,7 +584,7 @@ export function GroupWorkspace({
               inicial={inicialEfetivo}
               departamentos={atribuicao.departamentos}
               equipe={atribuicao.equipe}
-              ultimoAtendimento={ultimoAtendimento}
+              ultimoAtendimento={atendimentoParaLeitor(ultimoAtendimento, leitor)}
               autonomo={autonomo}
               assumidoLocal={assumidoLocal}
               resolvida={verde}
@@ -581,7 +614,7 @@ export function GroupWorkspace({
           fechar={() => setMenu(null)}
         />
       )}
-      <PainelCliente
+      {!aguardando && <PainelCliente
         dados={painel}
         aberto={aberto}
         sobreposto={sobreposto}
@@ -592,7 +625,7 @@ export function GroupWorkspace({
         pedidoResumo={pedidoResumo}
         copilotoLiberado={copilotoLiberado}
         eu={atribuicao.eu}
-      />
+      />}
     </div>
   );
 }

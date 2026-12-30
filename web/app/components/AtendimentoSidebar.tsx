@@ -424,11 +424,8 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
 
         <button
           type="button"
-          onClick={async () => {
-            await fetch("/api/logout", { method: "POST" }).catch(() => {});
-            window.location.assign("/login");
-          }}
-          className={`${ITEM} text-fg-faint hover:bg-elevated hover:text-danger`}
+          onClick={() => void sair()}
+          className={`${ITEM} text-fg-faint hover:bg-elevated hover:text-danger max-[860px]:hidden`}
         >
           <Icone nome="logout" tamanho={20} />
           Sair
@@ -457,7 +454,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
           <form
             onSubmit={(e) => void enviarNovaConversa(e)}
             onClick={(e) => e.stopPropagation()}
-            className="pop-in w-full max-w-md space-y-4 rounded-[14px] border border-line bg-surface p-5 [box-shadow:var(--float)]"
+            className="pop-in max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-[14px] border border-line bg-surface p-5 [box-shadow:var(--float)]"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold text-fg">Nova conversa</h3>
@@ -512,7 +509,7 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
           <form
             onSubmit={(e) => void salvarPerfil(e)}
             onClick={(e) => e.stopPropagation()}
-            className="pop-in w-full max-w-md space-y-4 rounded-[14px] border border-line bg-surface p-5 [box-shadow:var(--float)]"
+            className="pop-in max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-[14px] border border-line bg-surface p-5 [box-shadow:var(--float)]"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold text-fg">Meu perfil e disponibilidade</h3>
@@ -615,6 +612,9 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
             )}
 
             <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" className="mr-auto text-danger min-[861px]:hidden" onClick={() => void sair()}>
+                Sair da conta
+              </Button>
               <Button type="button" variant="ghost" onClick={() => setPerfilAberto(false)}>
                 Fechar
               </Button>
@@ -629,14 +629,38 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
   );
 }
 
-/** Faixa de aviso no topo da fila quando o WhatsApp cai: o que o atendente escrever não sai. */
+async function sair() {
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  window.location.assign("/login");
+}
+
+/** Faixa de aviso no topo da Caixa quando o WhatsApp cai: o que o atendente escrever não sai. */
 export function AvisoDesconectado() {
   const coletor = useStatusColetor();
-  if (!coletor.carregado || coletor.open) return null;
+  if (!coletor.carregado) return null;
+  let texto: string | null = null;
+  if (coletor.linhaAberta) {
+    // Conversa aberta na equipe: o aviso é da linha dela (a rota consultou a linha da chave).
+    if (!coletor.open) {
+      texto = `O WhatsApp da linha ${coletor.linhaAberta.rotulo} está desconectado. As mensagens não saem até reconectar.`;
+    }
+  } else if (coletor.linhas) {
+    // Na lista da equipe: identifica as desconectadas entre as linhas com conversa liberada.
+    const fora = coletor.linhas.filter((l) => l.connection !== "open");
+    if (fora.length > 0) {
+      const quem =
+        fora.length === 1 ? `da linha ${fora[0].rotulo}` : `das linhas ${fora.map((l) => l.rotulo).join(", ")}`;
+      texto = `O WhatsApp ${quem} está desconectado. As mensagens não saem até reconectar.`;
+    }
+  } else if (!coletor.open) {
+    // Painel do dono (linha única): como sempre.
+    texto = "O WhatsApp está desconectado. As mensagens não saem até reconectar.";
+  }
+  if (!texto) return null;
   return (
     <p role="alert" className="flex items-start gap-2 border-b border-line bg-danger-bg px-5 py-2.5 text-[12.5px] text-danger max-[860px]:px-4">
       <Icone nome="alert" tamanho={15} className="mt-px shrink-0" />
-      O WhatsApp está desconectado. As mensagens não saem até reconectar.
+      {texto}
     </p>
   );
 }

@@ -14,6 +14,7 @@ import {
   pendentesNovos,
 } from "@/lib/caixa-atualizacao";
 import { ErroAtribuicao, erroDaRespostaAtribuicao } from "@/lib/equipe/erro-atribuicao";
+import { eventoAbrirPaleta, podeBuscarNasMensagens } from "@/lib/paleta";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { useTempoReal } from "../TempoRealProvider";
 import { Button, cn, Icone } from "../ui";
@@ -121,7 +122,7 @@ function Vazio({ titulo, children }: { titulo: string; children?: ReactNode }) {
  * servidor (atualizados a cada 20 s); o que a IA está fazendo vem da fila de
  * envio a cada 10 s.
  */
-export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa; aviso?: ReactNode; className?: string }) {
+export function ListaConversas({ dados, className }: { dados: DadosCaixa; className?: string }) {
   const rotas = useRotas();
   const dono = rotas.modo === "dono";
   const pathname = usePathname();
@@ -512,8 +513,6 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
         todasEtiquetas={todasEtiquetas}
       />
 
-      {aviso}
-
       {modoBulk && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface-2 px-4 py-2 text-[12px]">
           <span className="font-mono font-semibold text-fg">
@@ -610,12 +609,17 @@ export function ListaConversas({ dados, aviso, className }: { dados: DadosCaixa;
                     Buscar em Todas
                   </Button>
                 ) : temExtras && <Button variant="ghost" size="sm" onClick={() => aplicar(padrao)}>Limpar filtros</Button>}
+                {podeBuscarNasMensagens(rotas.modo, filtro) && (
+                  <Button variant="subtle" size="sm" onClick={() => window.dispatchEvent(eventoAbrirPaleta(filtro))}>
+                    Buscar nas mensagens
+                  </Button>
+                )}
                 {filtro.trim() && <Button variant="ghost" size="sm" onClick={() => setFiltro("")}>Limpar busca</Button>}
               </div>
             </Vazio>
           ) : vista === "esperando" ? (
             <Vazio titulo="Ninguém esperando você">
-              <p>Quem escrever e ficar sem resposta aparece aqui, o mais antigo primeiro.</p>
+              <p>Quem escrever e ficar sem resposta aparece aqui: primeiro as que têm mensagem nova desde a sua última visita, depois as que esperam há mais tempo.</p>
               <Button variant="ghost" size="sm" className="mt-3" onClick={() => aplicar(padrao)}>
                 Ver todas as conversas
               </Button>

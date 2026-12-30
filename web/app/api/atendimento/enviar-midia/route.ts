@@ -11,6 +11,13 @@ import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equi
 import { registrarResposta } from "@/lib/equipe/quem";
 import { mimeDoNome, nomeSeguro } from "@/lib/nome-arquivo";
 import { urlDeControleDoPedido } from "@/lib/paths";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_MIDIA_INCERTA,
+  MSG_MIDIA_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -23,6 +30,20 @@ export async function POST(req: Request) {
     const a = await atendenteDoPedido();
     const form = await req.formData().catch(() => null);
     if (!form) return NextResponse.json({ error: "esperado multipart/form-data" }, { status: 400 });
+    // O cookie é compartilhado entre abas: uma aba velha, de outra conta, não pode
+    // enviar como a conta da sessão atual. Sem contaEsperada (cliente antigo), segue.
+    const contaEsperada = form.get("contaEsperada");
+    if (
+      typeof contaEsperada === "string" &&
+      contaEsperada &&
+      contaEsperada !== `${a.usuario.login}@${a.usuario.versao}`
+    ) {
+      return NextResponse.json(
+        { error: "Sua sessão trocou de conta. Recarregue a página antes de enviar." },
+        { status: 409 },
+      );
+    }
+    const idempotencia = form.get("idempotencia");
     const slug = String(form.get("slug") ?? "");
     exigirChat(a, slug);
     const kind = String(form.get("kind") ?? "");
@@ -48,23 +69,46 @@ export async function POST(req: Request) {
     const legenda = (await deveAssinar(a.usuario.login))
       ? assinar(caption, await nomeDeQuemEnvia(a.usuario.login))
       : caption;
-    const res = await fetch(`${urlDeControleDoPedido(slug)}/send-media`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jid, kind, path: abs,
-        caption: legenda,
-        fileName: kind === "document" ? fileName : undefined,
-        mimetype: file.type || mimeDoNome(fileName),
-        ...(typeof quotedId === "string" && quotedId ? { quotedId } : {}),
-        ator: "painel", usuario: a.usuario.login,
-      }),
-      // Vídeo grande demora no /send-media; 60s evita abortar e duplicar no reenvio.
-      signal: AbortSignal.timeout(60_000),
-    }).catch(() => null);
-    if (!res) return NextResponse.json({ error: "WhatsApp fora do ar agora — tenta de novo em instantes." }, { status: 502 });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) return NextResponse.json({ error: data.error ?? "falha no envio" }, { status: res.status || 502 });
+    let res: Response | null = null;
+    let erroTransporte: unknown;
+    try {
+      res = await fetch(`${urlDeControleDoPedido(slug)}/send-media`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jid, kind, path: abs,
+          caption: legenda,
+          fileName: kind === "document" ? fileName : undefined,
+          mimetype: file.type || mimeDoNome(fileName),
+          ...(typeof quotedId === "string" && quotedId ? { quotedId } : {}),
+          ...(typeof idempotencia === "string" && idempotencia ? { idempotencia } : {}),
+          ator: "painel", usuario: a.usuario.login,
+        }),
+        // Vídeo grande demora no /send-media; 60s evita abortar e duplicar no reenvio.
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (e) {
+      erroTransporte = e;
+    }
+    if (!res) {
+      return falhaDoControle({
+        status: 0,
+        data: null,
+        erroTransporte,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+      });
+    }
+    const data = await lerJsonControle(res);
+    if (!res.ok || !data || data.ok !== true) {
+      return falhaDoControle({
+        status: res.status,
+        data,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+        extras: extrasAntiFlood,
+      });
+    }
     await registrarResposta(slug, a.usuario.login);
     return NextResponse.json({ ok: true });
   } catch (e) {

@@ -47,6 +47,6 @@ export async function POST(req: Request) {
       ...(typeof data.enviados === "number" ? { enviados: data.enviados } : {}),
     });
   } catch {
-    return NextResponse.json({ error: "Coletor offline." }, { status: 502 });
+    return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
   }
 }

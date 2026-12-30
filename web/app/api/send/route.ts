@@ -7,6 +7,13 @@ import { DONO } from "@/lib/equipe/atribuicoes";
 import { jidConfereComChave } from "@/lib/equipe/destino";
 import { registrarResposta } from "@/lib/equipe/quem";
 import { linhaIdDoPedido, slugPuroDoPedido, urlDeControleDoPedido } from "@/lib/paths";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_ENVIO_INCERTO,
+  MSG_ENVIO_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -24,6 +31,8 @@ interface Body {
   citar?: string;
   /** true = segura até a entrega terminar (formato v1); default = 202 com ticket. */
   aguardar?: boolean;
+  /** Chave de idempotência do reenvio de falha (id da falha no navegador). */
+  idempotencia?: string;
   decorrido_s?: number;
   latenciaMaxima_s?: number;
   tempoHumano_s?: number;
@@ -68,13 +77,15 @@ export async function POST(req: Request) {
   }
   const controle = urlDeControleDoPedido(chave);
 
+  let res: Response | null = null;
+  let erroTransporte: unknown;
   try {
     // A assinatura é só de quem manda pelo painel com assinatura ativa e departamento;
     // Basic (MCP/plantão/sync) e `humano: true` não têm `meta` e saem sem assinatura.
     const nome = meta && (await deveAssinar(meta.usuario)) ? await nomeDeQuemEnvia(meta.usuario) : null;
     const baloesEnviados = nome ? assinarBaloes(baloes, nome) : baloes;
     const textoEnviado = nome ? assinar(text, nome) : text;
-    const res = await fetch(`${controle}/send`, {
+    res = await fetch(`${controle}/send`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -90,6 +101,7 @@ export async function POST(req: Request) {
         ...(body.urgencia ? { urgencia: body.urgencia } : {}),
         ...(body.citar ? { citar: body.citar } : {}),
         ...(body.aguardar === true ? { aguardar: true } : {}),
+        ...(typeof body.idempotencia === "string" && body.idempotencia ? { idempotencia: body.idempotencia } : {}),
         ...(typeof body.decorrido_s === "number" ? { decorrido_s: body.decorrido_s } : {}),
         ...(typeof body.latenciaMaxima_s === "number" ? { latenciaMaxima_s: body.latenciaMaxima_s } : {}),
         ...(typeof body.tempoHumano_s === "number" ? { tempoHumano_s: body.tempoHumano_s } : {}),
@@ -99,26 +111,33 @@ export async function POST(req: Request) {
       // server cancela a entrega entre passos.
       signal: req.signal,
     });
-    const data = (await res.json()) as Record<string, unknown> & { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return NextResponse.json(
-        {
-          error: data.error ?? "falha no envio",
-          ...(data.anti_flood ? { anti_flood: data.anti_flood } : {}),
-        },
-        { status: res.status || 502 },
-      );
-    }
-    if (meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
-    // 202 = ticket agendado (entrega humanizada assíncrona); 200 = síncrono/aguardar.
-    return NextResponse.json({ ...data, linha: linhaId }, { status: res.status });
   } catch (err) {
     if (req.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
       return NextResponse.json({ ok: false, cancelado: true }, { status: 499 });
     }
-    return NextResponse.json(
-      { error: "Coletor offline — inicie o coletor para enviar." },
-      { status: 502 },
-    );
+    erroTransporte = err;
   }
+  if (!res) {
+    // Só a conexão recusada garante que nada saiu; queda no meio do pedido fica em dúvida.
+    return falhaDoControle({
+      status: 0,
+      data: null,
+      erroTransporte,
+      incerta: MSG_ENVIO_INCERTO,
+      semConexao: MSG_ENVIO_SEM_CONEXAO,
+    });
+  }
+  const data = await lerJsonControle(res);
+  if (!res.ok || !data || data.ok !== true) {
+    return falhaDoControle({
+      status: res.status,
+      data,
+      incerta: MSG_ENVIO_INCERTO,
+      semConexao: MSG_ENVIO_SEM_CONEXAO,
+      extras: extrasAntiFlood,
+    });
+  }
+  if (meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
+  // 202 = ticket agendado (entrega humanizada assíncrona); 200 = síncrono/aguardar.
+  return NextResponse.json({ ...data, linha: linhaId }, { status: res.status });
 }

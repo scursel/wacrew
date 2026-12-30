@@ -142,19 +142,19 @@ function DepartamentoItem({ departamento, usuarios, nomeDono, rodar }: {
       <fieldset disabled={ocupado} className="mt-4">
         <legend className="text-[12.5px] font-medium text-fg-dim">Membros</legend>
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-          <label className="flex items-center gap-2 text-[13px] text-fg">
+          <label className="flex min-h-6 cursor-pointer items-center gap-2 text-[13px] text-fg max-[860px]:min-h-10">
             <input type="checkbox" checked={departamento.membros.includes("@dono")} onChange={(e) => void mudarMembro("@dono", e.target.checked)} />
             {nomeDono} <span className="text-fg-faint">(você)</span>
           </label>
           {ativos.map((u) => (
-            <label key={u.login} className="flex items-center gap-2 text-[13px] text-fg">
+            <label key={u.login} className="flex min-h-6 cursor-pointer items-center gap-2 text-[13px] text-fg max-[860px]:min-h-10">
               <input type="checkbox" checked={departamento.membros.includes(u.login)} onChange={(e) => void mudarMembro(u.login, e.target.checked)} />
               {u.nome} <span className="text-fg-faint">@{u.login}</span>
             </label>
           ))}
         </div>
       </fieldset>
-      <label className="mt-3 flex cursor-pointer items-center gap-2 border-t border-line pt-3 text-[12.5px] text-fg-dim">
+      <label className="mt-3 flex min-h-10 cursor-pointer items-center gap-2 border-t border-line py-2 text-[12.5px] text-fg-dim max-[860px]:min-h-12">
         <input
           type="checkbox"
           checked={Boolean(departamento.roundRobin)}

@@ -1,4 +1,6 @@
 import { Fragment } from "react";
+import type { AtendimentoComAutor, LeitorConversa } from "@/lib/autores-conversa";
+import { autoria } from "@/lib/caixa";
 import {
   type ChatContacts,
   numberFromJid,
@@ -9,6 +11,12 @@ import {
 
 export type Contacts = ChatContacts;
 export { numberFromJid, senderLabel };
+
+export function atendimentoParaLeitor(atendimento: AtendimentoComAutor | null | undefined, leitor: LeitorConversa) {
+  if (!atendimento?.autor) return atendimento;
+  const autor = autoria(atendimento.autor, leitor.donoLogin, false, leitor);
+  return autor ? { ...atendimento, atendente: autor.quem } : atendimento;
+}
 
 export function formatTime(iso: string): string {
   const d = new Date(iso);

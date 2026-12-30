@@ -1,18 +1,22 @@
 import { atividadeDiaria } from './clientes-tabela';
+import { atribuicaoDaConversa, contextoAtribuicao } from './caixa-dados';
 import { type Role, buildContacts, numberFromJid, roleOf } from './contacts';
 import { ehDoCliente, montarDashboard } from './dashboard';
 import { type GroupSummary, chaveDoGrupo, listGroups, readGroupRecords } from './data';
 import { lerUsuarios } from './equipe/usuarios';
+import { canonicoGlobal } from './equipe/quem';
 import { type GroupVerdict, evaluateGroup } from './inbox';
+import { nivelSlaDaEspera } from './aparencia';
 import { type CandidatoVisao, JANELA_MS, dispararClassificacao } from './orcamento-visao';
 import { fundirMensagens } from './dm-irmaos';
 import { resolverIrmaosDmDe } from './dm-conversa';
 import { lerContatosCrm } from './contatos-crm';
+import { lerExpedienteWeb } from './expediente-web';
 import { lerOS, previsaoAtrasada, type EstadoOS } from './os';
 import { lerOrcamentos, precisaVisao, resumirOrcamentos } from './orcamentos';
 import { formatarPlaca } from './placa';
 import { veiculoPrincipal, veiculosEfetivos } from './veiculos';
-import { type SlaBand, type SlaInfo, aguardandoValido, buildSlaInfo, relativeLabel } from './sla';
+import { type NivelSla, type SlaBand, type SlaInfo, aguardandoValido, buildSlaInfo, relativeLabel } from './sla';
 import { linhaPorId, linhasAtivas } from './linhas';
 import { registroDeLinhas } from './paths';
 import { readTriage, temMensagemNova, vistoEfetivo } from './triage';
@@ -53,11 +57,13 @@ export interface ClienteCard {
   waitingMs: number;
   /** Mensagem nova desde o visto efetivo (irmãos + baseline). */
   temMsgNova?: boolean;
-  /** Timestamp da mensagem-gatilho quando aguardando (pra ordenar verdes). */
+  /** ISO da última fala do cliente na espera; a régua de "parada" (>7 dias) mede por ele. */
   ultimaEsperaEm?: string | null;
   band: SlaBand | null;
   /** Rótulo do tempo de espera ("há 26h") quando aguardando. */
   waitingLabel: string | null;
+  /** Nível do SLA de 1ª resposta do departamento da conversa (a mesma avaliação da Caixa e do Hoje); null sem meta ou sem espera. */
+  slaNivel?: NivelSla | null;
   /** Orçamentos que a conta mandou (texto, PDF, foto lida pela IA ou marcação manual). */
   orcamentos: number;
   ultimoOrcamento: string | null;
@@ -170,7 +176,7 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
   const multiLinha = linhasAtivas(registroLinhas).length > 1;
   const linhaRotuloDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.rotulo : undefined);
   const linhaCorDaLinha = (id?: string) => (id ? linhaPorId(id, registroLinhas)?.cor : undefined);
-  const [groups, contacts, triage, equipe, orcStore, crm, osMap, baseline] = await Promise.all([
+  const [groups, contacts, triage, equipe, orcStore, crm, osMap, baseline, ctxAtribuicao, canonicoDe, expediente] = await Promise.all([
     listGroups(),
     buildContacts(),
     readTriage(),
@@ -179,7 +185,15 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
     lerContatosCrm().catch(() => null),
     lerOS().catch((): Record<string, EstadoOS> => ({})),
     lerBaseline(),
+    contextoAtribuicao().catch(() => null),
+    canonicoGlobal().catch(() => (s: string) => s),
+    lerExpedienteWeb(),
   ]);
+  // Meta de 1ª resposta por departamento (min de expediente), como na Caixa; sem meta, o anel segue a régua de tempo.
+  const metasSla = new Map<string, number>();
+  for (const d of ctxAtribuicao?.departamentos ?? []) {
+    if (d.metaPrimeiraRespostaMin && d.metaPrimeiraRespostaMin > 0) metasSla.set(d.id, d.metaPrimeiraRespostaMin);
+  }
   const paraVisao: Array<CandidatoVisao & { ts: string }> = [];
   const existentes = new Set(groups.map((g) => chaveDoGrupo(g)));
 
@@ -190,6 +204,8 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
       const verdict = evaluateGroup(messages, contacts);
       const sla = esperaDoChat(verdict, triage.resolved[chave], now);
       const aguardando = sla !== null;
+      // Departamento pela atribuição canônica (DM partida telefone × LID é uma conversa só), como na Caixa.
+      const departamentoId = ctxAtribuicao ? atribuicaoDaConversa(canonicoDe(chave), ctxAtribuicao).departamento : null;
       // Papel de quem mandou: a equipe conversando no grupo não é demanda do cliente.
       const comPapel = messages.map((m) => ({
         timestamp: m.timestamp,
@@ -245,6 +261,9 @@ export async function buildClientes(): Promise<ClienteLinha[]> {
         waitingMs: sla?.waitingMs ?? 0,
         temMsgNova,
         ultimaEsperaEm: sla && verdict ? verdict.timestamp : null,
+        slaNivel: sla
+          ? nivelSlaDaEspera(sla.waitingSince, departamentoId ? metasSla.get(departamentoId) : undefined, now, expediente)
+          : null,
         band: sla?.band ?? null,
         waitingLabel: sla?.label ?? null,
         orcamentos: orc.total,

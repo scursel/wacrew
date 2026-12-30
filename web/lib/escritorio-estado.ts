@@ -455,6 +455,8 @@ function construirClienteEscritorio(slug: string, c: ContextoMontagemEscritorio)
     etiquetas: triage.etiquetas?.[slug] ?? (repoNome ? [repoNome] : []),
     aguardando,
     waitingMs,
+    // A parada mede pela última fala do cliente, não pelo início da espera: quem voltou a escrever reativa.
+    ultimaEsperaEm: esperando?.ultimaEm ?? null,
     band: esperando?.faixa ?? null,
     waitingLabel: esperando?.ha ?? null,
     atividade30d,
@@ -631,7 +633,7 @@ export function montarClientesAutocenter(
     });
   }
 
-  return ordenarCards([...porCanonico.values()]);
+  return ordenarCards([...porCanonico.values()], agora);
 }
 
 interface MontarEscritorioAutocenter {
@@ -749,7 +751,7 @@ function montarCardsEscritorio(
     }));
 
   return {
-    clientes: ordenarCards(cards),
+    clientes: ordenarCards(cards, agora),
     clientesAutocenter,
     presencas,
     autonomo: triage.autonomo ?? {},

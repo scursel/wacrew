@@ -69,14 +69,19 @@ export function MenuConta({
 
   if (!aberto) return null;
 
-  const posicao = ancora === "trilho" ? "left-[64px] bottom-2" : "right-2 bottom-[calc(100%+8px)]";
+  // O menu abre pra cima: em tela baixa (celular deitado) a altura é limitada
+  // com dvh e o conteúdo rola, em vez de vazar pra fora da tela.
+  const posicao =
+    ancora === "trilho"
+      ? "left-[64px] bottom-2 max-h-[calc(100dvh-2rem)]"
+      : "right-2 bottom-[calc(100%+8px)] max-h-[calc(100dvh-7rem)]";
 
   return (
     <div
       ref={ref}
       role="menu"
       aria-label="Conta e seções"
-      className={`pop-in absolute z-50 w-60 rounded-[12px] border border-line bg-surface p-1.5 [box-shadow:var(--float)] ${posicao}`}
+      className={`pop-in absolute z-50 w-60 overflow-y-auto rounded-[12px] border border-line bg-surface p-1.5 [box-shadow:var(--float)] ${posicao}`}
     >
       <div className="px-3 pb-2 pt-1.5 text-[12.5px] text-fg-faint">
         Conectado como <span className="font-medium text-fg">{usuario}</span>

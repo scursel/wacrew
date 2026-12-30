@@ -4,6 +4,7 @@ import {
   type LinhaCliente,
   atividadeDiaria,
   contagemDosSegmentos,
+  contarParados,
   ehTrabalho,
   filtrarLinhas,
   ordenarLinhas,
@@ -141,6 +142,23 @@ describe('filtrarLinhas', () => {
       grupos: 3,
       dms: 2,
     });
+  });
+});
+
+describe('contarParados', () => {
+  it('conta pela última mensagem, não pelo início da espera, e ignora silenciado', () => {
+    const base = { aguardando: true, waitingMs: 20 * 86_400_000 };
+    expect(
+      contarParados(
+        [
+          linha({ ...base, ultimaEsperaEm: '2026-10-12T12:00:00Z' }), // voltou a escrever hoje
+          linha({ ...base, ultimaEsperaEm: '2026-10-01T12:00:00Z' }),
+          linha({ ...base, ultimaEsperaEm: '2026-10-01T12:00:00Z', silenciado: true }),
+          linha({ ...base, aguardando: false }),
+        ],
+        AGORA,
+      ),
+    ).toBe(1);
   });
 });
 

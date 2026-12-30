@@ -3,6 +3,13 @@ import { NextResponse } from "next/server";
 import { jidConfereComChave } from "@/lib/equipe/destino";
 import { urlDeControleDoPedido } from "@/lib/paths";
 import { resolveOutboundMedia } from "@/lib/outbound-media";
+import {
+  extrasAntiFlood,
+  falhaDoControle,
+  lerJsonControle,
+  MSG_MIDIA_INCERTA,
+  MSG_MIDIA_SEM_CONEXAO,
+} from "@/lib/resposta-controle";
 
 export const runtime = "nodejs";
 
@@ -76,23 +83,39 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "mídia inválida" }, { status: 400 });
   }
 
+  let res: Response | null = null;
+  let erroTransporte: unknown;
   try {
-    const res = await fetch(`${controle}/send-media`, {
+    res = await fetch(`${controle}/send-media`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ jid, kind, path: abs, caption, fileName, mimetype }),
       signal: AbortSignal.timeout(15_000),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string; anti_flood?: unknown };
-    if (res.status === 429 && data.anti_flood) {
-      return NextResponse.json({ error: data.error ?? "envio recusado", anti_flood: data.anti_flood }, { status: 429 });
+  } catch (e) {
+    erroTransporte = e;
+  }
+  try {
+    if (!res) {
+      return falhaDoControle({
+        status: 0,
+        data: null,
+        erroTransporte,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+      });
     }
-    if (!res.ok || !data.ok) {
-      return NextResponse.json({ error: data.error ?? "falha no envio" }, { status: 500 });
+    const data = await lerJsonControle(res);
+    if (!res.ok || !data || data.ok !== true) {
+      return falhaDoControle({
+        status: res.status,
+        data,
+        incerta: MSG_MIDIA_INCERTA,
+        semConexao: MSG_MIDIA_SEM_CONEXAO,
+        extras: extrasAntiFlood,
+      });
     }
     return NextResponse.json({ ok: true });
-  } catch (e) {
-    return NextResponse.json({ error: e instanceof Error ? e.message : "erro" }, { status: 500 });
   } finally {
     if (tmp) await unlink(tmp).catch(() => {});
   }

@@ -206,15 +206,29 @@ describe('fila com as atribuições gravadas em .equipe', () => {
     await mkdir(eq(), { recursive: true });
     await writeFile(
       join(eq(), 'usuarios.json'),
-      JSON.stringify([{ login: 'ana', nome: 'Ana Souza', senha: 'scrypt$x$y', ativo: true, versao: 1, chats: [], criadoEm: '2026-10-06T12:00:00.000Z', ultimoAcesso: null }]),
+      JSON.stringify([
+        { login: 'ana', nome: 'Ana Souza', senha: 'scrypt$x$y', ativo: true, versao: 1, chats: [], criadoEm: '2026-10-06T12:00:00.000Z', ultimoAcesso: null },
+        { login: 'bia', nome: 'Bia Lima', senha: 'scrypt$x$y', ativo: true, versao: 1, chats: [], criadoEm: '2026-10-06T12:00:00.000Z', ultimoAcesso: null },
+      ]),
     );
     await writeFile(join(eq(), 'departamentos.json'), JSON.stringify(DEPARTAMENTOS));
     await writeFile(join(eq(), 'atribuicoes.json'), JSON.stringify({ 'dm-tel': ATRIBUICAO_IA }));
     const canonicoDe = (slug: string) => (slug === 'dm-lid' ? 'dm-tel' : slug);
 
-    const f = await mod.filaDaEquipe(new Set(), canonicoDe, [grupo('dm-tel'), grupo('dm-lid')], 'ana');
+    const f = await mod.filaDaEquipe(
+      new Set(),
+      canonicoDe,
+      [
+        { ...grupo('dm-tel'), lastPreview: 'Você: já separei', lastAuthor: { fromMe: true, ator: 'painel', usuario: 'ana' } },
+        { ...grupo('dm-lid'), lastPreview: 'Você: já separei', lastAuthor: { fromMe: true, ator: 'painel', usuario: 'bia' } },
+      ],
+      'ana',
+    );
 
     expect(f.eu).toBe('ana');
+    // A autoria da prévia é por leitor: "Você" só no próprio envio; o da colega vem com o nome dela.
+    expect(f.conversas[0]?.previa).toBe('Você: já separei');
+    expect(f.conversas[1]?.previa).toBe('Bia Lima: já separei');
     expect(f.departamentos).toEqual([
       { id: 'suporte', nome: 'Suporte' },
       { id: 'financeiro', nome: 'Financeiro' },
@@ -233,6 +247,91 @@ describe('fila com as atribuições gravadas em .equipe', () => {
     expect(f.eu).toBe(DONO);
     expect(f.meusDepartamentos).toEqual(['suporte', 'financeiro']);
     expect(f.departamentos).toHaveLength(2);
+  });
+
+  it('filaDaEquipe: a prévia aplica a autoria de quem olha (Você, nome da colega, Loja)', async () => {
+    await mkdir(eq(), { recursive: true });
+    await writeFile(
+      join(eq(), 'usuarios.json'),
+      JSON.stringify([
+        { login: 'ana', nome: 'Ana Souza', senha: 'x', ativo: true, versao: 1, chats: [], criadoEm: '' },
+        { login: 'bia', nome: 'Bia Lima', senha: 'x', ativo: true, versao: 1, chats: [], criadoEm: '' },
+      ]),
+    );
+    const comAutor = (slug: string, lastAuthor: GroupSummary['lastAuthor']) =>
+      ({ ...grupo(slug), lastPreview: 'Você: texto', lastAuthor }) as GroupSummary;
+    const f = await mod.filaDaEquipe(
+      new Set(),
+      (s) => s,
+      [
+        comAutor('dm-propria', { fromMe: true, ator: 'painel', usuario: 'ana' }),
+        comAutor('dm-colega', { fromMe: true, ator: 'painel', usuario: 'bia' }),
+        comAutor('dm-celular', { fromMe: true, origem: 'celular' }),
+        comAutor('dm-sem-carimbo', null),
+        { ...grupo('dm-recebida'), lastPreview: 'Carla: oi' },
+      ],
+      'ana',
+    );
+    expect(f.conversas.map((c) => c.previa)).toEqual([
+      'Você: texto',
+      'Bia Lima: texto',
+      'Loja: texto',
+      // Sem carimbo (resumo montado à mão, legado): a prévia fica como veio.
+      'Você: texto',
+      'Carla: oi',
+    ]);
+  });
+
+  it('filaDoDono: a prévia aplica a autoria de quem olha — dono vê Você só no próprio; administrador vê os nomes', async () => {
+    vi.stubEnv('PANEL_USER', 'operador');
+    try {
+      await mkdir(eq(), { recursive: true });
+      await writeFile(
+        join(eq(), 'usuarios.json'),
+        JSON.stringify([
+          { login: 'bia', nome: 'Bia Lima', senha: 'x', ativo: true, versao: 1, chats: [], criadoEm: '' },
+          { login: 'gerente', nome: 'Carlos Gerente', senha: 'x', ativo: true, versao: 1, chats: [], criadoEm: '' },
+        ]),
+      );
+      await writeFile(join(eq(), 'config.json'), JSON.stringify({ nomeDono: 'Marcos' }));
+      const raiz = join(tmp, 'data');
+      const msgPainel = (slug: string, usuario: string, texto: string) =>
+        `${JSON.stringify({
+          id: `m-${slug}`,
+          groupJid: `${slug.slice(3)}@s.whatsapp.net`,
+          group: slug,
+          sender: '5511000000000@s.whatsapp.net',
+          senderName: 'Você',
+          fromMe: true,
+          ator: 'painel',
+          usuario,
+          timestamp: '2026-12-15T12:00:00.000Z',
+          type: 'text',
+          text: texto,
+        })}\n`;
+      for (const [slug, usuario, texto] of [
+        ['dm-5511999990001', 'operador', 'do dono'],
+        ['dm-5511999990002', 'bia', 'da bia'],
+        ['dm-5511999990003', 'gerente', 'do gerente'],
+      ] as const) {
+        await mkdir(join(raiz, slug), { recursive: true });
+        await writeFile(join(raiz, slug, 'messages.jsonl'), msgPainel(slug, usuario, texto));
+      }
+      const previa = (f: Awaited<ReturnType<typeof mod.filaDoDono>>, slug: string) =>
+        f.conversas.find((c) => c.slug === slug)?.previa;
+
+      const dono = await mod.filaDoDono();
+      expect(previa(dono, 'dm-5511999990001')).toBe('Você: do dono');
+      expect(previa(dono, 'dm-5511999990002')).toBe('Bia Lima: da bia');
+      expect(previa(dono, 'dm-5511999990003')).toBe('Carlos Gerente: do gerente');
+
+      const admin = await mod.filaDoDono('gerente');
+      expect(previa(admin, 'dm-5511999990001')).toBe('Marcos: do dono');
+      expect(previa(admin, 'dm-5511999990002')).toBe('Bia Lima: da bia');
+      expect(previa(admin, 'dm-5511999990003')).toBe('Você: do gerente');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

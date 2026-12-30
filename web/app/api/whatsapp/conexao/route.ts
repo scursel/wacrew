@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, acao });
   } catch {
     return NextResponse.json(
-      { error: "Coletor offline — não foi possível falar com o serviço do WhatsApp." },
+      { error: "O serviço do WhatsApp está parado no servidor." },
       { status: 502 },
     );
   }
