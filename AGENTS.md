@@ -110,12 +110,16 @@ bloco); **`citacao`/`citacao_de`** (reply — o texto citado e quem mandou).
 ## Ferramentas do repo
 
 - Gerenciador: **npm** (NUNCA pnpm — quebra o node_modules). Subir tudo local: `npm run dev`.
-- Testes: `npm test` (vitest). Produção roda no Coolify, serviço `wacrew`: após o push,
-  reconstrua e atualize o serviço pela configuração existente do Coolify. Nesta máquina,
-  o compose fica em `/data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va/docker-compose.yml`
-  e usa este repositório como contexto de build. Execute:
-  `sudo sh -c 'cd /data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va && docker compose up -d --build'`.
-  Confira o healthcheck do container e a resposta
-  do painel; preserve o volume existente. Push na main não garante deploy automático.
+- Testes: `npm test` (vitest). Produção roda no Coolify como **application** `wacrew-app`
+  (uuid `os38zoscjiu1fsepirfjuqqg`, projeto `ml110`, ambiente `production`), com **auto-deploy
+  por webhook do GitHub** (verificado em 2026-12-30): push na `main` dispara build e troca de
+  container sozinho. Acompanhe com
+  `docker exec coolify-db psql -U coolify -d coolify -c "select id, status, commit from application_deployment_queues order by created_at desc limit 3;"`
+  e `docker ps | grep wacrew`. O compose gerado fica em
+  `/data/coolify/applications/os38zoscjiu1fsepirfjuqqg/` (o antigo
+  `/data/coolify/services/rifzrfkhm3uzvlvmmw4rc7va` **não existe mais**). Confira o healthcheck
+  do container novo e a resposta do painel em `http://100.115.118.6:3304/login` (bound no IP
+  Tailscale, não em localhost); preserve o volume existente. Se o webhook falhar, dispare o
+  deploy manual pelo painel do Coolify.
 - Escritório 2D (`/escritorio`): planta `50×36` do Autocenter (`scripts/gerar-escritorio-autocenter.cjs`),
   com bundles em `web/public/assets/office-sprites-bundle.json` e `web/public/assets/autocenter-sprites-addon.json`.
