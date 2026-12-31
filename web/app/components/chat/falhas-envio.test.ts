@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { identidadeConta } from '@/lib/equipe/conta';
 import { chaveConversa, erroDeEnvio, gravarFalhas, incluirFalha, lerFalhas } from './falhas-envio';
-import { gravarRascunho, lerRascunho, removerRascunho } from './rascunhos';
+import { campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, removerRascunho, reservaEnvio } from './rascunhos';
 
 const chave = chaveConversa('ana', 'oficina--dm-5511999999999');
 const falha = {
@@ -28,6 +28,50 @@ afterEach(() => {
 });
 
 describe('falhas de envio', () => {
+  it('recupera texto e legenda do campo principal sobre uma cópia local antiga', () => {
+    dados.set(chave, 'Texto antigo');
+    expect(lerRascunho(chave, campoDaReserva({ ...falha, anexos: [] }))).toBe('Olá');
+    const file = new File(['anexo'], 'arquivo.txt');
+    const anexo = { file, id: falha.id, caption: '' };
+    const recuperado = campoDaReserva({ ...falha, file, anexos: [anexo] });
+    const campo = lerRascunho(chave, recuperado);
+    expect(legendaDoAnexo('document', '', campo)).toEqual({ legenda: falha.text, usouCampo: true });
+    expect(campoDaReserva({ ...falha, file, anexos: [{ ...anexo, caption: 'Editada' }] })).toBeUndefined();
+    expect(campoDaReserva({ ...falha, file, anexos: [anexo], campo: '' })).toBe('');
+  });
+
+  it('o áudio ignora o texto da conversa e nunca o consome como legenda', () => {
+    const file = new File(['ptt'], 'audio.webm', { type: 'audio/webm' });
+    const item = { ...falha, text: '', file, anexos: [{ id: falha.id, file, caption: '' }] };
+    expect(campoDaReserva(item)).toBeUndefined();
+    expect(legendaDoAnexo('audio', '', 'meu rascunho')).toEqual({ legenda: '', usouCampo: false });
+    expect(legendaDoAnexo('image', 'legenda', 'outro texto')).toEqual({ legenda: 'legenda', usouCampo: false });
+  });
+
+  it('só inicia a gravação seguinte depois de terminar a limpeza da mesma reserva', async () => {
+    const aberturas: { onerror?: () => void; error: Error }[] = [];
+    vi.stubGlobal('indexedDB', { open() {
+      const req = { error: new Error('indisponível') };
+      aberturas.push(req);
+      return req;
+    } });
+    const apagar = reservaEnvio(chave, null).catch(() => {});
+    const gravar = reservaEnvio(chave, { ...falha, anexos: [] }).catch(() => {});
+    await Promise.resolve();
+    expect(aberturas).toHaveLength(1);
+    aberturas[0]!.onerror!();
+    await apagar;
+    await vi.waitFor(() => expect(aberturas).toHaveLength(2));
+    aberturas[1]!.onerror!();
+    await gravar;
+  });
+  it('limpa a chave da aba mesmo quando o acesso ao armazenamento local é bloqueado', () => {
+    const aba = window.localStorage;
+    vi.stubGlobal('window', { get localStorage() { throw new Error('bloqueado'); }, sessionStorage: aba });
+    expect(gravarRascunho(chave, 'oi')).toBe('aba');
+    removerRascunho(chave, 'oi');
+    expect(aba.getItem(chave)).toBeNull();
+  });
   it('recupera a última edição na aba quando a cota acaba e limpa só o texto concluído', () => {
     const aba = new Map<string, string>();
     vi.stubGlobal('window', {

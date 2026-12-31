@@ -12,7 +12,7 @@ import { checarSessao, useRotas } from "../RotasPainel";
 import { enviarArquivo, kindOf } from "./enviar-arquivo";
 import { enviarTexto } from "./enviar-texto";
 import { erroDeEnvio, type FalhaEnvio, novoIdEnvio } from "./falhas-envio";
-import { type AnexoPendente, gravarRascunho, lerRascunho, removerRascunho, reservaEnvio } from "./rascunhos";
+import { type AnexoPendente, campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, removerRascunho, reservaEnvio } from "./rascunhos";
 import { Button, IconButton, Icone } from "../ui";
 
 /* Compositor da conversa: rascunho da IA, bandeja de anexos múltiplos + drag-and-drop,
@@ -214,6 +214,8 @@ export function Composer({
   // A Timeline remonta por conta, linha e conversa. Só restaura o que não coube na fila.
   useEffect(() => {
     let ativa = true;
+    const chave = `wac-draft:${chaveLocal}`;
+    const inicial = lerRascunho(chave);
     reservaEnvio(chaveLocal).then((item) => {
       if (!ativa || !item) return;
       setReserva(item);
@@ -221,8 +223,10 @@ export function Composer({
       if (item.file) {
         const salvos = item.anexos.map((a) => anexo(a.file, a.id, a.caption));
         setPending((lista) => [...salvos, ...lista]);
-      } else if (draftKeyRef.current === `wac-draft:${chaveLocal}`) {
-        setText((atual) => atual || item.text);
+      }
+      if (draftKeyRef.current === chave) {
+        const recuperado = lerRascunho(chave, campoDaReserva(item));
+        setText((atual) => atual === inicial ? recuperado : atual);
       }
     }).catch(() => { /* navegador sem IndexedDB */ });
     return () => { ativa = false; };
@@ -298,7 +302,7 @@ export function Composer({
   function atualizarBandeja(lista: PendingAttachment[]) {
     pendingRef.current = lista;
     setPending(lista);
-    if (reserva?.file && lista[0]?.id === reserva.id) void salvarReserva(reserva, lista);
+    if (reserva?.file && lista[0]?.id === reserva.id) void salvarReserva(reserva, lista, modoNota ? undefined : text);
   }
 
   function enqueueFiles(files: FileList | File[]) {
@@ -596,17 +600,15 @@ export function Composer({
     if (!reserva) return;
     setReserva(null);
     if (!reservaSalva) return;
-    void reservaEnvio(chaveLocal, null).catch(() => setError("Não foi possível limpar a cópia local. Confira a conversa antes de reenviar."));
+    void reservaEnvio(chaveLocal, null, reserva.id).catch(() => setError("Não foi possível limpar a cópia local. Confira a conversa antes de reenviar."));
   }
 
-  async function salvarReserva(item: FalhaEnvio, fila: AnexoPendente[]) {
+  async function salvarReserva(item: FalhaEnvio, fila: AnexoPendente[], campo?: string) {
     const anexos = fila.map(({ id, file, caption }) => ({ id, file, caption }));
     try {
-      await reservaEnvio(chaveLocal, { ...item, anexos });
+      await reservaEnvio(chaveLocal, { ...item, anexos, campo });
       setReservaSalva(true);
     } catch {
-      // Uma versão antiga pode conter um anexo já removido pelo operador.
-      await reservaEnvio(chaveLocal, null).catch(() => {});
       setReservaSalva(false);
     }
   }
@@ -687,7 +689,7 @@ export function Composer({
       const fallbackCaption = text.trim();
       for (let i = 0; i < items.length; i++) {
         const item = items[i]!;
-        const cap = item.caption.trim() || (i === 0 ? fallbackCaption : "");
+        const { legenda: cap, usouCampo } = legendaDoAnexo(item.kind, item.caption, i === 0 ? fallbackCaption : "");
         const anterior = reserva?.id === item.id ? reserva : null;
         const citado = i === 0 ? replyTo?.id ?? anterior?.quotedId : undefined;
         const id = anterior && (anterior.text !== cap || anterior.quotedId !== citado) ? novoIdEnvio() : item.id;
@@ -697,7 +699,7 @@ export function Composer({
         }
         if (resultado !== "falha-sem-salvar") removePending(item.id);
         if (i === 0 && resultado !== "falha-sem-salvar") {
-          if (!item.caption.trim()) concluirRascunho(fallbackCaption);
+          if (usouCampo) concluirRascunho(fallbackCaption);
           onCancelReply?.();
         }
         if (resultado !== "enviado") return;
@@ -946,14 +948,14 @@ export function Composer({
                 )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="truncate text-[12px] font-medium text-fg">{item.file.name}</div>
-                  <input
+                  {item.kind !== "audio" && <input
                     type="text"
                     value={item.caption}
                     readOnly={sending}
                     onChange={(e) => updatePendingCaption(item.id, e.target.value)}
                     placeholder={idx === 0 && pending.length === 1 ? "Legenda opcional (ou use o campo abaixo)…" : "Legenda opcional…"}
                     className="w-full rounded-[6px] border border-line bg-surface px-2 py-1 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
-                  />
+                  />}
                 </div>
                 <button
                   type="button"
@@ -1036,7 +1038,12 @@ export function Composer({
           ref={taRef}
           value={text}
           onChange={(e) => {
-            if (!modoNota && reserva && !reserva.file && !e.target.value.trim()) limparReserva();
+            if (!modoNota && reserva) {
+              if (!reserva.file && !e.target.value.trim()) limparReserva();
+              else if (!reserva.file || (pending[0]?.kind !== "audio" && !pending[0]?.caption.trim())) {
+                void salvarReserva(reserva, reserva.file ? pending : [], e.target.value);
+              }
+            }
             setText(e.target.value);
             setCursorPos(e.target.selectionStart ?? e.target.value.length);
           }}
