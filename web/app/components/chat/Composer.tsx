@@ -12,7 +12,7 @@ import { checarSessao, useRotas } from "../RotasPainel";
 import { enviarArquivo, kindOf } from "./enviar-arquivo";
 import { enviarTexto } from "./enviar-texto";
 import { erroDeEnvio, type FalhaEnvio, novoIdEnvio } from "./falhas-envio";
-import { type AnexoPendente, campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, removerRascunho, reservaEnvio } from "./rascunhos";
+import { type AnexoPendente, campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, mencoesDoTexto, removerRascunho, reservaEnvio } from "./rascunhos";
 import { Button, IconButton, Icone } from "../ui";
 
 /* Compositor da conversa: rascunho da IA, bandeja de anexos múltiplos + drag-and-drop,
@@ -134,6 +134,7 @@ export function Composer({
   const [rascunhoCarregado, setRascunhoCarregado] = useState("");
   const [armazenamento, setArmazenamento] = useState<ReturnType<typeof gravarRascunho>>("local");
   const [reserva, setReserva] = useState<FalhaEnvio | null>(null);
+  const campoReservaRef = useRef<string | undefined>(undefined);
   const [reservaSalva, setReservaSalva] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -188,7 +189,6 @@ export function Composer({
   // A chave da nota é distinta, inclusive quando a confirmação chega depois da troca de modo.
   useEffect(() => {
     setText(lerRascunho(draftKey));
-    mentionsRef.current.clear();
     setError(null);
     setRascunhoCarregado(draftKey);
     const concluir = (e: Event) => setText((prev) => prev.trim() === (e as CustomEvent<string>).detail ? "" : prev);
@@ -218,6 +218,10 @@ export function Composer({
     const inicial = lerRascunho(chave);
     reservaEnvio(chaveLocal).then((item) => {
       if (!ativa || !item) return;
+      campoReservaRef.current = item.campo;
+      if (item.mencoesDoCampo instanceof Map && !mentionsRef.current.size) {
+        mentionsRef.current = new Map(item.mencoesDoCampo);
+      }
       setReserva(item);
       setReservaSalva(true);
       if (item.file) {
@@ -287,6 +291,9 @@ export function Composer({
   const reservaUsaCampo = reserva !== null && campoDaReserva({ ...reserva, anexos: pending }) !== undefined;
 
   function editarTexto(texto: string) {
+    if (!modoNota && mentionsRef.current.size) {
+      mentionsRef.current = mencoesDoTexto(texto, mentionsRef.current);
+    }
     if (!modoNota && reservaUsaCampo) {
       if (!reserva.file && !texto.trim()) limparReserva();
       else void salvarReserva(reserva, reserva.file ? pending : [], texto);
@@ -312,7 +319,10 @@ export function Composer({
   function atualizarBandeja(lista: PendingAttachment[]) {
     pendingRef.current = lista;
     setPending(lista);
-    if (reserva?.file && lista[0]?.id === reserva.id) void salvarReserva(reserva, lista, modoNota ? undefined : text);
+    if (reserva?.file && lista[0]?.id === reserva.id) {
+      // A bandeja continua visível na nota, mas a legenda pertence à resposta.
+      void salvarReserva(reserva, lista, modoNota ? campoReservaRef.current : text);
+    }
   }
 
   function enqueueFiles(files: FileList | File[]) {
@@ -545,14 +555,6 @@ export function Composer({
     });
   }
 
-  function activeMentions(body: string): string[] | undefined {
-    const jids: string[] = [];
-    for (const [mentionName, jid] of mentionsRef.current.entries()) {
-      if (body.includes(`@${mentionName}`)) jids.push(jid);
-    }
-    return jids.length > 0 ? jids : undefined;
-  }
-
   async function startRecording() {
     if (!hasMic || recState !== "idle" || semDestino || sending) return;
     setError(null);
@@ -608,6 +610,7 @@ export function Composer({
 
   function limparReserva() {
     if (!reserva) return;
+    if (!reserva.file && text.trim() === reserva.text) mentionsRef.current.clear();
     setReserva(null);
     if (!reservaSalva) return;
     void reservaEnvio(chaveLocal, null, reserva.id).catch(() => setError("Não foi possível limpar a cópia local. Confira a conversa antes de reenviar."));
@@ -615,8 +618,10 @@ export function Composer({
 
   async function salvarReserva(item: FalhaEnvio, fila: AnexoPendente[], campo?: string) {
     const anexos = fila.map(({ id, file, caption }) => ({ id, file, caption }));
+    campoReservaRef.current = campo;
+    const mencoesDoCampo = item.file ? undefined : mencoesDoTexto(campo ?? item.text, mentionsRef.current);
     try {
-      await reservaEnvio(chaveLocal, { ...item, anexos, campo });
+      await reservaEnvio(chaveLocal, { ...item, anexos, campo, mencoesDoCampo });
       setReservaSalva(true);
     } catch {
       setReservaSalva(false);
@@ -723,11 +728,14 @@ export function Composer({
   async function sendText() {
     const body = text.trim();
     const anterior = reserva && !reserva.arquivo && reserva.text === body ? reserva : null;
-    const mentions = activeMentions(body) ?? anterior?.mentions;
+    const ativas = mencoesDoTexto(body, mentionsRef.current);
+    const mentions = ativas.size ? [...ativas.values()] : anterior?.mentions;
     const quotedId = replyTo?.id ?? anterior?.quotedId;
     const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId }) : null;
     if (!pedido || sending) return;
-    const id = anterior && anterior.quotedId === quotedId ? anterior.id : novoIdEnvio();
+    const mesmaTentativa = anterior && anterior.quotedId === quotedId &&
+      JSON.stringify(anterior.mentions ?? []) === JSON.stringify(mentions ?? []);
+    const id = mesmaTentativa ? anterior.id : novoIdEnvio();
     const focoNoCampo = document.activeElement === taRef.current;
     setSending(true);
     setError(null);

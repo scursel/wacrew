@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { identidadeConta } from '@/lib/equipe/conta';
 import { chaveConversa, erroDeEnvio, gravarFalhas, incluirFalha, lerFalhas } from './falhas-envio';
-import { campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, removerRascunho, reservaEnvio } from './rascunhos';
+import { campoDaReserva, gravarRascunho, legendaDoAnexo, lerRascunho, mencoesDoTexto, removerRascunho, reservaEnvio } from './rascunhos';
 
 const chave = chaveConversa('ana', 'oficina--dm-5511999999999');
 const falha = {
@@ -47,6 +47,14 @@ describe('falhas de envio', () => {
     const anexo = { file, id: falha.id, caption: '' };
     expect(campoDaReserva({ ...editada, file, anexos: [anexo] })).toBe('Olá 😀');
     expect(campoDaReserva({ ...falha, file, campo: falha.text, anexos: [{ ...anexo, caption: falha.text }] })).toBeUndefined();
+  });
+
+  it('recupera o JID selecionado sem incluir menções removidas ou nomes apenas digitados', () => {
+    const escolhidas = new Map([['Ana', '1@lid'], ['Bia', '2@s.whatsapp.net']]);
+    const reserva = mencoesDoTexto('Oi @Ana e @Caio', escolhidas);
+    escolhidas.clear();
+    expect([...structuredClone(reserva)]).toEqual([['Ana', '1@lid']]);
+    expect(mencoesDoTexto('Oi', reserva).size).toBe(0);
   });
 
   it('o áudio ignora o texto da conversa e nunca o consome como legenda', () => {

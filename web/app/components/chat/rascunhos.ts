@@ -10,6 +10,11 @@ interface ReservaEnvio extends FalhaEnvio {
   anexos: AnexoPendente[];
   /** Edição posterior à falha. O texto original continua identificando o pedido. */
   campo?: string;
+  mencoesDoCampo?: Map<string, string>;
+}
+
+export function mencoesDoTexto(texto: string, escolhidas: ReadonlyMap<string, string>) {
+  return new Map([...escolhidas].filter(([nome]) => texto.includes(`@${nome}`)));
 }
 
 export function campoDaReserva(item: ReservaEnvio): string | undefined {
