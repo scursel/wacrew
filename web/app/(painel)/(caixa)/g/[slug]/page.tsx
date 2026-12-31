@@ -9,7 +9,7 @@ import { conversationName, readGroupRecords } from "@/lib/data";
 import { autonomoDosIrmaos, fundirMensagens } from "@/lib/dm-irmaos";
 import { resolverIrmaosDmDireto } from "@/lib/dm-conversa";
 import { totalDaConversa } from "@/lib/equipe/conversa";
-import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
+import { linhaDeChave, linhaPorId, linhasAtivas, separarChave } from "@/lib/linhas";
 import { dadosDoPainel } from "@/lib/painel-cliente";
 import { registroDeLinhas } from "@/lib/paths";
 import { readTriage, vistoEfetivo } from "@/lib/triage";
@@ -34,8 +34,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function GroupPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ iniciar?: string | string[] }>;
 }) {
   const { slug } = await params;
   if (!chaveDeConversaValida(slug)) notFound();
@@ -63,8 +65,14 @@ export default async function GroupPage({
   // A existência decide pelo histórico VÁLIDO fundido, não pelo resumo: JSONL vazio
   // ou só inválido não pode liberar gestão nem envio (fica aguardando o histórico).
   const vazia = !registros.length ? await conversaVazia(canonico) : undefined;
-  if (vazia === null) notFound();
   const registro = registroDeLinhas();
+  if (vazia === null) {
+    const { linha, slug: local } = separarChave(slug, registro);
+    if ((await searchParams)?.iniciar === "1" && /^dm-\d{8,15}$/.test(local)) {
+      redirect(`/novo?modo=contato&numero=${local.slice(3)}&linha=${encodeURIComponent(linha)}`);
+    }
+    notFound();
+  }
   const contatos = await contatosDaConversa(linhaDeChave(canonico, registro), registros);
   const [messages, total, atribuicao] = await Promise.all([
     janelaComCitacoes(irmaos, { limit: 150, contatos }),

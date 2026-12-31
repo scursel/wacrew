@@ -12,5 +12,14 @@ export default async function NovoPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
-  return <NovaConversa modo={sp.modo === "contato" ? "contato" : "grupo"} />;
+  const numero = sp.modo === "contato" && typeof sp.numero === "string" && /^\d{8,15}$/.test(sp.numero) ? sp.numero : "";
+  const linha = numero && typeof sp.linha === "string" ? sp.linha : undefined;
+  return (
+    <NovaConversa
+      key={`${linha ?? ""}:${numero}`}
+      modo={sp.modo === "contato" ? "contato" : "grupo"}
+      numeroInicial={numero}
+      linhaInicial={linha}
+    />
+  );
 }

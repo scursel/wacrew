@@ -202,9 +202,10 @@ function parseVcard(vcard: string, fallbackName?: string | null) {
   return { name: fn, phone: tel, digits };
 }
 
-function ContactCard({ vcard, contactName }: { vcard: string; contactName?: string | null }) {
+function ContactCard({ slug, vcard, contactName }: { slug: string; vcard: string; contactName?: string | null }) {
   const rotas = useRotas();
   const info = parseVcard(vcard, contactName);
+  const prefixo = slug.includes("--") ? slug.slice(0, slug.indexOf("--") + 2) : "";
 
   function baixarVcf() {
     const blob = new Blob([vcard], { type: "text/vcard;charset=utf-8" });
@@ -226,9 +227,9 @@ function ContactCard({ vcard, contactName }: { vcard: string; contactName?: stri
         </div>
       </div>
       <div className="mt-2.5 flex flex-wrap gap-2 border-t border-line pt-2">
-        {info.digits.length >= 8 && rotas.modo === "dono" && (
+        {info.digits.length >= 8 && info.digits.length <= 15 && rotas.modo === "dono" && (
           <Link
-            href={`/g/dm-${info.digits}`}
+            href={`/g/${prefixo}dm-${info.digits}?iniciar=1`}
             className="text-[12px] font-medium text-accent hover:underline"
           >
             Iniciar conversa
@@ -477,7 +478,7 @@ export function Bubble({
           {m.type === "location" && m.location ? (
             <LocationCard loc={m.location} />
           ) : m.type === "contact" && m.vcard ? (
-            <ContactCard vcard={m.vcard} contactName={m.contactName} />
+            <ContactCard slug={slug} vcard={m.vcard} contactName={m.contactName} />
           ) : m.type === "poll" && m.poll ? (
             <PollCard poll={m.poll} />
           ) : editando && permissoes.editar ? (

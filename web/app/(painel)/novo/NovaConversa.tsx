@@ -28,7 +28,9 @@ function soDigitos(s: string): string {
  * Nova conversa: escolher um grupo (mesmo sem histórico) ou um contato, ou digitar o número, e
  * mandar a primeira mensagem. A mensagem sai na hora; o grupo passa a ser monitorado e a conversa abre.
  */
-export function NovaConversa({ modo }: { modo: Modo }) {
+export function NovaConversa({ modo, numeroInicial = "", linhaInicial }: {
+  modo: Modo; numeroInicial?: string; linhaInicial?: string;
+}) {
   const router = useRouter();
   const enviarTexto = useEnvioAvulso();
 
@@ -40,8 +42,8 @@ export function NovaConversa({ modo }: { modo: Modo }) {
   const [busca, setBusca] = useState("");
   const [grupo, setGrupo] = useState<GroupWithTags | null>(null);
   const [contato, setContato] = useState<ContactEntry | null>(null);
-  const [manual, setManual] = useState(false);
-  const [numero, setNumero] = useState("");
+  const [manual, setManual] = useState(Boolean(numeroInicial));
+  const [numero, setNumero] = useState(numeroInicial);
   const [mostrarErroNumero, setMostrarErroNumero] = useState(false);
   const [texto, setTexto] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -62,11 +64,11 @@ export function NovaConversa({ modo }: { modo: Modo }) {
     setBusca("");
     setGrupo(null);
     setContato(null);
-    setManual(false);
-    setNumero("");
+    setManual(Boolean(numeroInicial));
+    setNumero(numeroInicial);
     setMostrarErroNumero(false);
     setErro(null);
-  }, [modo]);
+  }, [modo, numeroInicial]);
 
   useEffect(() => {
     let vivo = true;
@@ -82,16 +84,20 @@ export function NovaConversa({ modo }: { modo: Modo }) {
         } catch {
           /* sem armazenamento: vale a padrão */
         }
-        setLinhaSel(inicial);
+        if (linhaInicial && !ativas.some((l) => l.id === linhaInicial)) {
+          setErro("A linha do contato não está disponível. Confira a conexão antes de enviar.");
+          return;
+        }
+        setLinhaSel(linhaInicial ?? inicial);
       })
-      .catch(() => {});
+      .catch(() => { if (vivo && linhaInicial) setErro("Não foi possível conferir a linha do contato. Recarregue a página."); });
     return () => {
       vivo = false;
     };
-  }, []);
+  }, [linhaInicial]);
 
   const mostrarLinhas = linhasInstalacao.length > 1;
-  const linhaEfetiva = mostrarLinhas ? linhaSel : null;
+  const linhaEfetiva = mostrarLinhas || linhaInicial ? linhaSel : null;
 
   useEffect(() => {
     if (modo !== "grupo") return;
@@ -150,7 +156,7 @@ export function NovaConversa({ modo }: { modo: Modo }) {
   }
 
   async function enviar() {
-    if (enviando || !texto.trim()) return;
+    if (enviando || !texto.trim() || (linhaInicial && !linhaSel)) return;
     let jid: string;
     let destino: string;
     if (modo === "grupo") {
@@ -203,7 +209,7 @@ export function NovaConversa({ modo }: { modo: Modo }) {
         await esperar(800);
       }
       const linhaRec = linhasInstalacao.find((l) => l.id === linhaEfetiva);
-      const chaveDestino = mostrarLinhas && linhaEfetiva && linhaRec && !linhaRec.padrao ? `${linhaEfetiva}--${destino}` : destino;
+      const chaveDestino = linhaEfetiva && linhaRec && !linhaRec.padrao ? `${linhaEfetiva}--${destino}` : destino;
       await enviarTexto("/api/send", { jid, text: texto.trim(), slug: chaveDestino });
       // Dá tempo de o coletor gravar a mensagem antes de abrir a conversa.
       await esperar(1200);
@@ -216,7 +222,7 @@ export function NovaConversa({ modo }: { modo: Modo }) {
 
   const destinoPronto =
     modo === "grupo" ? grupo !== null : manual || !contato ? analise.valido : Boolean(contato.dmReady && contato.jid);
-  const podeEnviar = destinoPronto && texto.trim().length > 0;
+  const podeEnviar = destinoPronto && texto.trim().length > 0 && (!linhaInicial || !!linhaSel);
 
   return (
     <>
