@@ -284,8 +284,18 @@ export function Composer({
     ta.style.height = `${Math.min(ALTURA_MAX, ta.scrollHeight)}px`;
   }, [text]);
 
-  function usar(texto: string) {
+  const reservaUsaCampo = reserva !== null && campoDaReserva({ ...reserva, anexos: pending }) !== undefined;
+
+  function editarTexto(texto: string) {
+    if (!modoNota && reservaUsaCampo) {
+      if (!reserva.file && !texto.trim()) limparReserva();
+      else void salvarReserva(reserva, reserva.file ? pending : [], texto);
+    }
     setText(texto);
+  }
+
+  function usar(texto: string) {
+    editarTexto(texto);
     requestAnimationFrame(() => taRef.current?.focus());
   }
 
@@ -469,7 +479,7 @@ export function Composer({
       proxima_revisao: variaveisResposta?.proxima_revisao ?? "",
     });
     const next = text.slice(0, activeTrigger.start) + interpolated + text.slice(activeTrigger.end);
-    setText(next);
+    editarTexto(next);
     const nextPos = activeTrigger.start + interpolated.length;
     requestAnimationFrame(() => {
       taRef.current?.focus();
@@ -482,7 +492,7 @@ export function Composer({
     if (!activeTrigger) return;
     const inserted = textoPrecoItem(item);
     const next = text.slice(0, activeTrigger.start) + inserted + text.slice(activeTrigger.end);
-    setText(next);
+    editarTexto(next);
     const nextPos = activeTrigger.start + inserted.length;
     requestAnimationFrame(() => {
       taRef.current?.focus();
@@ -498,7 +508,7 @@ export function Composer({
     mentionsRef.current.set(p.nome, jid);
     const inserted = `@${p.nome} `;
     const next = text.slice(0, activeTrigger.start) + inserted + text.slice(activeTrigger.end);
-    setText(next);
+    editarTexto(next);
     const nextPos = activeTrigger.start + inserted.length;
     requestAnimationFrame(() => {
       taRef.current?.focus();
@@ -511,7 +521,7 @@ export function Composer({
     if (!activeTrigger) return;
     const inserted = `@${m.login} `;
     const next = text.slice(0, activeTrigger.start) + inserted + text.slice(activeTrigger.end);
-    setText(next);
+    editarTexto(next);
     const nextPos = activeTrigger.start + inserted.length;
     requestAnimationFrame(() => {
       taRef.current?.focus();
@@ -525,7 +535,7 @@ export function Composer({
     const start = ta?.selectionStart ?? text.length;
     const end = ta?.selectionEnd ?? text.length;
     const next = text.slice(0, start) + emoji + text.slice(end);
-    setText(next);
+    editarTexto(next);
     setEmojiOpen(false);
     const pos = start + emoji.length;
     requestAnimationFrame(() => {
@@ -1014,7 +1024,7 @@ export function Composer({
             <button type="button" disabled={sending} onClick={() => {
               if (reserva.file) removePending(reserva.id);
               else limparReserva();
-              concluirRascunho(reserva.text);
+              if (reservaUsaCampo) concluirRascunho(reserva.text);
             }}>
               Descartar
             </button>
@@ -1038,13 +1048,7 @@ export function Composer({
           ref={taRef}
           value={text}
           onChange={(e) => {
-            if (!modoNota && reserva) {
-              if (!reserva.file && !e.target.value.trim()) limparReserva();
-              else if (!reserva.file || (pending[0]?.kind !== "audio" && !pending[0]?.caption.trim())) {
-                void salvarReserva(reserva, reserva.file ? pending : [], e.target.value);
-              }
-            }
-            setText(e.target.value);
+            editarTexto(e.target.value);
             setCursorPos(e.target.selectionStart ?? e.target.value.length);
           }}
           onSelect={(e) => setCursorPos(e.currentTarget.selectionStart ?? text.length)}

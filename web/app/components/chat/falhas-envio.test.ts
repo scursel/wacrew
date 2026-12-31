@@ -40,6 +40,15 @@ describe('falhas de envio', () => {
     expect(campoDaReserva({ ...falha, file, anexos: [anexo], campo: '' })).toBe('');
   });
 
+  it('restaura o atalho expandido e separa o rascunho da legenda própria mesmo se forem iguais', () => {
+    const file = new File(['anexo'], 'arquivo.txt');
+    const editada = { ...falha, text: '/oi', campo: 'Olá 😀', anexos: [] };
+    expect(campoDaReserva(editada)).toBe('Olá 😀');
+    const anexo = { file, id: falha.id, caption: '' };
+    expect(campoDaReserva({ ...editada, file, anexos: [anexo] })).toBe('Olá 😀');
+    expect(campoDaReserva({ ...falha, file, campo: falha.text, anexos: [{ ...anexo, caption: falha.text }] })).toBeUndefined();
+  });
+
   it('o áudio ignora o texto da conversa e nunca o consome como legenda', () => {
     const file = new File(['ptt'], 'audio.webm', { type: 'audio/webm' });
     const item = { ...falha, text: '', file, anexos: [{ id: falha.id, file, caption: '' }] };
