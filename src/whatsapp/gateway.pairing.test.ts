@@ -1,11 +1,16 @@
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { GatewayStatus } from '../core/message.js';
+import { StatusStore } from '../storage/statusStore.js';
 import { BaileysGateway } from './gateway.js';
 
-type Update = { connection?: 'open' | 'close' | 'connecting'; qr?: string };
+type Update = {
+  connection?: 'open' | 'close' | 'connecting';
+  qr?: string;
+  receivedPendingNotifications?: boolean;
+};
 type Priv = {
   onConnectionUpdate: (u: Update) => void;
   connect: () => Promise<void>;
@@ -27,10 +32,29 @@ async function makeGateway(pairNumber?: string) {
   const requestPairingCode = vi.fn().mockResolvedValue('ABCD1234');
   priv.sock = { requestPairingCode };
   priv.refreshGroups = vi.fn().mockResolvedValue(undefined);
-  return { gw, priv, statuses, requestPairingCode };
+  return { gw, priv, statuses, requestPairingCode, dataDir };
 }
 
 describe('pareamento por código (PAIR_NUMBER e API)', () => {
+  it('preserva a confirmação das pendências que chega antes de open só até a próxima conexão', async () => {
+    const { gw, priv, dataDir } = await makeGateway();
+    const store = new StatusStore(dataDir);
+    gw.onStatus((s) => void store.setConnection(s.connection, s.qr, s.pairingCode, s));
+    const ler = async () => {
+      await store.flushPendente();
+      return JSON.parse(await readFile(join(dataDir, '.collector-status.json'), 'utf8'));
+    };
+    priv.onConnectionUpdate({ connection: 'connecting' });
+    priv.onConnectionUpdate({ receivedPendingNotifications: true });
+    priv.onConnectionUpdate({ connection: 'open' });
+    expect(await ler()).toMatchObject({ connection: 'open', pendingSyncDone: true });
+    priv.onConnectionUpdate({ connection: 'connecting' });
+    priv.onConnectionUpdate({ connection: 'open' });
+    expect(await ler()).toMatchObject({ connection: 'open', pendingSyncDone: false });
+    priv.onConnectionUpdate({ receivedPendingNotifications: true });
+    expect(await ler()).toMatchObject({ connection: 'open', pendingSyncDone: true });
+  });
+
   it('pede o código quando chega um QR (sessão não autenticada), uma vez por socket', async () => {
     const { priv, requestPairingCode } = await makeGateway('5511999999999');
     priv.onConnectionUpdate({ qr: 'qr-1' });

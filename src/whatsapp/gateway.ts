@@ -1376,9 +1376,7 @@ export class BaileysGateway implements WhatsAppGateway {
         ...(connection === 'open' || effective === 'logged_out' ? { pairingCode: null } : {}),
         ...(typeof receivedPendingNotifications === 'boolean'
           ? { pendingSyncDone: receivedPendingNotifications }
-          : connection === 'open'
-            ? { pendingSyncDone: false }
-            : {}),
+          : {}),
         ...(disconnectReason ? { disconnectReason } : {}),
       } satisfies GatewayStatus);
     }

@@ -69,8 +69,8 @@ export class StatusStore {
     else if (connection === 'logged_out') this.connection = 'logged_out';
 
     if (connection === 'open') {
+      // O Baileys pode confirmar as pendências antes de emitir open na mesma conexão.
       this.connectedAt = new Date().toISOString();
-      this.pendingSyncDone = extra?.pendingSyncDone === true;
     } else if (
       connection === 'connecting' ||
       connection === 'close' ||
