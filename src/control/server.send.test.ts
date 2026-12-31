@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { FilaEnvio } from '../humano/fila.js';
 import type { Passo } from '../humano/plano.js';
-import { startControlServer } from './server.js';
+import { comIdempotencia, startControlServer } from './server.js';
 
 const JID = '5511999999999@s.whatsapp.net';
 const servers: import('node:http').Server[] = [];
@@ -316,6 +316,20 @@ it('preserva o regime de painel no ticket criado pela API', async () => {
 });
 
 describe('control /send — idempotência do reenvio de falha', () => {
+  it('uma falha compartilhada não dispara novas tentativas automáticas nas abas que aguardam', async () => {
+    let tentativas = 0;
+    const enviar = async () => {
+      tentativas++;
+      throw new Error('resposta perdida');
+    };
+    const resultados = await Promise.allSettled(
+      Array.from({ length: 3 }, () => comIdempotencia('resposta-perdida', enviar)),
+    );
+    expect(tentativas).toBe(1);
+    expect(resultados.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
+    expect(await comIdempotencia('resposta-perdida', async () => {})).toBe('enviado');
+  });
+
   it('mesma chave não envia duas vezes: segunda resposta vem como duplicado', async () => {
     const { gw, estado } = gatewayFalso();
     const base = await subir(gw);

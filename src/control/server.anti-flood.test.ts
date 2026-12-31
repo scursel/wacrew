@@ -61,6 +61,26 @@ afterEach(async () => {
 });
 
 describe('anti-flood na API de controle', () => {
+  it('confirma a tentativa já entregue sem gastar outra vaga nem liberar uma mensagem nova', async () => {
+    const { gw, enviados } = gatewayFalso();
+    const anti = new AntiFlood({ dataDir, selfJid: () => SELF, sendText: gw.sendText.bind(gw) });
+    const base = await subir(gw, anti);
+    const pedido = {
+      jid: GRUPO,
+      text: 'orçamento',
+      ator: 'painel',
+      usuario: 'ana',
+      idempotencia: 'original',
+    };
+    expect((await enviar(base, pedido)).status).toBe(200);
+    const repetida = await enviar(base, pedido);
+    expect(repetida.status).toBe(200);
+    expect(await repetida.json()).toMatchObject({ ok: true, duplicado: true });
+    expect((await enviar(base, { ...pedido, idempotencia: 'nova' })).status).toBe(429);
+    expect(enviados).toHaveLength(1);
+    await anti.flush();
+  });
+
   it('recusas de intervalo retornam 429 com prazo e não bloqueiam o chat', async () => {
     const { gw, enviados } = gatewayFalso();
     const anti = new AntiFlood({ dataDir, selfJid: () => SELF, sendText: gw.sendText.bind(gw) });
