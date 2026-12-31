@@ -10,6 +10,7 @@ import { buscarPorPlaca } from './veiculos';
 export interface ResultadoBuscaMensagem {
   id: string;
   slug: string;
+  linha?: string;
   groupName: string;
   senderName: string;
   fromMe: boolean;
@@ -149,6 +150,7 @@ export async function buscarMensagens(opts: {
           hits.push({
             id: rec.id,
             slug,
+            linha,
             groupName: rec.group || slug,
             senderName: rec.fromMe ? 'Você' : rec.senderName || 'Contato',
             fromMe: Boolean(rec.fromMe),
@@ -161,6 +163,7 @@ export async function buscarMensagens(opts: {
           hits.push({
             id: rec.id,
             slug,
+            linha,
             groupName: rec.group || slug,
             senderName: rec.fromMe ? 'Você' : rec.senderName || 'Contato',
             fromMe: Boolean(rec.fromMe),

@@ -36,6 +36,11 @@ export function chaveDaConversa(g: Pick<GroupSummary, 'slug' | 'chave'>): string
   return g.chave ?? g.slug;
 }
 
+export function variasLinhas(grupos: GroupSummary[]): boolean {
+  const primeira = grupos.find((g) => g.linha)?.linha;
+  return grupos.some((g) => g.linha && g.linha !== primeira);
+}
+
 /**
  * Hint da opção de grupo: com mais de uma linha, mostra a linha antes da contagem
  * (distingüe o "teste" da principal do "teste" da oficina). O resumo só carrega o id

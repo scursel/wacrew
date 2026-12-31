@@ -24,6 +24,10 @@ beforeAll(async () => {
   vi.stubEnv('PANEL_PASS', '');
   await mkdir(join(raiz, 'novo'));
   await mkdir(join(raiz, '.equipe'));
+  // O primeiro envio deixa a atribuição na linha certa antes de o histórico chegar.
+  await writeFile(join(raiz, '.equipe', 'atribuicoes.json'), JSON.stringify({
+    'oficina--dm-5511999999999': { responsavel: '@dono', desde: '2026-12-01T00:00:00Z' },
+  }));
   // DM numérica com JSONL vazio ou só com linhas inválidas: a pasta e o arquivo
   // existem, mas não há NENHUMA mensagem válida (regressão: ganhava resumo sem
   // mensagens e liberava gestão para o dono e envio para a atendente).
@@ -160,6 +164,13 @@ describe('abertura sem histórico', () => {
     await expect(abrir(paginaDono, 'grupo')).rejects.toThrow(/404/);
     await expect(abrir(paginaDono, 'desconhecida--dm-5511999999999')).rejects.toThrow(/404/);
   });
+  it.each(['dm-000', 'dm-5511000000099', 'oficina--dm-5511000000001'])(
+    'não abre uma DM numérica inexistente só pelo formato do slug (%s)',
+    async (slug) => {
+      await expect(abrir(paginaDono, slug)).rejects.toThrow(/404/);
+      await expect(abrir(paginaEquipe, slug)).rejects.toThrow(/404/);
+    },
+  );
   it('a exceção para primeiro contato nunca libera chats de fora da conta', async () => {
     await expect(abrir(paginaEquipe, 'dm-5511999999999')).rejects.toThrow(/404/);
   });
@@ -176,6 +187,7 @@ describe('abertura sem histórico', () => {
     expect((await buscaComAutores(busca)).resultados[0]).toMatchObject({
       ator: 'painel',
       usuario: 'ana',
+      linha: 'principal',
     });
     expect((await buscaComAutores({ ...busca, allowedSlugs: new Set() })).resultados).toEqual([]);
   });

@@ -122,7 +122,7 @@ export function InboxItem({
         <span className="flex-1 truncate text-[13px] text-fg-dim">
           {linha.previa ? (
             <>
-              {linha.previa.de && (linha.tipo === "grupo" || ["Você", "Loja", "IA"].includes(linha.previa.de)) && (
+              {linha.previa.de && (
                 <span className="text-fg-faint">{linha.previa.de}: </span>
               )}
               {linha.previa.texto}

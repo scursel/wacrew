@@ -168,6 +168,7 @@ export function paraConversa(
     nome: g.name,
     avatarPath: g.avatarPath,
     previa: g.lastPreview,
+    previaDaEquipe: g.lastAuthor?.fromMe === true,
     ultimaEm: g.lastTimestamp,
     ...(g.capturaDesde ? { capturaDesde: g.capturaDesde } : {}),
     naoLidas: markedUnread ? Math.max(1, g.unread) : g.unread,

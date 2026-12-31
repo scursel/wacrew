@@ -18,7 +18,10 @@ const { buildInbox, classificarPendentes, irmaos } = vi.hoisted(() => ({
 }));
 vi.mock('./inbox', () => ({ buildInbox }));
 vi.mock('@/lib/equipe/classificar-departamento', () => ({ classificarPendentes }));
-vi.mock('@/lib/equipe/quem', () => ({ canonicoGlobal: async () => (slug: string) => irmaos.get(slug) ?? slug }));
+vi.mock('@/lib/equipe/quem', () => ({
+  canonicoGlobal: async () => (slug: string) => irmaos.get(slug) ?? slug,
+  quemNoPainel: async () => ({ papel: 'atendente', login: 'gerente', admin: true }),
+}));
 
 const esperaFake = (slug: string, groupName: string) => ({
   slug,
@@ -265,10 +268,10 @@ describe('fila com as atribuições gravadas em .equipe', () => {
       (s) => s,
       [
         comAutor('dm-propria', { fromMe: true, ator: 'painel', usuario: 'ana' }),
-        comAutor('dm-colega', { fromMe: true, ator: 'painel', usuario: 'bia' }),
+        { ...comAutor('dm-colega', { fromMe: true, ator: 'painel', usuario: 'bia' }), name: 'Bia Lima' },
         comAutor('dm-celular', { fromMe: true, origem: 'celular' }),
         comAutor('dm-sem-carimbo', null),
-        { ...grupo('dm-recebida'), lastPreview: 'Carla: oi' },
+        { ...grupo('dm-recebida'), name: 'Bia Lima', lastPreview: 'Bia Lima: oi', lastAuthor: null },
       ],
       'ana',
     );
@@ -278,8 +281,11 @@ describe('fila com as atribuições gravadas em .equipe', () => {
       'Loja: texto',
       // Sem carimbo (resumo montado à mão, legado): a prévia fica como veio.
       'Você: texto',
-      'Carla: oi',
+      'Bia Lima: oi',
     ]);
+    const linhas = montarFila(f, { vista: 'todas' }).secoes.flatMap((s) => s.linhas);
+    expect(linhas.find((l) => l.slug === 'dm-colega')?.previa?.de).toBe('Bia Lima');
+    expect(linhas.find((l) => l.slug === 'dm-recebida')?.previa).toEqual({ de: null, texto: 'oi' });
   });
 
   it('filaDoDono: a prévia aplica a autoria de quem olha — dono vê Você só no próprio; administrador vê os nomes', async () => {
@@ -329,6 +335,12 @@ describe('fila com as atribuições gravadas em .equipe', () => {
       expect(previa(admin, 'dm-5511999990001')).toBe('Marcos: do dono');
       expect(previa(admin, 'dm-5511999990002')).toBe('Bia Lima: da bia');
       expect(previa(admin, 'dm-5511999990003')).toBe('Você: do gerente');
+
+      const { GET } = await import('../app/api/caixa/fila/route');
+      const atualizada = await (await GET()).json();
+      expect(atualizada.eu).toBe('gerente');
+      expect(previa(atualizada, 'dm-5511999990001')).toBe('Marcos: do dono');
+      expect(previa(atualizada, 'dm-5511999990003')).toBe('Você: do gerente');
     } finally {
       vi.unstubAllEnvs();
     }

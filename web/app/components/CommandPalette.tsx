@@ -14,6 +14,7 @@ import {
   hintDoGrupo,
   hitsDaConsulta,
   textoInicialDaPaleta,
+  variasLinhas,
   type HitsDaPaleta,
 } from "@/lib/paleta";
 import { Kbd } from "./ui/Kbd";
@@ -42,15 +43,13 @@ export function CommandPalette({ groups, leitor }: { groups: GroupSummary[]; lei
   // false quando um comando navega: nesse caso o foco é de quem o comando levar, não do disparador.
   const devolverFoco = useRef(true);
 
+  const multiLinha = useMemo(() => variasLinhas(groups), [groups]);
   const commands = useMemo<Cmd[]>(() => {
     const go = (path: string) => () => {
       devolverFoco.current = false;
       setOpen(false);
       router.push(path);
     };
-    // Com mais de uma linha, o hint mostra a linha: o mesmo slug (ex.: "teste") existe
-    // na principal e na oficina e as opções precisavam se distinguir.
-    const multiLinha = new Set(groups.map((g) => g.linha).filter(Boolean)).size > 1;
     return [
       { id: "hoje", label: "Hoje", section: "Ir para", run: go("/") },
       { id: "inbox", label: "Caixa de entrada", section: "Ir para", run: go("/inbox") },
@@ -75,7 +74,7 @@ export function CommandPalette({ groups, leitor }: { groups: GroupSummary[]; lei
         };
       }),
     ];
-  }, [groups, router]);
+  }, [groups, router, multiLinha]);
 
   useEffect(() => {
     const q = query.trim();
@@ -124,7 +123,7 @@ export function CommandPalette({ groups, leitor }: { groups: GroupSummary[]; lei
     }));
     const msgCmds: Cmd[] = msgs.map((m) => ({
       id: `m-${m.slug}-${m.id}`,
-      label: `${m.groupName}: ${m.trecho}`,
+      label: `${multiLinha && m.linha ? m.linha + " · " : ""}${m.groupName}: ${m.trecho}`,
       // senderName achata todo envio próprio como "Você"; com o carimbo, a autoria é de quem lê.
       hint: m.source === "transcricao"
         ? "transcrição"
@@ -138,7 +137,7 @@ export function CommandPalette({ groups, leitor }: { groups: GroupSummary[]; lei
       },
     }));
     return [...base, ...veiculoCmds, ...msgCmds];
-  }, [commands, query, hits, router, leitor]);
+  }, [commands, query, hits, router, leitor, multiLinha]);
 
   const secoes = useMemo(() => agruparPorSecao(filtered), [filtered]);
 

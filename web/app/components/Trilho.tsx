@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { iniciais, tipoPeloSlug } from "@/lib/aparencia";
 import type { GroupSummary } from "@/lib/data";
-import { chaveDaConversa } from "@/lib/paleta";
+import { chaveDaConversa, variasLinhas } from "@/lib/paleta";
 import { useAtalhoDaPaleta } from "./AtalhoPaleta";
 import { PontoDeConexao, useStatusColetor } from "./ConnectionDot";
 import { MenuConta } from "./MenuConta";
@@ -120,10 +120,15 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
 
   const naoLidas = groups.filter((g) => !g.archived && !g.muted && g.unread > 0).length;
   // Chave completa na key e no link: o mesmo slug fixado nas duas linhas abria a conversa errada.
+  const multiLinha = variasLinhas(groups);
   const fixados = groups
     .filter((g) => g.pinned && !g.archived)
     .slice(0, 5)
-    .map((g) => ({ g, chave: chaveDaConversa(g) }));
+    .map((g) => ({
+      g,
+      chave: chaveDaConversa(g),
+      nome: multiLinha && g.linha ? `${g.name} · ${g.linha}` : g.name,
+    }));
 
   // No celular a barra tem 5 alvos; as outras seções e a busca ficam no menu "Mais".
   const secaoNoMais = SECOES.some((s) => s.mobileOculto && s.ativa(pathname));
@@ -175,12 +180,12 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
           aria-label="Clientes fixados"
           className="relative mt-2 flex flex-col items-center gap-2 pt-3 before:absolute before:left-1/2 before:top-0 before:-ml-3.5 before:h-0.5 before:w-7 before:rounded-full before:bg-line max-[860px]:hidden [@media(max-height:640px)]:hidden"
         >
-          {fixados.map(({ g, chave }) => (
+          {fixados.map(({ g, chave, nome }) => (
             <Link
               key={chave}
               href={rotas.chat(chave)}
-              title={g.unread > 0 ? `${g.name}, ${g.unread} ${g.unread === 1 ? "não lida" : "não lidas"}` : g.name}
-              aria-label={g.name}
+              title={g.unread > 0 ? `${nome}, ${g.unread} ${g.unread === 1 ? "não lida" : "não lidas"}` : nome}
+              aria-label={nome}
               aria-current={pathname === rotas.chat(chave) ? "page" : undefined}
               className="group relative block"
             >
@@ -191,8 +196,11 @@ export function Trilho({ groups, usuario }: { groups: GroupSummary[]; usuario: s
                 tamanho="lg"
                 className="!rounded-full transition-[border-radius] duration-200 group-hover:!rounded-[12px] group-focus-visible:!rounded-[12px] motion-reduce:transition-none"
               />
+              {multiLinha && g.linha && (
+                <span className="block max-w-12 truncate text-center text-[10px] text-fg-dim">{g.linha}</span>
+              )}
               {g.unread > 0 && !g.muted && (
-                <span className="absolute -bottom-[3px] -right-1 min-w-[18px] rounded-full bg-danger px-[5px] text-center font-mono text-[10.5px] font-semibold leading-[18px] text-on-ink shadow-[0_0_0_3px_var(--color-rail)]">
+                <span className="absolute -top-[3px] -right-1 min-w-[18px] rounded-full bg-danger px-[5px] text-center font-mono text-[10.5px] font-semibold leading-[18px] text-on-ink shadow-[0_0_0_3px_var(--color-rail)]">
                   {g.unread > 99 ? "99+" : g.unread}
                 </span>
               )}

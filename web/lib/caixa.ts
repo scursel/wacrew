@@ -83,6 +83,7 @@ export interface ConversaFila extends AtribuicaoFila {
   avatarPath: string | null;
   /** "Quem: texto" da última mensagem. */
   previa: string | null;
+  previaDaEquipe?: boolean;
   ultimaEm: string | null;
   /** Grupo com captura ligada e ainda sem mensagem: quando a captura começou (entra na ordem por aqui). */
   capturaDesde?: string | null;
@@ -370,6 +371,9 @@ export function montarFila(
   const base = (slug: string, nomeReserva?: string): LinhaFila => {
     const c = porSlug.get(slug);
     const puro = slug.includes('--') ? slug.slice(slug.indexOf('--') + 2) : slug;
+    const previa = dividirPrevia(c?.previa, c?.nome);
+    // Numa DM, o título já identifica o cliente. Um colega pode ter o mesmo nome.
+    if (previa && puro.startsWith('dm-') && !c?.previaDaEquipe && previa.de === c?.nome) previa.de = null;
     return {
       slug,
       linha: c?.linha ?? (slug.includes('--') ? slug.slice(0, slug.indexOf('--')) : 'principal'),
@@ -387,7 +391,7 @@ export function montarFila(
       esperaDesde: null,
       ia: null,
       aguardaOk: null,
-      previa: dividirPrevia(c?.previa, c?.nome),
+      previa,
       naoLidas: c?.markedUnread ? Math.max(1, c.naoLidas) : c?.naoLidas ?? 0,
       silenciada: Boolean(c?.silenciada || c?.silenciadaNoPainel),
       ultimaEm: c?.ultimaEm ?? c?.capturaDesde ?? null,
@@ -447,7 +451,7 @@ export function montarFila(
       mencao: e.motivo === 'mentioned',
       esperaDesde: e.desde,
       aguardaOk: okPorSlug.get(e.slug)?.n ?? null,
-      previa: { de: e.de, texto: semColchetes(e.previa) },
+      previa: { de: linhaBase.tipo === 'dm' ? null : e.de, texto: semColchetes(e.previa) },
       temMsgNova: Boolean(e.temNova),
       naoLidas: e.temNova ? Math.max(1, linhaBase.naoLidas) : linhaBase.naoLidas,
     };
