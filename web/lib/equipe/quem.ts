@@ -2,7 +2,7 @@ import { cookies, headers } from 'next/headers';
 import { slugsIrmaosDeDm } from '../dm-irmaos';
 import { chaveDe, separarChave } from '../linhas';
 import { registroDeLinhas } from '../paths';
-import { inicioDaRepeticao } from '../resposta-controle';
+import { inicioDoEnvio } from '../resposta-controle';
 import { ErroHttp, slugCanonico } from './acesso';
 import { DONO, registrar } from './atribuicoes';
 import { credenciaisDoDono, type Quem, quemDoPedido, quemPelaSessao } from './autenticar';
@@ -61,7 +61,7 @@ export async function canonicoGlobal(): Promise<(chaveOuSlug: string) => string>
 /** O envio já aconteceu: erro na atribuição não pode transformá-lo em falha. */
 export async function registrarResposta(slug: string, por: string, dados: Record<string, unknown>): Promise<void> {
   try {
-    await registrar((await canonicoGlobal())(slug), { tipo: 'responder', por, ...inicioDaRepeticao(dados) });
+    await registrar((await canonicoGlobal())(slug), { tipo: 'responder', por, ...inicioDoEnvio(dados) });
   } catch (e) {
     console.error('[atribuição] não foi possível registrar resposta', e);
   }

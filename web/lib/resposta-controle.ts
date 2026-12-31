@@ -44,9 +44,12 @@ export async function confirmarEnvio(controle: string, pedido: {
   return dados?.ok === true && dados.duplicado === true && Number.isSafeInteger(dados.iniciadoEm) ? dados : null;
 }
 
-export function inicioDaRepeticao(dados: Record<string, unknown>) {
-  if (dados.duplicado !== true) return {};
-  return { inicioEnvio: typeof dados.iniciadoEm === "number" ? dados.iniciadoEm : 0 };
+/** A primeira confirmação também pode chegar depois de uma repetição e de uma decisão da equipe. */
+export function inicioDoEnvio(dados: Record<string, unknown>) {
+  if (typeof dados.iniciadoEm === "number" && Number.isSafeInteger(dados.iniciadoEm)) {
+    return { inicioEnvio: dados.iniciadoEm };
+  }
+  return dados.duplicado === true ? { inicioEnvio: 0 } : {};
 }
 
 export interface FalhaControle {

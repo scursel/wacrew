@@ -14,7 +14,7 @@ import {
   confirmarEnvio,
   extrasAntiFlood,
   falhaDoControle,
-  inicioDaRepeticao,
+  inicioDoEnvio,
   lerJsonControle,
   MSG_ENVIO_INCERTO,
   MSG_ENVIO_SEM_CONEXAO,
@@ -73,7 +73,7 @@ export async function POST(req: Request) {
     const concluir = async (dados: Record<string, unknown>) => {
       const canonico = (await canonicoGlobal())(chave);
       const atribuicao = await registrar(canonico, {
-        tipo: "assumir", por: a.usuario.login, ...inicioDaRepeticao(dados),
+        tipo: "assumir", por: a.usuario.login, ...inicioDoEnvio(dados),
         ...(semAcesso ? { soSeNova: true } : {}),
       }).catch(() => null);
       if (semAcesso && atribuicao?.responsavel !== a.usuario.login) throw new ErroHttp(404, "não encontrado");

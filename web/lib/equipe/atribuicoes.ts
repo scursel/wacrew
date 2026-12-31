@@ -65,7 +65,11 @@ export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao,
   switch (ev.tipo) {
     case 'assumir': case 'responder':
       if (atual.responsavel) return estado;
-      if (ev.tipo === 'assumir' && ev.soSeNova && estado[slug]) return estado;
+      if (ev.tipo === 'assumir' && ev.soSeNova && estado[slug]) {
+        const apenasTentativaIA = atual.iaTentouEm && !atual.departamento && !atual.origemDepartamento
+          && !atual.geridaEm && !atual.resolvidoEm;
+        if (!apenasTentativaIA) return estado;
+      }
       if (ev.inicioEnvio !== undefined && Date.parse(atual.geridaEm ?? atual.resolvidoEm ?? '') >= ev.inicioEnvio) return estado;
       atual.responsavel = ev.por; atual.desde = agoraIso; break;
     case 'delegar':

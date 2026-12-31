@@ -35,6 +35,22 @@ describe('atribuições', () => {
     expect((await a.registrar('nova-dm', assumir)).responsavel).toBeNull();
   });
 
+  it('a tentativa vazia da IA não impede o primeiro contato, mas qualquer gestão impede', () => {
+    const recibo = { tipo: 'assumir', por: 'ana', inicioEnvio: 1, soSeNova: true } as const;
+    const base = a.aplicar({}, 'dm', { tipo: 'sugestao', departamento: null }, '2026-01-01T00:00:00Z');
+    expect(a.aplicar(base, 'dm', recibo, 'agora').dm).toMatchObject({ responsavel: 'ana', iaTentouEm: '2026-01-01T00:00:00Z' });
+    for (const evento of [
+      { tipo: 'sugestao', departamento: 'oficina' },
+      { tipo: 'departamento', por: 'bia', departamento: null },
+      { tipo: 'delegar', por: 'bia', para: null },
+      { tipo: 'soltar', por: 'bia' },
+      { tipo: 'resolver', por: 'bia' },
+    ] as const) {
+      const gerida = a.aplicar(base, 'dm', evento, '1970-01-01T00:00:00Z');
+      expect(a.aplicar(gerida, 'dm', recibo, 'agora')).toBe(gerida);
+    }
+  });
+
   it('assume somente conversa livre e preserva o estado original', () => {
     const vazio = {};
     const ocupado = a.aplicar(vazio, 'x', { tipo: 'responder', por: 'ana' }, 'agora');

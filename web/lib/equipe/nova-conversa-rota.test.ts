@@ -58,6 +58,17 @@ describe('rota nova-conversa: atribuição no slug canônico (item 6)', () => {
     expect(registrar).not.toHaveBeenCalled();
   });
 
+  it('a primeira resposta pode chegar depois da repetição e preserva a hora do envio', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ exists: true, jid: '123456789012345@lid' }))
+      .mockResolvedValueOnce(Response.json({ ok: true, iniciadoEm: 123 }));
+    const resposta = await POST(new Request('http://localhost/api/atendimento/nova-conversa', {
+      method: 'POST',
+      body: JSON.stringify({ numero: '5511999999999', texto: 'Olá', contaEsperada: 'ana@1', idempotencia: 'a1' }),
+    }));
+    expect(resposta.status).toBe(200);
+    expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'assumir', por: 'ana', inicioEnvio: 123 });
+  });
+
   it('repara a atribuição se o painel perdeu a primeira confirmação do coletor', async () => {
     const repetir = () => POST(new Request('http://localhost/api/atendimento/nova-conversa', {
       method: 'POST',

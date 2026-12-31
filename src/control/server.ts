@@ -251,9 +251,10 @@ export async function comIdempotencia(
       return 'duplicado';
     }
   }
+  const inicio = Date.now();
   const conclusao = enviar();
   if (conclusao === false) return 'recusado';
-  const envio = { inicio: Date.now(), em: Infinity, conclusao };
+  const envio = { inicio, em: Infinity, conclusao };
   if (chave) enviosPorChave.set(chave, envio);
   try {
     await envio.conclusao;
@@ -447,7 +448,8 @@ export function startControlServer(
       pedido: Parameters<typeof passaAntiFlood>[0],
       enviar: () => Promise<void>,
     ) => {
-      const chave = chaveEnvio(req.url ?? '', pedido.jid, body);
+      const rota = req.url ?? '';
+      const chave = chaveEnvio(rota, pedido.jid, body);
       const resultado = await comIdempotencia(chave, () => {
         if (!passaAntiFlood(pedido)) return false;
         const ticket = randomUUID();
@@ -463,9 +465,17 @@ export function startControlServer(
         });
       });
       if (resultado === 'recusado') return null;
-      return resultado === 'duplicado' && chave
-        ? { duplicado: true, iniciadoEm: enviosPorChave.get(chave)?.inicio }
-        : {};
+      const recibo = chave && enviosPorChave.get(chave);
+      if (!recibo) return {};
+      // O painel pode consultar pelo número digitado mesmo se o WhatsApp corrigiu o nono dígito.
+      if (body.jid && body.jid !== pedido.jid) {
+        const original = chaveEnvio(rota, body.jid, body);
+        if (original) enviosPorChave.set(original, recibo);
+      }
+      return {
+        iniciadoEm: recibo.inicio,
+        ...(resultado === 'duplicado' ? { duplicado: true } : {}),
+      };
     };
 
     // O histórico pode ter chegado antes da confirmação. Esta consulta nunca dispara um envio.

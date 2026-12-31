@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WhatsAppGateway } from '../core/ports.js';
 import { FilaEnvio } from '../humano/fila.js';
 import type { Passo } from '../humano/plano.js';
@@ -147,6 +147,33 @@ describe('control /send — JID canônico no primeiro contato', () => {
     expect(res.status).toBe(200);
     expect(estado.textosDiretos).toEqual([{ jid: CANONICO, text: 'direto' }]);
   });
+
+  it.each(['/send', '/send-media'])(
+    '%s confirma o número digitado e o corrigido sem nova consulta ao WhatsApp',
+    async (rota) => {
+      const { gw, estado } = gatewayFalso(0, numeros);
+      const consultar = vi.spyOn(gw, 'checkNumber');
+      gw.sendMedia = async (jid) => {
+        estado.jids.push(jid);
+      };
+      const base = await subir(gw, [dataDir]);
+      const path = join(dataDir, 'anexo.txt');
+      await writeFile(path, 'teste');
+      const pedido = { jid: DIGITADO, ator: 'painel', usuario: 'ana', idempotencia: 'corrigido' };
+      const dados =
+        rota === '/send' ? { text: 'oi' } : { kind: 'document', fileName: 'anexo.txt', path };
+      expect((await post(base, rota, { ...pedido, ...dados })).status).toBe(200);
+      for (const jid of [DIGITADO, CANONICO]) {
+        const res = await post(base, '/confirmar-envio', { ...pedido, rota, jid });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ duplicado: true, iniciadoEm: expect.any(Number) });
+      }
+      const outro = { ...pedido, rota, usuario: 'bia' };
+      expect((await post(base, '/confirmar-envio', outro)).status).toBe(404);
+      expect(consultar).toHaveBeenCalledTimes(1);
+      expect([...estado.textosDiretos.map((t) => t.jid), ...estado.jids]).toEqual([CANONICO]);
+    },
+  );
 
   it('/send direto repassa ator e usuario do painel; sem eles, nada', async () => {
     const { gw, estado } = gatewayFalso(0, numeros);
@@ -331,12 +358,14 @@ describe('control /send — idempotência do reenvio de falha', () => {
     const consultar = (dados: object, host = base) => post(host, '/confirmar-envio', dados);
     expect((await consultar(consulta)).status).toBe(404);
     const antes = Date.now();
-    expect((await post(base, '/send', { ...pedido, text: 'oi' })).status).toBe(200);
+    const primeira = await post(base, '/send', { ...pedido, text: 'oi' });
+    expect(primeira.status).toBe(200);
     const depois = Date.now();
     const recibo = (await (await consultar(consulta)).json()) as { iniciadoEm: number };
     expect(recibo).toMatchObject({ ok: true, duplicado: true });
     expect(recibo.iniciadoEm).toBeGreaterThanOrEqual(antes);
     expect(recibo.iniciadoEm).toBeLessThanOrEqual(depois);
+    expect(await primeira.json()).toEqual({ ok: true, iniciadoEm: recibo.iniciadoEm });
     expect(await (await post(base, '/send', { ...pedido, text: 'oi' })).json()).toEqual(recibo);
     for (const campo of [
       { usuario: 'bia' },
