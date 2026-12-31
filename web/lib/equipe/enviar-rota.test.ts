@@ -20,7 +20,15 @@ vi.mock('./envio', () => ({
   recentesDaConta: vi.fn(() => []),
   registrosDaConversa: vi.fn(async () => []),
 }));
-vi.mock('./quem', () => ({ registrarResposta: vi.fn(async () => {}) }));
+vi.mock('./quem', () => ({
+  registrarResposta: vi.fn(async () => {}),
+  quemAtendeDoPedido: vi.fn(async () => ({ papel: 'atendente', id: 'ana', nome: 'Ana' })),
+}));
+vi.mock('./identidade', () => ({ slugsExistentes: vi.fn(async () => new Set(['dm-1'])) }));
+vi.mock('./usuarios', () => ({ lerUsuarios: vi.fn(async () => []) }));
+vi.mock('../notas-internas', () => ({
+  adicionarNotaInterna: vi.fn(async (_slug, nota) => ({ ...nota, mencoes: [] })),
+}));
 vi.mock('../data', () => ({ readGroupRecords: vi.fn(async () => []) }));
 vi.mock('../paths', async () => {
   const actual = await vi.importActual<typeof import('../paths')>('../paths');
@@ -32,7 +40,11 @@ vi.mock('../paths', async () => {
 });
 
 import { POST } from '../../app/api/atendimento/enviar/route';
+import { POST as enviarMidia } from '../../app/api/atendimento/enviar-midia/route';
+import { POST as salvarNota } from '../../app/api/atendimento/notas-internas/route';
+import { adicionarNotaInterna } from '../notas-internas';
 import { atendenteDoPedido } from './acesso';
+import { registrarResposta } from './quem';
 
 const ana = {
   login: 'ana', nome: 'Ana', senha: 'h', ativo: true, versao: 7,
@@ -55,6 +67,33 @@ afterEach(() => {
 });
 
 describe('rota atendimento/enviar — identidade da conta e respostas incertas', () => {
+  it('nota de outra aba só pode ser registrada pela mesma conta e versão', async () => {
+    const nota = { slug: 'dm-1', texto: 'Nota da Ana' };
+    for (const contaEsperada of ['bia@7', 'ana@6', '@dono:operador']) {
+      expect((await salvarNota(post({ ...nota, contaEsperada }))).status).toBe(409);
+    }
+    expect(adicionarNotaInterna).not.toHaveBeenCalled();
+    const resposta = await salvarNota(post({ ...nota, contaEsperada: 'ana@7' }));
+    expect(resposta.status).toBe(200);
+    expect((await resposta.json()).nota.autor).toBe('ana');
+  });
+
+  it('reconhece reenvio já entregue sem registrar outra resposta de texto ou mídia', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, duplicado: true })));
+    const form = new FormData();
+    form.set('slug', 'dm-1');
+    form.set('kind', 'document');
+    form.set('file', new File(['abc'], 'arquivo.txt'));
+    form.set('idempotencia', 'tentativa-2');
+    const texto = await POST(post({ slug: 'dm-1', texto: 'oi', idempotencia: 'tentativa-1' }));
+    const midia = await enviarMidia(new Request('http://localhost', { method: 'POST', body: form }));
+    for (const res of [texto, midia]) {
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, duplicado: true });
+    }
+    expect(registrarResposta).not.toHaveBeenCalled();
+  });
+
   it('contaEsperada divergente da sessão → 409 e nenhum envio ao coletor', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
@@ -81,8 +120,8 @@ describe('rota atendimento/enviar — identidade da conta e respostas incertas',
     expect(res.status).toBe(200);
   });
 
-  it('200 com erro do coletor vira 502 pedindo para conferir — nunca 200 com erro', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'Timeout' }), { status: 200 })));
+  it.each([{ error: 'Timeout' }, { ok: true, error: 'Timeout' }])('200 com erro do coletor vira 502 pedindo para conferir (%j)', async (body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(body)));
     const res = await POST(post({ slug: 'dm-1', texto: 'oi' }));
     expect(res.status).toBe(502);
     expect(((await res.json()) as { error: string }).error).toContain('Confira a conversa');

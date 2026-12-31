@@ -9,6 +9,7 @@ import {
   blocosDaConversa,
   chaveDia,
   type EventoEntrega,
+  horaCurta,
   ligarEntregas,
   rotuloDia,
   ultimoGroupJid,
@@ -17,6 +18,7 @@ import type { MessageView } from "@/lib/data";
 import { fundirMensagens, mesclarCaudaMensagens } from "@/lib/dm-irmaos";
 import { type EventoAuditoriaView, filtrarEventos, textoEventoAuditoria } from "@/lib/eventos-atribuicao";
 import type { PresencaAgente } from "@/lib/equipe/presenca-interna";
+import { identidadeConta } from "@/lib/equipe/conta";
 import { instanteLongo } from "@/lib/formatar-data";
 import { comportamentoDeRolagem } from "@/lib/movimento";
 import type { NotaInterna } from "@/lib/notas-internas";
@@ -32,7 +34,8 @@ import { Bubble } from "./chat/Bubble";
 import { Composer, type MembroEquipeInterna, type ParticipanteGrupo, type ReplyTarget } from "./chat/Composer";
 import { atendimentoParaLeitor, baseName, numberFromJid } from "./chat/format";
 import { enviarArquivo } from "./chat/enviar-arquivo";
-import { erroDeEnvio, type FalhaEnvio, gravarFalhas, identidadeConta, incluirFalha, lerFalhas } from "./chat/falhas-envio";
+import { enviarTexto } from "./chat/enviar-texto";
+import { erroDeEnvio, type FalhaEnvio, gravarFalhas, incluirFalha, lerFalhas, novoIdEnvio } from "./chat/falhas-envio";
 import { liberarSugestao, SuggestionCard } from "./chat/SuggestionCard";
 import { PresenceLine } from "./PresenceLine";
 import { checarSessao, useRotas } from "./RotasPainel";
@@ -72,7 +75,7 @@ function EventoAuditoriaLine({ evento }: { evento: EventoAuditoriaView }) {
     >
       <Icone nome={daIA ? "spark" : "history"} tamanho={12} className="shrink-0" />
       <span>{textoEventoAuditoria(evento)}</span>
-      <span className="font-mono text-[10.5px] opacity-80">{evento.ts.slice(11, 16)}</span>
+      <span className="font-mono text-[10.5px] opacity-80">{horaCurta(evento.ts)}</span>
     </div>
   );
 }
@@ -88,7 +91,7 @@ function NotaLine({ nota }: { nota: NotaInterna }) {
         <Icone nome="lock" tamanho={12} />
         <span>Nota privada</span>
         <span className="text-fg-dim">· {nota.autorNome}</span>
-        <span className="ml-auto font-mono font-normal text-fg-faint">{nota.timestamp.slice(11, 16)}</span>
+        <span className="ml-auto font-mono font-normal text-fg-faint">{horaCurta(nota.timestamp)}</span>
       </div>
       <p className="whitespace-pre-wrap break-words leading-[1.45]">
         {partes.map((p, i) =>
@@ -290,9 +293,11 @@ export function Timeline({
 
   // O envio pode terminar depois de sair da conversa. Grava aqui, mesmo se a tela já desmontou.
   // Devolve se a gravação persistiu: com a cota cheia, o compositor mantém o texto.
-  const atualizarFalhas = useCallback((alterar: (lista: FalhaEnvio[]) => FalhaEnvio[]): boolean => {
+  const atualizarFalhas = useCallback((alterar: (lista: FalhaEnvio[]) => FalhaEnvio[], nova = false): boolean => {
     const lista = alterar(falhasRef.current ?? lerFalhas(chave));
     const salvas = gravarFalhas(chave, lista);
+    // Sem espaço, só o compositor oferece reenvio. A fila compartilhada exige a gravação.
+    if (nova && !salvas) return false;
     if (falhasRef.current) {
       falhasRef.current = lista;
       setFalhasSalvas(salvas);
@@ -317,13 +322,7 @@ export function Timeline({
   const rotas = useRotas();
   const tempoReal = useTempoReal();
 
-  // Na área de atendimento a rota confere esta identidade contra a sessão: uma aba
-  // velha, de outra conta, não envia como a conta nova (a troca recarrega a aba —
-  // ver GroupWorkspace; isto é a rede de segurança no servidor).
-  const contaEsperada = useMemo(
-    () => (rotas.modo === "atendimento" ? identidadeConta(leitor.eu, leitor.donoLogin, leitor.versao) : undefined),
-    [rotas.modo, leitor.eu, leitor.donoLogin, leitor.versao],
-  );
+  const contaEsperada = identidadeConta(leitor.eu, leitor.donoLogin, leitor.versao);
 
   const filterOptions = useMemo(() => {
     const order = ["audio", "image", "video", "gif", "document", "sticker"] as const;
@@ -938,20 +937,7 @@ export function Timeline({
             quotedId: item.quotedId,
           });
           if (!pedido) throw new Error("O destino desta mensagem ainda não está disponível.");
-          const res = checarSessao(
-            await fetch(pedido.url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                ...pedido.body,
-                idempotencia: item.id,
-                ...(contaEsperada ? { contaEsperada } : {}),
-              }),
-            }),
-            rotas,
-          );
-          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-          if (!res.ok || !data.ok) throw new Error(data.error ?? erroDeEnvio(null));
+          await enviarTexto(rotas, pedido, item.id, contaEsperada);
         }
         setTimeout(aoEnviar, 1000);
       } catch (e) {
@@ -1211,6 +1197,7 @@ export function Timeline({
                         )}
                       >
                         <Bubble
+                          contaEsperada={contaEsperada}
                           loginAtendente={loginAtendente}
                           slug={slug}
                           m={m}
@@ -1338,9 +1325,7 @@ export function Timeline({
         droppedFiles={droppedFiles}
         acoesBarra={acoesComposer}
         linhaInfo={linhaInfo}
-        onSendFailed={(item) => atualizarFalhas((lista) =>
-          incluirFalha(lista, { id: `fail-${Date.now()}-${Math.random().toString(36).slice(2)}`, ...item }),
-        )}
+        onSendFailed={(item) => atualizarFalhas((lista) => incluirFalha(lista, item), true)}
         rascunho={
           suggest
             ? (usar) => (
@@ -1389,7 +1374,7 @@ function ForwardModal({
   onForwarded,
 }: {
   msg: MessageView;
-  contaEsperada?: string;
+  contaEsperada: string;
   origemValida: boolean;
   onClose: () => void;
   onForwarded: () => void;
@@ -1399,6 +1384,7 @@ function ForwardModal({
   const [destino, setDestino] = useState<Destino | null>(null);
   const [busca, setBusca] = useState("");
   const [enviandoSlug, setEnviandoSlug] = useState<string | null>(null);
+  const tentativas = useRef(new Map<string, string>());
   const [erro, setErro] = useState<string | null>(null);
   const linhas = useCaixaConfirmacao()?.ultimaFila?.linhas;
   function nomeDestino(d: Destino) {
@@ -1434,6 +1420,8 @@ function ForwardModal({
   async function confirmarEnvio() {
     if (enviandoSlug || !destino || !origemValida) return;
     const { slug, jid } = destino;
+    const idempotencia = tentativas.current.get(slug) ?? novoIdEnvio();
+    tentativas.current.set(slug, idempotencia);
     const texto = msg.text?.trim() ?? "";
     setEnviandoSlug(slug);
     setErro(null);
@@ -1446,23 +1434,15 @@ function ForwardModal({
         const arquivo = await res.blob();
         if (!arquivo.size || arquivo.size > 64 * 1024 * 1024) throw new Error("Arquivo vazio ou maior que 64 MB.");
         const file = new File([arquivo], baseName(msg.mediaPath), { type: arquivo.type });
-        await enviarArquivo(rotas, alvo, file, texto, undefined, contaEsperada ? { contaEsperada } : undefined);
+        await enviarArquivo(rotas, alvo, file, texto, undefined, { idempotencia, contaEsperada });
       } else {
         const pedido = texto && rotas.enviarTexto(slug, jid, texto);
         if (!pedido) throw new Error("Destino ou mensagem indisponível.");
-        const res = checarSessao(
-          await fetch(pedido.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...pedido.body, ...(contaEsperada ? { contaEsperada } : {}) }),
-          }), rotas,
-        );
-        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) throw new Error(data.error ?? "Falha ao encaminhar.");
+        await enviarTexto(rotas, pedido, idempotencia, contaEsperada);
       }
       onForwarded();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Erro ao encaminhar.");
+      setErro(erroDeEnvio(e));
       setEnviandoSlug(null);
     }
   }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContactEntry } from "@/app/api/contacts/route";
+import { useEnvioAvulso } from "@/app/components/IdentidadeSessao";
 import { mensagemDe, pedirJson } from "@/app/components/pedirJson";
 import { Avatar, Badge, Button, CabecalhoPagina, CampoBusca, Card, CorpoPagina, EmptyState, Field, Grade12, Icone, Input, Segmentado, Textarea, cn } from "@/app/components/ui";
 import { casaBusca } from "@/lib/busca";
@@ -29,6 +30,7 @@ function soDigitos(s: string): string {
  */
 export function NovaConversa({ modo }: { modo: Modo }) {
   const router = useRouter();
+  const enviarTexto = useEnvioAvulso();
 
   const [grupos, setGrupos] = useState<GroupWithTags[] | null>(null);
   const [erroGrupos, setErroGrupos] = useState<string | null>(null);
@@ -202,7 +204,7 @@ export function NovaConversa({ modo }: { modo: Modo }) {
       }
       const linhaRec = linhasInstalacao.find((l) => l.id === linhaEfetiva);
       const chaveDestino = mostrarLinhas && linhaEfetiva && linhaRec && !linhaRec.padrao ? `${linhaEfetiva}--${destino}` : destino;
-      await pedirJson("/api/send", { corpo: { jid, text: texto.trim(), slug: chaveDestino } });
+      await enviarTexto("/api/send", { jid, text: texto.trim(), slug: chaveDestino });
       // Dá tempo de o coletor gravar a mensagem antes de abrir a conversa.
       await esperar(1200);
       router.push(`/g/${chaveDestino}`);

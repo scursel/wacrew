@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
-import { atendenteDoPedido, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { destinoDaChave } from "@/lib/equipe/destino";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
@@ -28,18 +28,8 @@ export async function POST(req: Request) {
       contaEsperada?: string;
       idempotencia?: string;
     };
-    // O cookie é compartilhado entre abas: uma aba velha, de outra conta, não pode
-    // enviar como a conta da sessão atual. Sem contaEsperada (cliente antigo), segue.
-    if (
-      typeof body.contaEsperada === "string" &&
-      body.contaEsperada &&
-      body.contaEsperada !== `${a.usuario.login}@${a.usuario.versao}`
-    ) {
-      return NextResponse.json(
-        { error: "Sua sessão trocou de conta. Recarregue a página antes de enviar." },
-        { status: 409 },
-      );
-    }
+    const conflito = await conflitoDeConta(body.contaEsperada, a.usuario);
+    if (conflito) return conflito;
     const slug = typeof body.slug === "string" ? body.slug : "";
     exigirChat(a, slug);
     if (typeof body.texto !== "string") return NextResponse.json({ error: "texto inválido" }, { status: 400 });
@@ -95,6 +85,7 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
+    if (data.duplicado === true) return NextResponse.json({ ok: true, duplicado: true });
     await registrarResposta(slug, a.usuario.login);
     return NextResponse.json({ ok: true });
   } catch (e) {

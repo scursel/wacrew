@@ -1,3 +1,5 @@
+import { conflitoDeConta } from "@/lib/equipe/acesso";
+import { acaoNoControle } from "@/lib/resposta-controle";
 import { NextResponse } from "next/server";
 import { jidConfereComChave } from "@/lib/equipe/destino";
 import { urlDeControleDoPedido } from "@/lib/paths";
@@ -5,6 +7,7 @@ import { urlDeControleDoPedido } from "@/lib/paths";
 export const runtime = "nodejs";
 
 interface Body {
+  contaEsperada?: string;
   jid?: string;
   msgId?: string;
   text?: string;
@@ -25,6 +28,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "jid, msgId e text são obrigatórios" }, { status: 400 });
   }
 
+  const conflito = await conflitoDeConta(body.contaEsperada);
+  if (conflito) return conflito;
   let controle: string;
   try {
     controle = urlDeControleDoPedido(body.slug, body.linha);
@@ -35,18 +40,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
 
-  try {
-    const res = await fetch(`${controle}/edit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jid: body.jid, msgId: body.msgId, text }),
-    });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return NextResponse.json({ error: data.error ?? "falha na edição" }, { status: res.status || 502 });
-    }
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
-  }
+  return acaoNoControle(controle, "edit", { jid: body.jid, msgId: body.msgId, text });
 }

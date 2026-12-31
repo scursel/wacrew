@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useEnvioAvulso } from "@/app/components/IdentidadeSessao";
 import { Button, Icone, Select, Textarea, cn } from "@/app/components/ui";
 import { ETAPAS_OFICINA, ROTULO_ETAPA_OFICINA, type EtapaOficina } from "@/lib/kanban";
 
@@ -38,6 +39,7 @@ export function SecaoOS({
   veiculos?: Array<{ id: string; modelo: string; marca?: string }>;
 }) {
   const rotaOS = dono ? "/api/os" : "/api/atendimento/os";
+  const enviarTexto = useEnvioAvulso();
   const rotaAgendamento = dono ? "/api/agendamentos" : "/api/atendimento/agendamentos";
   const [ctx, setCtx] = useState<ContextoOS | null>(null);
   const [etapaSel, setEtapaSel] = useState<EtapaOficina | "">("");
@@ -157,15 +159,8 @@ export function SecaoOS({
     try {
       if (dono && !destinoJid) throw new Error("Não foi possível identificar o destino desta conversa.");
       // Envio manual do painel. O modo humanizado só confirma a entrada na fila da IA.
-      const r = await fetch(dono ? "/api/send" : "/api/atendimento/enviar", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(dono ? { jid: destinoJid, slug, text: texto, humano: false } : { slug, texto }),
-      });
-      const j = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-      if (r.status !== 200 || j?.ok !== true) {
-        throw new Error(j?.error ?? "Envio não confirmado. Confira a conversa antes de tentar novamente.");
-      }
+      await enviarTexto(dono ? "/api/send" : "/api/atendimento/enviar",
+        dono ? { jid: destinoJid, slug, text: texto, humano: false } : { slug, texto });
       setAvisoEnviado(true);
       setAvisoAberto(false);
       onSalvo?.();

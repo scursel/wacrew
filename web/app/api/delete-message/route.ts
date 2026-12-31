@@ -1,3 +1,5 @@
+import { conflitoDeConta } from "@/lib/equipe/acesso";
+import { acaoNoControle } from "@/lib/resposta-controle";
 import { NextResponse } from "next/server";
 import { jidConfereComChave } from "@/lib/equipe/destino";
 import { urlDeControleDoPedido } from "@/lib/paths";
@@ -5,6 +7,7 @@ import { urlDeControleDoPedido } from "@/lib/paths";
 export const runtime = "nodejs";
 
 interface Body {
+  contaEsperada?: string;
   jid?: string;
   msgId?: string;
   participant?: string;
@@ -23,6 +26,8 @@ async function apagar(req: Request) {
   if (!body.jid || !body.msgId) {
     return NextResponse.json({ error: "jid e msgId são obrigatórios" }, { status: 400 });
   }
+  const conflito = await conflitoDeConta(body.contaEsperada);
+  if (conflito) return conflito;
   let controle: string;
   try {
     controle = urlDeControleDoPedido(body.slug, body.linha);
@@ -32,26 +37,9 @@ async function apagar(req: Request) {
   if (body.slug && !(await jidConfereComChave(body.slug, body.jid).catch(() => false))) {
     return NextResponse.json({ error: "o destino não bate com esta conversa — nada foi enviado" }, { status: 409 });
   }
-  try {
-    const res = await fetch(`${controle}/message`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jid: body.jid,
-        msgId: body.msgId,
-        participant: body.participant,
-        fromMe: body.fromMe ?? true,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) {
-      return NextResponse.json({ error: data.error ?? "falha ao apagar mensagem" }, { status: res.status || 502 });
-    }
-    return NextResponse.json({ ok: true });
-  } catch {
-    return NextResponse.json({ error: "O WhatsApp está desconectado." }, { status: 502 });
-  }
+  return acaoNoControle(controle, "message", {
+    jid: body.jid, msgId: body.msgId, participant: body.participant, fromMe: body.fromMe ?? true,
+  });
 }
 
 export async function POST(req: Request) {

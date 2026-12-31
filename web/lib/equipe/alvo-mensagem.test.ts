@@ -3,6 +3,10 @@ import { permissoesMensagem } from '../acoes-mensagem';
 import { type MessageRecord, readGroupRecords } from '../data';
 import { POST as editar } from '../../app/api/atendimento/editar/route';
 import { POST as apagar } from '../../app/api/atendimento/apagar/route';
+import { POST as reagir } from '../../app/api/atendimento/reagir/route';
+import { POST as editarPainel } from '../../app/api/edit-message/route';
+import { POST as apagarPainel } from '../../app/api/delete-message/route';
+import { POST as reagirPainel } from '../../app/api/react/route';
 
 vi.mock('../data', () => ({ readGroupRecords: vi.fn() }));
 vi.mock('./acesso', async (importOriginal) => ({
@@ -41,17 +45,40 @@ describe('Comandos do balão', () => {
 describe('Ações de mensagem no atendimento', () => {
   const controle = vi.fn(async (_url: string, _opcoes: RequestInit) => Response.json({ ok: true }));
   const pedido = (msgId: string, slug = 'dm-111') => new Request('http://localhost/', {
-    method: 'POST', body: JSON.stringify({ msgId, slug, texto: '*Bia:*\nCorrigida', jid: 'ignorar@g.us' }),
+    method: 'POST', body: JSON.stringify({ msgId, slug, texto: '*Bia:*\nCorrigida', jid: 'ignorar@g.us', emoji: '👍' }),
   });
 
   beforeEach(() => {
-    controle.mockClear();
+    controle.mockReset();
     vi.stubGlobal('fetch', controle);
     vi.mocked(readGroupRecords).mockImplementation(async (slug) => slug === 'dm-222'
       ? [enviada, { ...enviada, id: 'recebida', fromMe: false }, { ...enviada, id: 'outra', usuario: 'ana' }]
       : []);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each([editar, apagar, reagir, editarPainel, apagarPainel, reagirPainel])(
+    'ação sem confirmação retorna 502 e preserva a recusa comprovada do controle (%#)',
+    async (acao) => {
+      const executar = () => acao([editar, apagar, reagir].includes(acao)
+        ? pedido('alvo')
+        : new Request('http://localhost/', {
+            method: 'POST', body: JSON.stringify({ jid: '222@lid', msgId: 'alvo', emoji: '👍', text: 'oi' }),
+          }));
+      controle.mockResolvedValueOnce(Response.json({ error: 'Timeout' }))
+        .mockResolvedValueOnce(new Response('<html>', { status: 504 }))
+        .mockRejectedValueOnce(new TypeError('reset'))
+        .mockResolvedValueOnce(Response.json({ error: 'recusa' }, { status: 422 }));
+      for (let i = 0; i < 3; i++) {
+        const res = await executar();
+        expect(res.status).toBe(502);
+        expect((await res.json()).error).toContain('Confira a conversa');
+      }
+      const recusa = await executar();
+      expect(recusa.status).toBe(422);
+      expect((await recusa.json()).error).toBe('recusa');
+    },
+  );
 
   it.each([editar, apagar])('recusa alvos fora da conversa ou sem autoria do login', async (acao) => {
     expect((await acao(pedido('alvo', 'outro'))).status).toBe(404);

@@ -6,6 +6,7 @@ import { slugCanonicoDm, slugsIrmaosDeDm } from '../dm-irmaos';
 import { chaveDe, separarChave } from '../linhas';
 import { registroDeLinhas } from '../paths';
 import { credenciaisDoDono } from './autenticar';
+import { identidadeConta } from './conta';
 import { lerAtribuicoes } from './atribuicoes';
 import { departamentosDe, lerDepartamentos } from './departamentos';
 import { contatosDeIdentidade, slugsExistentes } from './identidade';
@@ -153,6 +154,22 @@ export function exigirChat(a: Atendente, chaveOuSlug: string): void {
   const registro = registroDeLinhas();
   const { linha, slug } = separarChave(chaveOuSlug, registro);
   if (!a.chats.has(chaveDe(linha, slug, registro))) throw new ErroHttp(404, 'não encontrado');
+}
+
+/** O cookie é compartilhado entre abas. A área do dono também admite administradores. */
+export async function conflitoDeConta(esperada: unknown, usuario?: Pick<Usuario, 'login' | 'versao'>) {
+  if (esperada == null) return null; // Integrações sem identidade do navegador.
+  if (!usuario && credenciaisDoDono()) {
+    const chave = chaveDeSessao();
+    const token = (await cookies()).get(SESSION_COOKIE)?.value;
+    const sessao = token && chave ? lerSessao(token, chave) : null;
+    if (sessao?.p === 'atendente') usuario = { login: sessao.u, versao: sessao.v };
+  }
+  const atual = identidadeConta(usuario?.login ?? '@dono', process.env.PANEL_USER?.trim(), usuario?.versao);
+  return esperada === atual ? null : Response.json(
+    { error: 'Sua sessão trocou de conta. Recarregue a página antes de enviar.' },
+    { status: 409 },
+  );
 }
 
 export function respostaDeErro(e: unknown): Response {

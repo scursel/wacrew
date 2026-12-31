@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
-import { atendenteDoPedido, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { destinoDaChave } from "@/lib/equipe/destino";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
@@ -30,19 +30,8 @@ export async function POST(req: Request) {
     const a = await atendenteDoPedido();
     const form = await req.formData().catch(() => null);
     if (!form) return NextResponse.json({ error: "esperado multipart/form-data" }, { status: 400 });
-    // O cookie é compartilhado entre abas: uma aba velha, de outra conta, não pode
-    // enviar como a conta da sessão atual. Sem contaEsperada (cliente antigo), segue.
-    const contaEsperada = form.get("contaEsperada");
-    if (
-      typeof contaEsperada === "string" &&
-      contaEsperada &&
-      contaEsperada !== `${a.usuario.login}@${a.usuario.versao}`
-    ) {
-      return NextResponse.json(
-        { error: "Sua sessão trocou de conta. Recarregue a página antes de enviar." },
-        { status: 409 },
-      );
-    }
+    const conflito = await conflitoDeConta(form.get("contaEsperada"), a.usuario);
+    if (conflito) return conflito;
     const idempotencia = form.get("idempotencia");
     const slug = String(form.get("slug") ?? "");
     exigirChat(a, slug);
@@ -109,6 +98,7 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
+    if (data.duplicado === true) return NextResponse.json({ ok: true, duplicado: true });
     await registrarResposta(slug, a.usuario.login);
     return NextResponse.json({ ok: true });
   } catch (e) {

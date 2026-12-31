@@ -1,5 +1,6 @@
 import type { RotasPainel } from "@/lib/rotas-painel";
 import { checarSessao } from "../RotasPainel";
+import { erroDeEnvio } from "./falhas-envio";
 
 export function kindOf(file: File): "image" | "video" | "audio" | "document" {
   if (file.type.startsWith("image/")) return "image";
@@ -14,8 +15,8 @@ export async function enviarArquivo(
   alvo: NonNullable<ReturnType<RotasPainel["enviarMidia"]>>,
   file: File,
   caption: string,
-  quotedId?: string,
-  extras?: { idempotencia?: string; contaEsperada?: string },
+  quotedId: string | undefined,
+  extras: { idempotencia: string; contaEsperada: string },
 ) {
   const form = new FormData();
   for (const [k, v] of Object.entries(alvo.campos)) form.set(k, v);
@@ -23,9 +24,9 @@ export async function enviarArquivo(
   form.set("file", file);
   if (caption.trim()) form.set("caption", caption.trim());
   if (quotedId) form.set("quotedId", quotedId);
-  if (extras?.idempotencia) form.set("idempotencia", extras.idempotencia);
-  if (extras?.contaEsperada) form.set("contaEsperada", extras.contaEsperada);
+  form.set("idempotencia", extras.idempotencia);
+  form.set("contaEsperada", extras.contaEsperada);
   const res = checarSessao(await fetch(alvo.url, { method: "POST", body: form }), rotas);
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-  if (!res.ok || !data.ok) throw new Error(data.error ?? "falha no envio");
+  const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+  if (res.status !== 200 || data?.ok !== true || data.error) throw new Error(data?.error || erroDeEnvio(null));
 }

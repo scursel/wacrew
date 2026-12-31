@@ -3,7 +3,7 @@ import { slugValido } from "@/lib/api-v1";
 import { readGroupRecords } from "@/lib/data";
 import { resolverIrmaosDmDe } from "@/lib/dm-conversa";
 import { chaveDe, outraLinhaComDm } from "@/lib/linhas";
-import { atendenteDoPedido, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { registrar } from "@/lib/equipe/atribuicoes";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
@@ -23,7 +23,12 @@ export const runtime = "nodejs";
 export async function POST(req: Request) {
   try {
     const a = await atendenteDoPedido();
-    const body = (await req.json().catch(() => null)) as { numero?: unknown; texto?: unknown; linha?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as {
+      numero?: unknown; texto?: unknown; linha?: unknown; contaEsperada?: unknown; idempotencia?: unknown;
+    } | null;
+    const conflito = await conflitoDeConta(body?.contaEsperada, a.usuario);
+    if (conflito) return conflito;
+    const idempotencia = typeof body?.idempotencia === "string" ? body.idempotencia : undefined;
     const digits = typeof body?.numero === "string" ? body.numero.replace(/\D/g, "") : "";
     const texto = typeof body?.texto === "string" ? body.texto.trim() : "";
     if (!digits || digits.length < 8) throw new ErroHttp(400, "informe o número com DDI");
@@ -76,7 +81,7 @@ export async function POST(req: Request) {
       sendRes = await fetch(`${controle}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jid, text: textFinal, slug, ator: "painel", usuario: a.usuario.login }),
+        body: JSON.stringify({ jid, text: textFinal, slug, ator: "painel", usuario: a.usuario.login, idempotencia }),
         signal: AbortSignal.timeout(10_000),
       });
     } catch (e) {
@@ -103,10 +108,13 @@ export async function POST(req: Request) {
     }
     // A atribuição mora no slug canônico (como nas outras rotas da equipe): o slug cru
     // derivado do jid pode ser o lado LID de uma DM partida já conhecida pelo telefone.
-    await registrar((await canonicoGlobal())(chave), { tipo: "assumir", por: a.usuario.login }).catch(() => {});
+    if (sendData.duplicado !== true) {
+      await registrar((await canonicoGlobal())(chave), { tipo: "assumir", por: a.usuario.login }).catch(() => {});
+    }
     const outra = outraLinhaComDm(digits, linhaId, registro, DATA_DIR);
     return NextResponse.json({
       ok: true,
+      ...(sendData.duplicado === true ? { duplicado: true } : {}),
       slug,
       linha: linhaId,
       ...(outra ? { avisoOutraLinha: chaveDe(outra.linha, outra.slug, registro) } : {}),

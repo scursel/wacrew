@@ -1,6 +1,7 @@
+import { acaoNoControle } from "@/lib/resposta-controle";
 import { NextResponse } from "next/server";
 import { readGroupRecords } from "@/lib/data";
-import { atendenteDoPedido, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { registrosDaConversa } from "@/lib/equipe/envio";
 import { urlDeControleDoPedido } from "@/lib/paths";
 
@@ -10,7 +11,9 @@ export const runtime = "nodejs";
 export async function POST(req: Request) {
   try {
     const a = await atendenteDoPedido();
-    const body = (await req.json().catch(() => ({}))) as { slug?: string; msgId?: string; emoji?: string };
+    const body = (await req.json().catch(() => ({}))) as { contaEsperada?: string; slug?: string; msgId?: string; emoji?: string };
+    const conflito = await conflitoDeConta(body.contaEsperada, a.usuario);
+    if (conflito) return conflito;
     const slug = typeof body.slug === "string" ? body.slug : "";
     exigirChat(a, slug);
     if (typeof body.emoji !== "string") return NextResponse.json({ error: "emoji é obrigatório" }, { status: 400 });
@@ -18,15 +21,9 @@ export async function POST(req: Request) {
     const registros = await registrosDaConversa(await irmaosLiberados(a, slug), readGroupRecords);
     const alvo = registros.find((r) => r.id === body.msgId);
     if (!alvo) throw new ErroHttp(404, "mensagem não encontrada neste chat");
-    const res = await fetch(`${urlDeControleDoPedido(slug)}/react`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jid: alvo.groupJid, msgId: alvo.id, participant: alvo.sender, fromMe: Boolean(alvo.fromMe), emoji: body.emoji }),
-    }).catch(() => null);
-    if (!res) return NextResponse.json({ error: "WhatsApp fora do ar agora." }, { status: 502 });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) return NextResponse.json({ error: data.error ?? "falha ao reagir" }, { status: res.status || 502 });
-    return NextResponse.json({ ok: true });
+    return await acaoNoControle(urlDeControleDoPedido(slug), "react", {
+      jid: alvo.groupJid, msgId: alvo.id, participant: alvo.sender, fromMe: Boolean(alvo.fromMe), emoji: body.emoji,
+    });
   } catch (e) {
     return respostaDeErro(e);
   }

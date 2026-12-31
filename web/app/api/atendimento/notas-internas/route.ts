@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { slugValido } from "@/lib/api-v1";
-import { atendenteDoPedido, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, ErroHttp, exigirChat, respostaDeErro } from "@/lib/equipe/acesso";
 import { slugsExistentes } from "@/lib/equipe/identidade";
 import { notificarAgente } from "@/lib/equipe/notificacoes-internas";
 import { quemAtendeDoPedido } from "@/lib/equipe/quem";
@@ -29,15 +29,17 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const quem = await quemAtendeDoPedido();
-    const body = (await req.json().catch(() => null)) as { slug?: unknown; texto?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as { slug?: unknown; texto?: unknown; contaEsperada?: unknown } | null;
     const slug = typeof body?.slug === "string" ? body.slug.trim() : "";
     const texto = typeof body?.texto === "string" ? body.texto.trim() : "";
     if (!slugValido(slug)) throw new ErroHttp(400, "slug inválido");
     if (!texto) throw new ErroHttp(400, "slug e texto são obrigatórios");
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, "não encontrado");
-    if (quem.papel === "atendente") exigirChat(await atendenteDoPedido(), slug);
-
+    const atendente = quem.papel === "atendente" ? await atendenteDoPedido() : null;
+    if (atendente) exigirChat(atendente, slug);
+    const conflito = await conflitoDeConta(body?.contaEsperada ?? "", atendente?.usuario);
+    if (conflito) return conflito;
     const nota = await adicionarNotaInterna(slug, {
       autor: quem.id,
       autorNome: quem.nome,

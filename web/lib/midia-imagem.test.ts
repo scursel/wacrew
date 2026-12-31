@@ -42,7 +42,7 @@ describe('Bubble: imagens acessíveis', () => {
   const contacts = { names: new Map(), mine: new Set<string>(), team: new Set<string>() };
 
   function renderizar(m: MessageView) {
-    return renderToStaticMarkup(createElement(Bubble, { slug: 'acme', m, contacts, autoria: null, loginAtendente: null }));
+    return renderToStaticMarkup(createElement(Bubble, { slug: 'acme', m, contacts, autoria: null, loginAtendente: null, contaEsperada: '@dono:admin' }));
   }
 
   it('oferece um único menu acessível e não deixa ações depois de apagar', () => {
@@ -73,7 +73,7 @@ describe('Bubble: imagens acessíveis', () => {
     const html = renderToStaticMarkup(
       createElement(RotasPainelProvider, {
         modo: 'atendimento',
-        children: createElement(Bubble, { slug: 'acme', m: mensagem, contacts, autoria: null, loginAtendente: 'bia' }),
+        children: createElement(Bubble, { slug: 'acme', m: mensagem, contacts, autoria: null, loginAtendente: 'bia', contaEsperada: 'bia@1' }),
       }),
     );
     expect(html).toContain('src="/api/atendimento/midia/acme/imagem.png"');

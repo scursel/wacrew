@@ -10,7 +10,9 @@ import { buscarCatalogo, resumoPrecoItem, textoPrecoItem, type ItemCatalogo } fr
 import { interpolarResposta, type RespostaPronta } from "@/lib/respostas-prontas-interp";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { enviarArquivo, kindOf } from "./enviar-arquivo";
-import { erroDeEnvio, type FalhaEnvio } from "./falhas-envio";
+import { enviarTexto } from "./enviar-texto";
+import { erroDeEnvio, type FalhaEnvio, novoIdEnvio } from "./falhas-envio";
+import { type AnexoPendente, gravarRascunho, lerRascunho, removerRascunho, reservaEnvio } from "./rascunhos";
 import { Button, IconButton, Icone } from "../ui";
 
 /* Compositor da conversa: rascunho da IA, bandeja de anexos múltiplos + drag-and-drop,
@@ -27,12 +29,15 @@ const EMOJIS = [
   "📞", "📍", "💬", "📎", "📸", "🎥", "📄", "👋",
 ];
 
-interface PendingAttachment {
-  id: string;
-  file: File;
+interface PendingAttachment extends AnexoPendente {
   url: string | null;
   kind: "image" | "video" | "audio" | "document";
-  caption: string;
+}
+
+function anexo(file: File, id = novoIdEnvio(), caption = ""): PendingAttachment {
+  const kind = kindOf(file);
+  const url = kind === "image" || kind === "video" ? URL.createObjectURL(file) : null;
+  return { id, file, url, kind, caption };
 }
 
 export interface ReplyTarget {
@@ -87,7 +92,7 @@ export function Composer({
   slug: string;
   chaveLocal: string;
   /** Identidade da conta esperada no servidor (área de atendimento): aba de outra conta não envia. */
-  contaEsperada?: string;
+  contaEsperada: string;
   groupJid: string | null;
   nome: string;
   onSent: () => void;
@@ -106,7 +111,7 @@ export function Composer({
   /** Variáveis {{veiculo}}/{{placa}}/{{medida_pneu}}/{{proxima_revisao}} das respostas prontas. */
   variaveisResposta?: { veiculo?: string; placa?: string; medida_pneu?: string; proxima_revisao?: string };
   droppedFiles?: { files: File[]; nonce: number } | null;
-  onSendFailed: (item: Omit<FalhaEnvio, "id">) => boolean;
+  onSendFailed: (item: FalhaEnvio) => boolean;
   /** Ações rápidas da conversa (ex.: Assumir atendimento / Resolver) na barra superior do compositor. */
   acoesBarra?: ReactNode;
   /** Linha desta conversa quando a instalação tem >1 (multi-linha): rótulo fixo, sem seletor — a resposta sai sempre por ela. */
@@ -124,10 +129,12 @@ export function Composer({
     return () => mq.removeEventListener("change", ler);
   }, []);
   const draftKey = modoNota ? `wac-nota:${chaveLocal}` : `wac-draft:${chaveLocal}`;
-  // Ref para envio assíncrono comparar com a chave ATUAL: trocar Responder↔Nota não remonta o compositor.
   const draftKeyRef = useRef(draftKey);
   draftKeyRef.current = draftKey;
   const [rascunhoCarregado, setRascunhoCarregado] = useState("");
+  const [armazenamento, setArmazenamento] = useState<ReturnType<typeof gravarRascunho>>("local");
+  const [reserva, setReserva] = useState<FalhaEnvio | null>(null);
+  const [reservaSalva, setReservaSalva] = useState(false);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -178,14 +185,9 @@ export function Composer({
     setHasMic(typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia));
   }, []);
 
-  // Restaura rascunho de localStorage ao abrir/trocar de conversa.
+  // A chave da nota é distinta, inclusive quando a confirmação chega depois da troca de modo.
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(draftKey);
-      setText(saved ?? "");
-    } catch {
-      setText("");
-    }
+    setText(lerRascunho(draftKey));
     mentionsRef.current.clear();
     setError(null);
     setRascunhoCarregado(draftKey);
@@ -196,17 +198,12 @@ export function Composer({
 
   // A resposta pode chegar após trocar de conversa ou já ter escrito outro rascunho.
   function concluirRascunho(enviado: string) {
-    try {
-      if (window.localStorage.getItem(draftKey)?.trim() === enviado) window.localStorage.removeItem(draftKey);
-    } catch {
-      /* storage indisponível */
-    }
+    removerRascunho(draftKey, enviado);
     window.dispatchEvent(new CustomEvent(draftKey, { detail: enviado }));
   }
 
-// A imagem colada pertence à conversa em que foi colada: trocar de conversa limpa os pendentes.
-// (Só o slug: o groupJid pode resolver de null para o jid depois que a imagem já foi colada.)
-// biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
+  // A imagem colada pertence só à conversa em que foi colada, mesmo se o JID resolver depois.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: só na troca de conversa
   useEffect(() => {
     setPending((prev) => {
       for (const item of prev) if (item.url) URL.revokeObjectURL(item.url);
@@ -214,21 +211,32 @@ export function Composer({
     });
   }, [slug]);
 
+  // A Timeline remonta por conta, linha e conversa. Só restaura o que não coube na fila.
+  useEffect(() => {
+    let ativa = true;
+    reservaEnvio(chaveLocal).then((item) => {
+      if (!ativa || !item) return;
+      setReserva(item);
+      setReservaSalva(true);
+      if (item.file) {
+        const salvos = item.anexos.map((a) => anexo(a.file, a.id, a.caption));
+        setPending((lista) => [...salvos, ...lista]);
+      } else if (draftKeyRef.current === `wac-draft:${chaveLocal}`) {
+        setText((atual) => atual || item.text);
+      }
+    }).catch(() => { /* navegador sem IndexedDB */ });
+    return () => { ativa = false; };
+  }, [chaveLocal]);
+
   // Ao abrir/trocar de conversa, o cursor já fica na caixa de texto pra digitar na hora.
   useEffect(() => {
     const id = requestAnimationFrame(() => taRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(id);
   }, [slug]);
 
-  // Persiste rascunho em localStorage.
   useEffect(() => {
     if (rascunhoCarregado !== draftKey) return;
-    try {
-      if (text) window.localStorage.setItem(draftKey, text);
-      else window.localStorage.removeItem(draftKey);
-    } catch {
-      /* storage indisponível */
-    }
+    setArmazenamento(gravarRascunho(draftKey, text));
   }, [draftKey, text, rascunhoCarregado]);
 
   // Notifica digitação apenas quando respondendo ao cliente.
@@ -287,17 +295,17 @@ export function Composer({
     if (replyTo) requestAnimationFrame(() => taRef.current?.focus());
   }, [replyTo]);
 
+  function atualizarBandeja(lista: PendingAttachment[]) {
+    pendingRef.current = lista;
+    setPending(lista);
+    if (reserva?.file && lista[0]?.id === reserva.id) void salvarReserva(reserva, lista);
+  }
+
   function enqueueFiles(files: FileList | File[]) {
     const arr = Array.from(files).filter((f) => f.size > 0);
     if (arr.length === 0) return;
-    setPending((prev) => [
-      ...prev,
-      ...arr.map((file) => {
-        const kind = kindOf(file);
-        const url = kind === "image" || kind === "video" ? URL.createObjectURL(file) : null;
-        return { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, file, url, kind, caption: "" };
-      }),
-    ]);
+    const novos = arr.map((file) => anexo(file));
+    atualizarBandeja([...pendingRef.current, ...novos]);
   }
 
   // Arquivos soltos na área do chat.
@@ -307,15 +315,14 @@ export function Composer({
   }, [droppedFiles?.nonce]);
 
   function removePending(id: string) {
-    setPending((prev) => {
-      const target = prev.find((p) => p.id === id);
-      if (target?.url) URL.revokeObjectURL(target.url);
-      return prev.filter((p) => p.id !== id);
-    });
+    if (reserva?.id === id) limparReserva();
+    const target = pendingRef.current.find((p) => p.id === id);
+    if (target?.url) URL.revokeObjectURL(target.url);
+    atualizarBandeja(pendingRef.current.filter((p) => p.id !== id));
   }
 
   function updatePendingCaption(id: string, caption: string) {
-    setPending((prev) => prev.map((p) => (p.id === id ? { ...p, caption } : p)));
+    atualizarBandeja(pendingRef.current.map((p) => (p.id === id ? { ...p, caption } : p)));
   }
 
   // Cleanup de ObjectURLs e gravação ao desmontar.
@@ -585,39 +592,59 @@ export function Composer({
     setRecSeconds(0);
   }
 
+  function limparReserva() {
+    if (!reserva) return;
+    setReserva(null);
+    if (!reservaSalva) return;
+    void reservaEnvio(chaveLocal, null).catch(() => setError("Não foi possível limpar a cópia local. Confira a conversa antes de reenviar."));
+  }
+
+  async function salvarReserva(item: FalhaEnvio, fila: AnexoPendente[]) {
+    const anexos = fila.map(({ id, file, caption }) => ({ id, file, caption }));
+    try {
+      await reservaEnvio(chaveLocal, { ...item, anexos });
+      setReservaSalva(true);
+    } catch {
+      // Uma versão antiga pode conter um anexo já removido pelo operador.
+      await reservaEnvio(chaveLocal, null).catch(() => {});
+      setReservaSalva(false);
+    }
+  }
+
+  async function registrarFalha(item: FalhaEnvio, fila: AnexoPendente[] = []) {
+    if (onSendFailed(item)) return true;
+    await salvarReserva(item, fila);
+    setReserva(item);
+    return false;
+  }
+
   async function sendAudio() {
     if (!recBlob || sending) return;
     const file = new File([recBlob], `audio-${Date.now()}.${extensaoDoAudio(recBlob.type)}`, { type: recBlob.type || "audio/webm" });
-    const resultado = await sendSingleFile(file, "", replyTo?.id);
-    // Sem salvar a falha (cota cheia), a gravação só existe aqui: mantém o preview.
-    if (resultado !== "falha-sem-salvar") {
-      cancelRecording();
-      onCancelReply?.();
-    }
+    const item = anexo(file);
+    const resultado = await sendSingleFile([item, ...pending], "", replyTo?.id);
+    if (resultado === "falha-sem-salvar") setPending((lista) => [item, ...lista]);
+    else onCancelReply?.();
+    cancelRecording();
     if (resultado === "enviado") setTimeout(onSent, 1200);
   }
 
-  // 'enviado' = saiu; 'falha-salva' = não saiu mas a falha ficou gravada (pode soltar o
-  // anexo local); 'falha-sem-salvar' = cota cheia, o anexo só existe nesta aba.
   async function sendSingleFile(
-    file: File,
+    fila: AnexoPendente[],
     caption: string,
     quotedId?: string,
   ): Promise<"enviado" | "falha-salva" | "falha-sem-salvar"> {
+    const { file, id } = fila[0]!;
     const alvo = rotas.enviarMidia(slug, groupJid);
     setSending(true);
     setError(null);
     try {
       if (!alvo) throw new Error("O destino desta mensagem ainda não está disponível.");
-      await enviarArquivo(rotas, alvo, file, caption, quotedId, contaEsperada ? { contaEsperada } : undefined);
+      await enviarArquivo(rotas, alvo, file, caption, quotedId, { idempotencia: id, contaEsperada });
       return "enviado";
     } catch (e) {
-      const salva = onSendFailed({ text: caption, quotedId, arquivo: file.name || "Arquivo", file, error: erroDeEnvio(e) });
-      if (!salva) {
-        setError("Não foi possível salvar a falha neste aparelho. O arquivo fica só nesta aba até recarregar a página.");
-        return "falha-sem-salvar";
-      }
-      return "falha-salva";
+      const salva = await registrarFalha({ id, text: caption, quotedId, arquivo: file.name || "Arquivo", file, error: erroDeEnvio(e) }, fila);
+      return salva ? "falha-salva" : "falha-sem-salvar";
     } finally {
       setSending(false);
     }
@@ -625,9 +652,6 @@ export function Composer({
 
   async function sendNota() {
     const body = text.trim();
-    // A nota pode terminar depois de trocar para "Responder": concluir só a chave e o
-    // texto ORIGINAL não apaga o rascunho do cliente nem preserva a nota já enviada.
-    const chaveNota = draftKey;
     if (!body || sending) return;
     setSending(true);
     setError(null);
@@ -636,18 +660,13 @@ export function Composer({
         await fetch("/api/atendimento/notas-internas", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ slug, texto: body }),
+          body: JSON.stringify({ slug, texto: body, contaEsperada }),
         }),
         rotas,
       );
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; nota?: NotaInterna; error?: string };
       if (!res.ok || !data.ok || !data.nota) throw new Error(data.error ?? "falha ao salvar nota");
-      setText((atual) => (draftKeyRef.current === chaveNota && atual.trim() === body ? "" : atual));
-      try {
-        if (window.localStorage.getItem(chaveNota)?.trim() === body) window.localStorage.removeItem(chaveNota);
-      } catch {
-        /* storage indisponível */
-      }
+      concluirRascunho(body);
       onNotaCriada?.(data.nota);
     } catch (e) {
       setError(e instanceof Error ? e.message : "erro ao salvar nota");
@@ -669,8 +688,13 @@ export function Composer({
       for (let i = 0; i < items.length; i++) {
         const item = items[i]!;
         const cap = item.caption.trim() || (i === 0 ? fallbackCaption : "");
-        const resultado = await sendSingleFile(item.file, cap, i === 0 ? replyTo?.id : undefined);
-        // Sem salvar a falha (cota cheia), o anexo fica na bandeja: é a única cópia.
+        const anterior = reserva?.id === item.id ? reserva : null;
+        const citado = i === 0 ? replyTo?.id ?? anterior?.quotedId : undefined;
+        const id = anterior && (anterior.text !== cap || anterior.quotedId !== citado) ? novoIdEnvio() : item.id;
+        const resultado = await sendSingleFile([{ ...item, id }, ...items.slice(i + 1)], cap, citado);
+        if (resultado === "falha-sem-salvar" && id !== item.id) {
+          setPending((lista) => lista.map((p) => p.id === item.id ? { ...p, id } : p));
+        }
         if (resultado !== "falha-sem-salvar") removePending(item.id);
         if (i === 0 && resultado !== "falha-sem-salvar") {
           if (!item.caption.trim()) concluirRascunho(fallbackCaption);
@@ -686,9 +710,12 @@ export function Composer({
 
   async function sendText() {
     const body = text.trim();
-    const mentions = body ? activeMentions(body) : undefined;
-    const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId: replyTo?.id }) : null;
+    const anterior = reserva && !reserva.arquivo && reserva.text === body ? reserva : null;
+    const mentions = activeMentions(body) ?? anterior?.mentions;
+    const quotedId = replyTo?.id ?? anterior?.quotedId;
+    const pedido = body ? rotas.enviarTexto(slug, groupJid, body, { mentions, quotedId }) : null;
     if (!pedido || sending) return;
+    const id = anterior && anterior.quotedId === quotedId ? anterior.id : novoIdEnvio();
     const focoNoCampo = document.activeElement === taRef.current;
     setSending(true);
     setError(null);
@@ -696,25 +723,14 @@ export function Composer({
     // navegador cheia, limpar aqui apagaria o único texto que existe.
     let podeLimpar = false;
     try {
-      const res = checarSessao(
-        await fetch(pedido.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...pedido.body, ...(contaEsperada ? { contaEsperada } : {}) }),
-        }),
-        rotas,
-      );
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? erroDeEnvio(null));
+      await enviarTexto(rotas, pedido, id, contaEsperada);
       podeLimpar = true;
       setTimeout(onSent, 1000);
     } catch (e) {
-      podeLimpar = onSendFailed({ text: body, quotedId: replyTo?.id, mentions, error: erroDeEnvio(e) });
-      if (!podeLimpar) {
-        setError("Não foi possível salvar a falha neste aparelho. Seu texto continua aqui — copie antes de recarregar a página.");
-      }
+      podeLimpar = await registrarFalha({ id, text: body, quotedId, mentions, error: erroDeEnvio(e) });
     } finally {
       if (podeLimpar) {
+        limparReserva();
         concluirRascunho(body);
         mentionsRef.current.clear();
         onCancelReply?.();
@@ -933,6 +949,7 @@ export function Composer({
                   <input
                     type="text"
                     value={item.caption}
+                    readOnly={sending}
                     onChange={(e) => updatePendingCaption(item.id, e.target.value)}
                     placeholder={idx === 0 && pending.length === 1 ? "Legenda opcional (ou use o campo abaixo)…" : "Legenda opcional…"}
                     className="w-full rounded-[6px] border border-line bg-surface px-2 py-1 text-[12px] text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none"
@@ -941,6 +958,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => removePending(item.id)}
+                  disabled={sending}
                   aria-label={`Remover ${item.file.name}`}
                   className="grid h-7 w-7 shrink-0 place-items-center rounded-[6px] text-fg-faint hover:bg-elevated hover:text-danger max-[860px]:h-10 max-[860px]:w-10"
                 >
@@ -983,9 +1001,30 @@ export function Composer({
           </div>
         )}
 
+        {reserva && !modoNota ? (
+          <div role="alert" className="mx-3.5 mt-2.5 flex flex-wrap items-center gap-2 text-[12.5px] text-danger">
+            <span>{reserva.error} {reservaSalva
+              ? "Armazenamento local cheio. Há uma cópia de recuperação neste navegador."
+              : "Não foi possível salvar. Copie o texto ou guarde o arquivo antes de recarregar."}</span>
+            <Button type="button" size="sm" variant="subtle" disabled={sending || semDestino} onClick={() => void submit()}>
+              Tentar novamente
+            </Button>
+            <button type="button" disabled={sending} onClick={() => {
+              if (reserva.file) removePending(reserva.id);
+              else limparReserva();
+              concluirRascunho(reserva.text);
+            }}>
+              Descartar
+            </button>
+          </div>
+        ) : text && armazenamento !== "local" && (
+          <p role="status" className="mx-3.5 mt-2.5 text-[12.5px] text-warn">
+            {armazenamento === "aba" ? "Armazenamento local cheio. Rascunho salvo só nesta aba." : "Não foi possível salvar o rascunho. Copie antes de sair."}
+          </p>
+        )}
         {error && (
           <p role="alert" className="mx-3.5 mt-2.5 text-[12.5px] text-danger">
-            Não saiu: {error}
+            {error}
           </p>
         )}
 
@@ -997,6 +1036,7 @@ export function Composer({
           ref={taRef}
           value={text}
           onChange={(e) => {
+            if (!modoNota && reserva && !reserva.file && !e.target.value.trim()) limparReserva();
             setText(e.target.value);
             setCursorPos(e.target.selectionStart ?? e.target.value.length);
           }}

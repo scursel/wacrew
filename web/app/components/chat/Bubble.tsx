@@ -10,6 +10,7 @@ import { instanteLongo } from "@/lib/formatar-data";
 import { type ResultadoCopia, copiarTexto, duracaoAvisoMs, textoCopia } from "@/lib/copiar-texto";
 import { descricaoImagem } from "@/lib/midia-imagem";
 import { reduzirMovimento } from "@/lib/movimento";
+import type { Pedido } from "@/lib/rotas-painel";
 import { LiveAudio } from "../LiveAudio";
 import { checarSessao, useRotas } from "../RotasPainel";
 import { Avatar, Button, cn, Icone, ScanShimmer } from "../ui";
@@ -293,6 +294,7 @@ function QuemEscreveu({
 export function Bubble({
   slug,
   loginAtendente,
+  contaEsperada,
   m,
   contacts,
   autoria,
@@ -322,6 +324,7 @@ export function Bubble({
   onDeleted?: (id: string) => void;
   onJumpToMessage?: (id: string) => void;
   loginAtendente: string | null;
+  contaEsperada: string;
 }) {
   const rotas = useRotas();
   const mine = m.fromMe === true;
@@ -339,7 +342,7 @@ export function Bubble({
   const [menu, setMenu] = useState<AncoraMenu | null>(null);
   const balao = useRef<HTMLDivElement>(null);
   const [copia, setCopia] = useState<ResultadoCopia | null>(null);
-  const [erroReacao, setErroReacao] = useState(false);
+  const [erroReacao, setErroReacao] = useState<string | null>(null);
   const permissoes = permissoesMensagem(m, loginAtendente);
   const podeAbrir = permissoes.disponivel && !editando && !confirmandoDelete;
 
@@ -363,23 +366,35 @@ export function Bubble({
 
   useEffect(() => {
     if (!erroReacao) return;
-    const timer = setTimeout(() => setErroReacao(false), 4000);
+    const timer = setTimeout(() => setErroReacao(null), 4000);
     return () => clearTimeout(timer);
   }, [erroReacao]);
 
+  function erroDaAcao(e: unknown) {
+    return e instanceof Error && !(e instanceof TypeError)
+      ? e.message
+      : "Não foi possível confirmar. Confira a conversa antes de tentar de novo.";
+  }
+
+  async function executarAcao(pedido: Pedido) {
+    const res = checarSessao(await fetch(pedido.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...pedido.body, contaEsperada }),
+    }), rotas);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.ok !== true) {
+      throw new Error(data?.error ?? "Não foi possível confirmar. Confira a conversa antes de tentar de novo.");
+    }
+  }
+
   async function reagir(emoji: string) {
     setMenu(null);
-    setErroReacao(false);
-    const pedido = rotas.reagir(slug, m, emoji);
+    setErroReacao(null);
     try {
-      const res = checarSessao(await fetch(pedido.url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(pedido.body),
-      }), rotas);
-      if (!res.ok || !(await res.json()).ok) setErroReacao(true);
-    } catch {
-      setErroReacao(true);
+      await executarAcao(rotas.reagir(slug, m, emoji));
+    } catch (e) {
+      setErroReacao(erroDaAcao(e));
     }
   }
 
@@ -389,21 +404,11 @@ export function Bubble({
     setSalvandoEdit(true);
     setErroAcao(null);
     try {
-      const p = rotas.editar(slug, m, limpo);
-      const res = checarSessao(
-        await fetch(p.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(p.body),
-        }),
-        rotas,
-      );
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "falha ao editar");
+      await executarAcao(rotas.editar(slug, m, limpo));
       fecharAcao();
       onEdited?.(m.id, limpo);
     } catch (e) {
-      setErroAcao(e instanceof Error ? e.message : "erro ao editar");
+      setErroAcao(erroDaAcao(e));
     } finally {
       setSalvandoEdit(false);
     }
@@ -414,21 +419,11 @@ export function Bubble({
     setDeletando(true);
     setErroAcao(null);
     try {
-      const p = rotas.apagar(slug, m);
-      const res = checarSessao(
-        await fetch(p.url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(p.body),
-        }),
-        rotas,
-      );
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !data.ok) throw new Error(data.error ?? "falha ao apagar");
+      await executarAcao(rotas.apagar(slug, m));
       fecharAcao();
       onDeleted?.(m.id);
     } catch (e) {
-      setErroAcao(e instanceof Error ? e.message : "erro ao apagar");
+      setErroAcao(erroDaAcao(e));
     } finally {
       setDeletando(false);
     }
@@ -617,7 +612,7 @@ export function Bubble({
       </div>
       {opcoesMensagem()}
       {copia === "copiado" && <p role="status" className="mt-1 text-xs text-fg-dim">{textoCopia(copia)}</p>}
-      {erroReacao && <p role="alert" className="mt-1 text-xs text-danger">Não foi possível reagir. Tente de novo.</p>}
+      {erroReacao && <p role="alert" className="mt-1 text-xs text-danger">{erroReacao}</p>}
       {copia && copia !== "copiado" && (
         <DialogoCaixa titulo="Copiar texto" fechar={() => setCopia(null)}>
           <label className="block text-sm text-fg-dim">{textoCopia(copia)}

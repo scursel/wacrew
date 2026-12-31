@@ -46,12 +46,23 @@ describe('rota nova-conversa: atribuição no slug canônico (item 6)', () => {
     }));
   });
 
+  it('recusa outra conta antes de consultar o número', async () => {
+    const res = await POST(new Request('http://localhost/api/atendimento/nova-conversa', {
+      method: 'POST',
+      body: JSON.stringify({ numero: '5511999999999', texto: 'Orçamento', contaEsperada: 'bia@1' }),
+    }));
+    expect(res.status).toBe(409);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
   it('registra o assumir na chave canônica que a Caixa lê, não no slug cru', async () => {
     const res = await POST(new Request('http://localhost/api/atendimento/nova-conversa', {
       method: 'POST',
-      body: JSON.stringify({ numero: '5511999999999', texto: 'Orçamento de pneus para o carro do cliente' }),
+      body: JSON.stringify({ numero: '5511999999999', texto: 'Orçamento de pneus para o carro do cliente', contaEsperada: 'ana@1', idempotencia: 'pedido-1' }),
     }));
     expect(res.status).toBe(200);
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]?.[1]?.body)).idempotencia).toBe('pedido-1');
     expect(registrar).toHaveBeenCalledWith(telefone, { tipo: 'assumir', por: 'ana' });
   });
 });

@@ -18,7 +18,7 @@ import { useCaixaConfirmacao } from "./caixa/contexto-caixa";
 import { MenuConversa } from "./caixa/MenuConversa";
 import { BotaoOpcoes, type AncoraMenu } from "./ui/MenuContexto";
 import { PainelCliente } from "./caixa/PainelCliente";
-import { chaveConversa, identidadeConta } from "./chat/falhas-envio";
+import { chaveConversa } from "./chat/falhas-envio";
 import { atendimentoParaLeitor } from "./chat/format";
 import { useRotas } from "./RotasPainel";
 import { Timeline } from "./Timeline";
@@ -96,28 +96,6 @@ export function GroupWorkspace({
   const aguardando = aguardandoHistorico && !recebeuMensagem;
   const chaveLocal = chaveConversa(leitor.eu, slug, leitor.donoLogin, leitor.versao);
   const loginAtual = leitor.eu === "@dono" ? leitor.donoLogin : leitor.eu;
-
-  // O cookie de sessão é compartilhado entre abas: se outra aba entrar com OUTRA
-  // conta, esta aba velha recarrega em vez de enviar (ou rascunhar) como a conta nova.
-  // A conferência no servidor (contaEsperada) é a rede de segurança; isto é o aviso rápido.
-  useEffect(() => {
-    const CHAVE_SESSAO = "wac-identidade-sessao";
-    const minha = identidadeConta(leitor.eu, leitor.donoLogin, leitor.versao);
-    try {
-      if (window.localStorage.getItem(CHAVE_SESSAO) !== minha) {
-        window.localStorage.setItem(CHAVE_SESSAO, minha);
-      }
-    } catch {
-      /* sem armazenamento: a conferência no servidor continua valendo */
-    }
-    function emOutraAba(e: StorageEvent) {
-      if (e.key === CHAVE_SESSAO && e.newValue && e.newValue !== minha) {
-        window.location.reload();
-      }
-    }
-    window.addEventListener("storage", emOutraAba);
-    return () => window.removeEventListener("storage", emOutraAba);
-  }, [leitor.eu, leitor.donoLogin, leitor.versao]);
 
   // Rascunho do copiloto para o compositor; o nonce reaplica o mesmo texto.
   const [draft, setDraft] = useState<{ text: string; nonce: number } | null>(null);

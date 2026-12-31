@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chaveConversa, erroDeEnvio, gravarFalhas, identidadeConta, incluirFalha, lerFalhas } from './falhas-envio';
+import { identidadeConta } from '@/lib/equipe/conta';
+import { chaveConversa, erroDeEnvio, gravarFalhas, incluirFalha, lerFalhas } from './falhas-envio';
+import { gravarRascunho, lerRascunho, removerRascunho } from './rascunhos';
 
 const chave = chaveConversa('ana', 'oficina--dm-5511999999999');
 const falha = {
@@ -26,6 +28,26 @@ afterEach(() => {
 });
 
 describe('falhas de envio', () => {
+  it('recupera a última edição na aba quando a cota acaba e limpa só o texto concluído', () => {
+    const aba = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: { ...window.localStorage, setItem: () => { throw new Error('Sem espaço'); } },
+      sessionStorage: {
+        getItem: (k: string) => aba.get(k) ?? null,
+        setItem: (k: string, v: string) => aba.set(k, v),
+        removeItem: (k: string) => aba.delete(k),
+      },
+    });
+    dados.set(chave, 'Versão antiga');
+    expect(gravarRascunho(chave, 'Versão nova')).toBe('aba');
+    removerRascunho(chave, 'Versão antiga');
+    expect(lerRascunho(chave)).toBe('Versão nova');
+    expect(lerRascunho('outra')).toBe('');
+    removerRascunho(chave, 'Versão nova');
+    expect(lerRascunho(chave)).toBe('');
+    expect(aba.size).toBe(0);
+    expect(dados.size).toBe(0);
+  });
   it('restaura texto, citação e menções só na conta, linha e conversa originais', () => {
     gravarFalhas(chave, [falha]);
     expect(lerFalhas(chave)).toEqual([falha]);

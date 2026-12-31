@@ -11,18 +11,17 @@ export const MSG_ENVIO_INCERTO = "Não foi possível confirmar o envio. Confira 
 export const MSG_ENVIO_SEM_CONEXAO = "O WhatsApp está desconectado. A mensagem não saiu.";
 export const MSG_MIDIA_INCERTA = "Não foi possível confirmar o envio do arquivo. Confira a conversa antes de tentar de novo.";
 export const MSG_MIDIA_SEM_CONEXAO = "O WhatsApp está desconectado. O arquivo não saiu.";
-export const MSG_REACAO_INCERTA = "Não foi possível confirmar a reação. Confira a conversa antes de tentar de novo.";
-export const MSG_REACAO_SEM_CONEXAO = "O WhatsApp está desconectado. A reação não saiu.";
 
 /** ECONNREFUSED = o pedido nem chegou ao coletor: prova de que nada saiu. */
 export function conexaoRecusada(e: unknown): boolean {
   return (e as { cause?: { code?: string } } | null)?.cause?.code === "ECONNREFUSED";
 }
 
-/** JSON da resposta do coletor; HTML, truncado ou vazio vira null (resposta inválida). */
+/** HTML, JSON truncado e uma confirmação contraditória não provam sucesso. */
 export async function lerJsonControle(res: Response): Promise<Record<string, unknown> | null> {
   const data: unknown = await res.json().catch(() => null);
-  return data !== null && typeof data === "object" ? (data as Record<string, unknown>) : null;
+  if (!data || typeof data !== "object" || (res.ok && "error" in data && data.error)) return null;
+  return data as Record<string, unknown>;
 }
 
 export interface FalhaControle {
@@ -54,4 +53,24 @@ export function falhaDoControle(o: FalhaControle): NextResponse {
 /** Campos extras comuns: anti_flood do coletor em recusas 429. */
 export function extrasAntiFlood(data: Record<string, unknown>): Record<string, unknown> {
   return data.anti_flood ? { anti_flood: data.anti_flood } : {};
+}
+
+export async function acaoNoControle(controle: string, rota: "react" | "edit" | "message", corpo: object) {
+  const acao = { react: "reação", edit: "edição", message: "exclusão" }[rota];
+  let erroTransporte: unknown;
+  const res = await fetch(`${controle}/${rota}`, {
+    method: rota === "message" ? "DELETE" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo),
+    signal: AbortSignal.timeout(10_000),
+  }).catch((e) => { erroTransporte = e; return null; });
+  const data = res && await lerJsonControle(res);
+  if (res?.ok && data?.ok === true) return NextResponse.json({ ok: true });
+  return falhaDoControle({
+    status: res?.status ?? 0,
+    data,
+    erroTransporte,
+    incerta: `Não foi possível confirmar a ${acao}. Confira a conversa antes de tentar de novo.`,
+    semConexao: `O WhatsApp está desconectado. A ${acao} não foi enviada.`,
+  });
 }

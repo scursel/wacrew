@@ -3,6 +3,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cookies } from "next/headers";
+import { conflitoDeConta } from "@/lib/equipe/acesso";
 import { NextResponse } from "next/server";
 import { carimboDoPainel, credenciaisDoDono, SESSION_COOKIE } from "@/lib/equipe/autenticar";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
@@ -60,6 +61,8 @@ export async function POST(req: Request) {
   if (file.size > TETO_BYTES) {
     return NextResponse.json({ error: "arquivo maior que 64 MB" }, { status: 413 });
   }
+  const conflito = await conflitoDeConta(form.get("contaEsperada"));
+  if (conflito) return conflito;
   // Envio do dono pelo painel (cookie, sem Basic) sai carimbado, como no /api/send.
   const meta = await carimboDoPainel(
     (await cookies()).get(SESSION_COOKIE)?.value,
@@ -135,6 +138,7 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
+    if (data.duplicado === true) return NextResponse.json({ ok: true, duplicado: true });
     if (meta && typeof slug === "string" && slug) await registrarResposta(slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
     return NextResponse.json({ ok: true });
   } finally {

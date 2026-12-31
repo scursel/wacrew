@@ -10,6 +10,7 @@ import { Button, Field, Icone, Input } from "./ui";
 import { PontoDeConexao, useStatusColetor } from "./ConnectionDot";
 import { useTema } from "./ThemeToggle";
 import { checarSessao, useRotas } from "./RotasPainel";
+import { useEnvioAvulso } from "./IdentidadeSessao";
 
 const ITEM =
   "relative flex w-[60px] flex-col items-center gap-1 rounded-[10px] pb-1.5 pt-2 text-[11px] font-medium leading-none transition-colors " +
@@ -58,6 +59,7 @@ function tocarAlertaSuave() {
 export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas: number }) {
   const pathname = usePathname();
   const router = useRouter();
+  const enviarTexto = useEnvioAvulso();
   const rotas = useRotas();
   const { open, pairing } = useStatusColetor();
   const { escuro, alternar } = useTema();
@@ -266,13 +268,8 @@ export function AtendimentoSidebar({ nome, naoLidas }: { nome: string; naoLidas:
     setNovaEnviando(true);
     setNovaErro(null);
     try {
-      const r = checarSessao(await fetch("/api/atendimento/nova-conversa", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ numero: novaNumero.trim(), texto: novaTexto.trim() }),
-      }), rotas);
-      const d = (await r.json().catch(() => ({}))) as { ok?: boolean; slug?: string; error?: string };
-      if (!r.ok || !d.ok || !d.slug) throw new Error(d.error ?? "Falha ao iniciar conversa.");
+      const d = await enviarTexto("/api/atendimento/nova-conversa", { numero: novaNumero.trim(), texto: novaTexto.trim() });
+      if (!d.slug) throw new Error("Envio confirmado. Procure a conversa na Caixa.");
       setNovaAberta(false);
       setNovaNumero("");
       setNovaTexto("");

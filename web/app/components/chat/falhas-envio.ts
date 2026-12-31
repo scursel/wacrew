@@ -1,3 +1,5 @@
+import { identidadeConta } from '@/lib/equipe/conta';
+
 export interface FalhaEnvio {
   id: string;
   text: string;
@@ -8,20 +10,15 @@ export interface FalhaEnvio {
   file?: File;
 }
 
+// getRandomValues também funciona quando o painel é aberto via HTTP na rede local.
+export function novoIdEnvio(): string {
+  return crypto.getRandomValues(new Uint32Array(4)).join('-');
+}
+
 export function erroDeEnvio(erro: unknown): string {
   return erro instanceof Error && !(erro instanceof TypeError) && erro.message
     ? erro.message
     : 'Não foi possível confirmar o envio. Confira a conversa antes de tentar de novo.';
-}
-
-/**
- * Identidade imutável da conta para as chaves do navegador. A versão da conta
- * (relógio na criação, nunca repetido — ver versaoInicial em equipe/admin.ts)
- * impede que um login apagado e recriado recupere rascunhos e falhas do anterior.
- */
-export function identidadeConta(eu: string, donoLogin?: string | null, versao?: number | null): string {
-  if (eu === '@dono') return `@dono:${donoLogin ?? ''}`;
-  return versao != null ? `${eu}@${versao}` : eu;
 }
 
 export function chaveConversa(eu: string, slug: string, donoLogin?: string | null, versao?: number | null): string {

@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { conflitoDeConta } from "@/lib/equipe/acesso";
 import { NextResponse } from "next/server";
 import { carimboDoPainel, credenciaisDoDono, SESSION_COOKIE } from "@/lib/equipe/autenticar";
 import { assinar, assinarBaloes, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
@@ -31,7 +32,7 @@ interface Body {
   citar?: string;
   /** true = segura até a entrega terminar (formato v1); default = 202 com ticket. */
   aguardar?: boolean;
-  /** Chave de idempotência do reenvio de falha (id da falha no navegador). */
+  contaEsperada?: string;
   idempotencia?: string;
   decorrido_s?: number;
   latenciaMaxima_s?: number;
@@ -54,6 +55,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "jid e text (ou baloes) são obrigatórios" }, { status: 400 });
   }
 
+  const conflito = await conflitoDeConta(body.contaEsperada);
+  if (conflito) return conflito;
   // Envio direto do dono pelo painel (cookie, sem Basic) sai carimbado: o
   // plantão mostra e a fila do agente se interrompe, como resposta manual.
   const meta =
@@ -137,7 +140,7 @@ export async function POST(req: Request) {
       extras: extrasAntiFlood,
     });
   }
-  if (meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
+  if (data.duplicado !== true && meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
   // 202 = ticket agendado (entrega humanizada assíncrona); 200 = síncrono/aguardar.
   return NextResponse.json({ ...data, linha: linhaId }, { status: res.status });
 }
