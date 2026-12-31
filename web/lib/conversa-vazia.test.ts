@@ -27,6 +27,7 @@ beforeAll(async () => {
   // O primeiro envio deixa a atribuição na linha certa antes de o histórico chegar.
   await writeFile(join(raiz, '.equipe', 'atribuicoes.json'), JSON.stringify({
     'oficina--dm-5511999999999': { responsavel: '@dono', desde: '2026-12-01T00:00:00Z' },
+    'oficina--dm-5511888800011': { responsavel: 'ana', desde: '2026-12-01T00:00:00Z' },
   }));
   // DM numérica com JSONL vazio ou só com linhas inválidas: a pasta e o arquivo
   // existem, mas não há NENHUMA mensagem válida (regressão: ganhava resumo sem
@@ -141,6 +142,17 @@ afterAll(async () => {
 });
 
 describe('abertura sem histórico', () => {
+  it('cartão novo abre o formulário na mesma linha, sem liberar a DM ausente por URL direta', async () => {
+    const params = Promise.resolve({ slug: 'oficina--dm-5511888877777' });
+    const pagina = (await paginaDono()).default;
+    await expect(pagina({ params })).rejects.toThrow(/404/);
+    await expect(pagina({ params, searchParams: Promise.resolve({ iniciar: '1' }) })).rejects.toMatchObject({
+      digest: expect.stringContaining('/novo?modo=contato&numero=5511888877777&linha=oficina'),
+    });
+    const novo = (await import('../app/(painel)/novo/page')).default;
+    const tela = await novo({ searchParams: Promise.resolve({ modo: 'contato', numero: '5511888877777', linha: 'oficina' }) });
+    expect(tela.props).toMatchObject({ modo: 'contato', numeroInicial: '5511888877777', linhaInicial: 'oficina' });
+  });
   for (const pagina of [paginaDono, paginaEquipe]) {
     it(`recusa uma conversa inexistente e preserva a pasta nova e o grupo sem captura (${pagina.name})`, async () => {
       await expect(abrir(pagina, 'inexistente')).rejects.toThrow(/404/);
@@ -173,6 +185,9 @@ describe('abertura sem histórico', () => {
   );
   it('a exceção para primeiro contato nunca libera chats de fora da conta', async () => {
     await expect(abrir(paginaEquipe, 'dm-5511999999999')).rejects.toThrow(/404/);
+    await expect(abrir(paginaEquipe, 'oficina--dm-5511999999999')).rejects.toThrow(/404/);
+    await expect(abrir(paginaEquipe, 'dm-5511888800011')).rejects.toThrow(/404/);
+    expect((await abrir(paginaEquipe, 'oficina--dm-5511888800011')).props.aguardandoHistorico).toBe(true);
   });
   it('abre pelo telefone quando só o outro identificador tem histórico', async () => {
     const { messages, aguardandoHistorico } = (await abrir(paginaDono, 'dm-5511999999999')).props;

@@ -43,8 +43,9 @@ import { POST } from '../../app/api/atendimento/enviar/route';
 import { POST as enviarMidia } from '../../app/api/atendimento/enviar-midia/route';
 import { POST as salvarNota } from '../../app/api/atendimento/notas-internas/route';
 import { adicionarNotaInterna } from '../notas-internas';
-import { atendenteDoPedido } from './acesso';
+import { atendenteDoPedido, exigirChat } from './acesso';
 import { registrarResposta } from './quem';
+import { motivoDeRecusa } from './envio';
 
 const ana = {
   login: 'ana', nome: 'Ana', senha: 'h', ativo: true, versao: 7,
@@ -69,16 +70,22 @@ afterEach(() => {
 describe('rota atendimento/enviar — identidade da conta e respostas incertas', () => {
   it('nota de outra aba só pode ser registrada pela mesma conta e versão', async () => {
     const nota = { slug: 'dm-1', texto: 'Nota da Ana' };
+    const antiga = await salvarNota(post(nota));
+    expect(antiga.status).toBe(409);
+    expect((await antiga.json()).error).toMatch(/identificar a conta/i);
+    expect((await salvarNota(post({ ...nota, slug: 'outro', contaEsperada: 'bia@7' }))).status).toBe(409);
     for (const contaEsperada of ['bia@7', 'ana@6', '@dono:operador']) {
       expect((await salvarNota(post({ ...nota, contaEsperada }))).status).toBe(409);
     }
+    expect(exigirChat).not.toHaveBeenCalled();
     expect(adicionarNotaInterna).not.toHaveBeenCalled();
     const resposta = await salvarNota(post({ ...nota, contaEsperada: 'ana@7' }));
     expect(resposta.status).toBe(200);
+    expect(exigirChat).toHaveBeenCalledTimes(1);
     expect((await resposta.json()).nota.autor).toBe('ana');
   });
 
-  it('reconhece reenvio já entregue sem registrar outra resposta de texto ou mídia', async () => {
+  it('reconcilia a atribuição de texto e mídia já entregues usando o registro idempotente', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, duplicado: true })));
     const form = new FormData();
     form.set('slug', 'dm-1');
@@ -91,7 +98,30 @@ describe('rota atendimento/enviar — identidade da conta e respostas incertas',
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ ok: true, duplicado: true });
     }
-    expect(registrarResposta).not.toHaveBeenCalled();
+    expect(registrarResposta).toHaveBeenCalledTimes(2);
+    expect(registrarResposta).toHaveBeenCalledWith('dm-1', 'ana', expect.objectContaining({ duplicado: true }));
+  });
+
+  it('confere o recibo antes do bloqueio por repetição, sem enviar de novo nem aceitar um 200 genérico', async () => {
+    const consulta = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ ok: true, duplicado: true, iniciadoEm: 123 }));
+    vi.stubGlobal('fetch', consulta);
+    const texto = { slug: 'dm-1', texto: 'Oi', idempotencia: 'texto' };
+    const form = new FormData();
+    form.set('slug', 'dm-1');
+    form.set('kind', 'document');
+    form.set('file', new File(['teste'], 'teste.txt'));
+    form.set('caption', 'Oi');
+    form.set('idempotencia', 'arquivo');
+    vi.mocked(motivoDeRecusa).mockReturnValueOnce('repetido').mockReturnValueOnce('repetido').mockReturnValueOnce('repetido');
+    expect(await (await POST(post(texto))).json()).toEqual({ ok: true, duplicado: true });
+    const midia = await enviarMidia(new Request('http://localhost/api/atendimento/enviar-midia', { method: 'POST', body: form }));
+    expect(await midia.json()).toEqual({ ok: true, duplicado: true });
+    consulta.mockResolvedValueOnce(Response.json({ ok: true }));
+    expect((await POST(post(texto))).status).toBe(422);
+    expect(consulta.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(Array(3).fill('/confirmar-envio'));
+    expect(consulta.mock.calls.map(([, init]) => JSON.parse(String(init.body)).rota)).toEqual(['/send', '/send-media', '/send']);
+    expect(registrarResposta).toHaveBeenCalledTimes(2);
   });
 
   it('contaEsperada divergente da sessão → 409 e nenhum envio ao coletor', async () => {

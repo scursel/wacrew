@@ -3,7 +3,7 @@ import { slugValido } from "@/lib/api-v1";
 import { readGroupRecords } from "@/lib/data";
 import { resolverIrmaosDmDe } from "@/lib/dm-conversa";
 import { chaveDe, outraLinhaComDm } from "@/lib/linhas";
-import { atendenteDoPedido, conflitoDeConta, ErroHttp, exigirChat, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
+import { atendenteDoPedido, conflitoDeConta, ErroHttp, irmaosLiberados, respostaDeErro } from "@/lib/equipe/acesso";
 import { assinar, deveAssinar, nomeDeQuemEnvia } from "@/lib/equipe/assinatura";
 import { registrar } from "@/lib/equipe/atribuicoes";
 import { motivoDeRecusa, recentesDaConta, registrosDaConversa } from "@/lib/equipe/envio";
@@ -11,8 +11,10 @@ import { contatosDeIdentidade, slugsExistentes } from "@/lib/equipe/identidade";
 import { canonicoGlobal } from "@/lib/equipe/quem";
 import { DATA_DIR, controlUrlDaLinha, linhaResolvida, registroDeLinhas } from "@/lib/paths";
 import {
+  confirmarEnvio,
   extrasAntiFlood,
   falhaDoControle,
+  inicioDaRepeticao,
   lerJsonControle,
   MSG_ENVIO_INCERTO,
   MSG_ENVIO_SEM_CONEXAO,
@@ -63,14 +65,43 @@ export async function POST(req: Request) {
     const chave = chaveDe(linhaId, slug, registro);
     const [existentes, contatos] = await Promise.all([slugsExistentes(), contatosDeIdentidade()]);
     const irmaosExistentes = resolverIrmaosDmDe(chave, contatos, existentes).irmaos.filter((ch) => existentes.has(ch));
-    if (irmaosExistentes.length > 0) {
-      if (existentes.has(chave)) exigirChat(a, chave);
-      else if (!irmaosExistentes.some((ch) => a.chats.has(ch))) throw new ErroHttp(404, "não encontrado");
+    const semAcesso = existentes.has(chave)
+      ? !a.chats.has(chave)
+      : irmaosExistentes.length > 0 && !irmaosExistentes.some((ch) => a.chats.has(ch));
+    const pedido = { jid, usuario: a.usuario.login, versaoContato: a.usuario.versao, idempotencia };
+
+    const concluir = async (dados: Record<string, unknown>) => {
+      const canonico = (await canonicoGlobal())(chave);
+      const atribuicao = await registrar(canonico, {
+        tipo: "assumir", por: a.usuario.login, ...inicioDaRepeticao(dados),
+        ...(semAcesso ? { soSeNova: true } : {}),
+      }).catch(() => null);
+      if (semAcesso && atribuicao?.responsavel !== a.usuario.login) throw new ErroHttp(404, "não encontrado");
+      const outra = outraLinhaComDm(digits, linhaId, registro, DATA_DIR);
+      return NextResponse.json({
+        ok: true,
+        ...(dados.duplicado === true ? { duplicado: true } : {}),
+        slug: canonico,
+        linha: linhaId,
+        ...(outra ? { avisoOutraLinha: chaveDe(outra.linha, outra.slug, registro) } : {}),
+      });
+    };
+
+    // A pasta pode nascer antes da atribuição. Sem acesso só se consulta o recibo
+    // deste primeiro contato, sem ler o histórico nem fazer um novo envio.
+    if (semAcesso) {
+      const recibo = await confirmarEnvio(controle, { ...pedido, rota: "/send" });
+      if (!recibo) throw new ErroHttp(404, "não encontrado");
+      return await concluir(recibo);
     }
 
     const registros = await registrosDaConversa(await irmaosLiberados(a, chave), readGroupRecords);
     const recusa = motivoDeRecusa(texto, recentesDaConta(registros, Date.now()));
-    if (recusa) return NextResponse.json({ error: recusa }, { status: 422 });
+    if (recusa) {
+      const recibo = await confirmarEnvio(controle, { ...pedido, rota: "/send" });
+      if (!recibo) return NextResponse.json({ error: recusa }, { status: 422 });
+      return await concluir(recibo);
+    }
 
     const usarAssinatura = await deveAssinar(a.usuario.login);
     const textFinal = usarAssinatura ? assinar(texto, await nomeDeQuemEnvia(a.usuario.login)) : texto;
@@ -81,7 +112,7 @@ export async function POST(req: Request) {
       sendRes = await fetch(`${controle}/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jid, text: textFinal, slug, ator: "painel", usuario: a.usuario.login, idempotencia }),
+        body: JSON.stringify({ ...pedido, text: textFinal, slug, ator: "painel" }),
         signal: AbortSignal.timeout(10_000),
       });
     } catch (e) {
@@ -106,19 +137,7 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
-    // A atribuição mora no slug canônico (como nas outras rotas da equipe): o slug cru
-    // derivado do jid pode ser o lado LID de uma DM partida já conhecida pelo telefone.
-    if (sendData.duplicado !== true) {
-      await registrar((await canonicoGlobal())(chave), { tipo: "assumir", por: a.usuario.login }).catch(() => {});
-    }
-    const outra = outraLinhaComDm(digits, linhaId, registro, DATA_DIR);
-    return NextResponse.json({
-      ok: true,
-      ...(sendData.duplicado === true ? { duplicado: true } : {}),
-      slug,
-      linha: linhaId,
-      ...(outra ? { avisoOutraLinha: chaveDe(outra.linha, outra.slug, registro) } : {}),
-    });
+    return await concluir(sendData);
   } catch (e) {
     return respostaDeErro(e);
   }

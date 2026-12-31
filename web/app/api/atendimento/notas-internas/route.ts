@@ -34,12 +34,16 @@ export async function POST(req: Request) {
     const texto = typeof body?.texto === "string" ? body.texto.trim() : "";
     if (!slugValido(slug)) throw new ErroHttp(400, "slug inválido");
     if (!texto) throw new ErroHttp(400, "slug e texto são obrigatórios");
+    // Uma aba antiga não consegue provar quem estava escrevendo a nota privada.
+    if (typeof body?.contaEsperada !== "string" || !body.contaEsperada) {
+      throw new ErroHttp(409, "Não foi possível identificar a conta desta aba. Recarregue a página antes de salvar a nota.");
+    }
+    const atendente = quem.papel === "atendente" ? await atendenteDoPedido() : null;
+    const conflito = await conflitoDeConta(body.contaEsperada, atendente?.usuario);
+    if (conflito) return conflito;
     const existentes = await slugsExistentes();
     if (!existentes.has(slug)) throw new ErroHttp(404, "não encontrado");
-    const atendente = quem.papel === "atendente" ? await atendenteDoPedido() : null;
     if (atendente) exigirChat(atendente, slug);
-    const conflito = await conflitoDeConta(body?.contaEsperada ?? "", atendente?.usuario);
-    if (conflito) return conflito;
     const nota = await adicionarNotaInterna(slug, {
       autor: quem.id,
       autorNome: quem.nome,

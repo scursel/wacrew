@@ -2,8 +2,11 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Contacts } from '../contacts';
-import { atendentePeloToken, chatsEfetivos, ErroHttp, exigirChat, irmaosPermitidos, slugCanonico } from './acesso';
+import { atendentePeloToken, chatsEfetivos, conflitoDeConta, ErroHttp, exigirChat, irmaosPermitidos, slugCanonico } from './acesso';
+import { cookies, headers } from 'next/headers';
 import { assinarSessao, chaveDeSessao, novaSessao } from './sessao';
+
+vi.mock('next/headers', () => ({ cookies: vi.fn(), headers: vi.fn() }));
 
 // DATA_DIR sai do import de ../paths: o ambiente precisa estar pronto antes dos imports.
 const dados = await vi.hoisted(async () => {
@@ -76,6 +79,17 @@ describe('irmaosPermitidos', () => {
 });
 
 describe('exigirChat', () => {
+  it('prioriza Basic válido do dono sobre o cookie antigo, sem aceitar Basic inválido', async () => {
+    const token = assinarSessao(novaSessao('ana', 'atendente', 1), chaveDeSessao()!);
+    vi.mocked(cookies).mockResolvedValue({ get: () => ({ value: token }) } as never);
+    const basic = (senha: string) => new Headers({ authorization: 'Basic ' + Buffer.from('dono:' + senha).toString('base64') });
+    vi.mocked(headers).mockResolvedValue(basic('segredo-do-dono') as never);
+    expect(await conflitoDeConta('@dono:dono')).toBeNull();
+    expect((await conflitoDeConta('ana@1'))?.status).toBe(409);
+    vi.mocked(headers).mockResolvedValue(basic('incorreta') as never);
+    expect((await conflitoDeConta('@dono:dono'))?.status).toBe(409);
+    expect(await conflitoDeConta('ana@1')).toBeNull();
+  });
   it('chat fora da lista é 404', () => {
     const a = { usuario: {} as never, chats: new Set(['grupo-a']) };
     expect(() => exigirChat(a, 'grupo-a')).not.toThrow();

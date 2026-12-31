@@ -43,6 +43,7 @@ function metaDoCorpo(b: { ator?: unknown; usuario?: unknown }): MetaEnvio | unde
 }
 
 interface SendBody {
+  versaoContato?: number;
   jid?: string;
   text?: string;
   mentions?: string[];
@@ -232,7 +233,7 @@ interface SendMediaUrlBody {
  * Abas concorrentes compartilham o resultado, inclusive uma falha. Só um novo
  * pedido após a falha pode repetir o envio. O sucesso fica guardado por 10 min.
  */
-const enviosPorChave = new Map<string, { em: number; conclusao: Promise<void> }>();
+const enviosPorChave = new Map<string, { inicio: number; em: number; conclusao: Promise<void> }>();
 const IDEMPOTENCIA_TTL_MS = 10 * 60_000;
 
 export async function comIdempotencia(
@@ -252,7 +253,7 @@ export async function comIdempotencia(
   }
   const conclusao = enviar();
   if (conclusao === false) return 'recusado';
-  const envio = { em: Infinity, conclusao };
+  const envio = { inicio: Date.now(), em: Infinity, conclusao };
   if (chave) enviosPorChave.set(chave, envio);
   try {
     await envio.conclusao;
@@ -343,6 +344,18 @@ export function startControlServer(
     });
   }
   const resolverJid = criarResolvedorDeJid((numero) => gateway.checkNumber(numero));
+  const instancia = randomUUID();
+  const chaveEnvio = (rota: string, jid: string, body: SendBody) =>
+    typeof body.idempotencia === 'string' && body.idempotencia
+      ? JSON.stringify([
+          instancia,
+          rota,
+          jid,
+          metaDoCorpo(body)?.usuario,
+          body.versaoContato,
+          body.idempotencia,
+        ])
+      : undefined;
   /** Rotas mutantes sensíveis: `/reset-session`, `/reconnect`, `/pair-code`, `/profile/*`.
    * Exigem Bearer válido (fail closed: sem token configurado ou token errado, 401). */
   const rotaMutanteComToken = (req: IncomingMessage): boolean => {
@@ -429,16 +442,13 @@ export function startControlServer(
     };
 
     // Só um envio novo consulta o limite e ocupa uma vaga. Repetições herdam o resultado.
-    const enviarDireto = (
+    const enviarDireto = async (
       body: SendBody | SendMediaBody,
       pedido: Parameters<typeof passaAntiFlood>[0],
       enviar: () => Promise<void>,
     ) => {
-      const chave =
-        typeof body.idempotencia === 'string' && body.idempotencia
-          ? JSON.stringify([req.url, pedido.jid, metaDoCorpo(body)?.usuario, body.idempotencia])
-          : undefined;
-      return comIdempotencia(chave, () => {
+      const chave = chaveEnvio(req.url ?? '', pedido.jid, body);
+      const resultado = await comIdempotencia(chave, () => {
         if (!passaAntiFlood(pedido)) return false;
         const ticket = randomUUID();
         antiFlood?.registrar({
@@ -452,7 +462,37 @@ export function startControlServer(
           throw erro;
         });
       });
+      if (resultado === 'recusado') return null;
+      return resultado === 'duplicado' && chave
+        ? { duplicado: true, iniciadoEm: enviosPorChave.get(chave)?.inicio }
+        : {};
     };
+
+    // O histórico pode ter chegado antes da confirmação. Esta consulta nunca dispara um envio.
+    if (req.method === 'POST' && req.url === '/confirmar-envio') {
+      readJson(req)
+        .then((parsed) => {
+          const body = (parsed ?? {}) as SendBody & { rota?: string };
+          const { rota, jid } = body;
+          if (
+            (rota !== '/send' && rota !== '/send-media') ||
+            typeof jid !== 'string' ||
+            !metaDoCorpo(body)
+          ) {
+            json(400, { error: 'consulta inválida' });
+            return;
+          }
+          const chave = chaveEnvio(rota, jid, body);
+          const envio = chave && enviosPorChave.get(chave);
+          if (!envio || !Number.isFinite(envio.em) || Date.now() - envio.em > IDEMPOTENCIA_TTL_MS) {
+            json(404, { error: 'envio sem confirmação' });
+            return;
+          }
+          json(200, { ok: true, duplicado: true, iniciadoEm: envio.inicio });
+        })
+        .catch((err) => json(statusDeErro(err, 400), { error: 'consulta inválida' }));
+      return;
+    }
 
     if (req.method === 'GET' && req.url === '/health') {
       json(200, { ok: true });
@@ -890,9 +930,9 @@ export function startControlServer(
                 citar,
               ),
           );
-          if (resultado === 'recusado') return;
+          if (!resultado) return;
           logger.info({ jid }, '📤 Mensagem enviada via API de controle.');
-          json(200, { ok: true, ...(resultado === 'duplicado' ? { duplicado: true } : {}) });
+          json(200, { ok: true, ...resultado });
         })
         .catch((err) =>
           json(
@@ -1166,11 +1206,11 @@ export function startControlServer(
                   : undefined,
               ),
           );
-          if (resultadoMedia === 'recusado') return;
+          if (!resultadoMedia) return;
           logger.info({ kind: media.kind }, '📎 Mídia enviada via API de controle.');
           json(200, {
             ok: true,
-            ...(resultadoMedia === 'duplicado' ? { duplicado: true } : {}),
+            ...resultadoMedia,
             ...(destino.corrigidoDe ? { jid_corrigido_de: destino.corrigidoDe } : {}),
           });
         })

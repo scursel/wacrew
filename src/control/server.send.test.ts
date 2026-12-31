@@ -316,6 +316,41 @@ it('preserva o regime de painel no ticket criado pela API', async () => {
 });
 
 describe('control /send — idempotência do reenvio de falha', () => {
+  it('consulta apenas a entrega confirmada da mesma linha, operação, conta e destino', async () => {
+    const { gw, estado } = gatewayFalso();
+    const base = await subir(gw);
+    const outro = await subir(gw);
+    const pedido = {
+      ator: 'painel',
+      usuario: 'ana',
+      jid: JID,
+      idempotencia: 'tentativa-confirmada',
+      versaoContato: 7,
+    };
+    const consulta = { ...pedido, rota: '/send' };
+    const consultar = (dados: object, host = base) => post(host, '/confirmar-envio', dados);
+    expect((await consultar(consulta)).status).toBe(404);
+    const antes = Date.now();
+    expect((await post(base, '/send', { ...pedido, text: 'oi' })).status).toBe(200);
+    const depois = Date.now();
+    const recibo = (await (await consultar(consulta)).json()) as { iniciadoEm: number };
+    expect(recibo).toMatchObject({ ok: true, duplicado: true });
+    expect(recibo.iniciadoEm).toBeGreaterThanOrEqual(antes);
+    expect(recibo.iniciadoEm).toBeLessThanOrEqual(depois);
+    expect(await (await post(base, '/send', { ...pedido, text: 'oi' })).json()).toEqual(recibo);
+    for (const campo of [
+      { usuario: 'bia' },
+      { jid: 'outro@g.us' },
+      { rota: '/send-media' },
+      { idempotencia: 'outra' },
+      { versaoContato: 8 },
+    ]) {
+      expect((await consultar({ ...consulta, ...campo })).status).toBe(404);
+    }
+    expect((await consultar(consulta, outro)).status).toBe(404);
+    expect(estado.textosDiretos).toHaveLength(1);
+  });
+
   it('uma falha compartilhada não dispara novas tentativas automáticas nas abas que aguardam', async () => {
     let tentativas = 0;
     const enviar = async () => {

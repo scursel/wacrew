@@ -24,6 +24,31 @@ export async function lerJsonControle(res: Response): Promise<Record<string, unk
   return data as Record<string, unknown>;
 }
 
+/** Uma recusa local nunca vira um novo envio, mesmo com um coletor antigo. */
+export async function confirmarEnvio(controle: string, pedido: {
+  rota: "/send" | "/send-media";
+  jid: string;
+  usuario: string;
+  idempotencia: unknown;
+  versaoContato?: number;
+}) {
+  if (typeof pedido.idempotencia !== "string" || !pedido.idempotencia) return null;
+  const res = await fetch(`${controle}/confirmar-envio`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...pedido, ator: "painel" }),
+    signal: AbortSignal.timeout(3000),
+  }).catch(() => null);
+  if (res?.status !== 200) return null;
+  const dados = await lerJsonControle(res);
+  return dados?.ok === true && dados.duplicado === true && Number.isSafeInteger(dados.iniciadoEm) ? dados : null;
+}
+
+export function inicioDaRepeticao(dados: Record<string, unknown>) {
+  if (dados.duplicado !== true) return {};
+  return { inicioEnvio: typeof dados.iniciadoEm === "number" ? dados.iniciadoEm : 0 };
+}
+
 export interface FalhaControle {
   /** Status HTTP do coletor (0 quando a chamada nem chegou a responder). */
   status: number;

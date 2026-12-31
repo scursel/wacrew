@@ -138,8 +138,8 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
+    if (meta && typeof slug === "string" && slug) await registrarResposta(slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario, data);
     if (data.duplicado === true) return NextResponse.json({ ok: true, duplicado: true });
-    if (meta && typeof slug === "string" && slug) await registrarResposta(slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
     return NextResponse.json({ ok: true });
   } finally {
     await unlink(abs).catch(() => {});

@@ -1,11 +1,11 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { cache } from 'react';
 import type { Contacts } from '../contacts';
 import { resolverIrmaosDmDe } from '../dm-conversa';
 import { slugCanonicoDm, slugsIrmaosDeDm } from '../dm-irmaos';
 import { chaveDe, separarChave } from '../linhas';
 import { registroDeLinhas } from '../paths';
-import { credenciaisDoDono } from './autenticar';
+import { credenciaisDoDono, donoPorBasic } from './autenticar';
 import { identidadeConta } from './conta';
 import { lerAtribuicoes } from './atribuicoes';
 import { departamentosDe, lerDepartamentos } from './departamentos';
@@ -156,10 +156,19 @@ export function exigirChat(a: Atendente, chaveOuSlug: string): void {
   if (!a.chats.has(chaveDe(linha, slug, registro))) throw new ErroHttp(404, 'não encontrado');
 }
 
+/** Só a página pode aguardar a primeira mensagem antes de existir a pasta da DM. */
+export async function podeAbrirChat(a: Atendente, chave: string): Promise<boolean> {
+  if (a.chats.has(chave)) return true;
+  const { slug } = separarChave(chave, registroDeLinhas());
+  if (!/^dm-\d+$/.test(slug) || (await slugsExistentes()).has(chave)) return false;
+  return (await lerAtribuicoes())[chave]?.responsavel === a.usuario.login;
+}
+
 /** O cookie é compartilhado entre abas. A área do dono também admite administradores. */
 export async function conflitoDeConta(esperada: unknown, usuario?: Pick<Usuario, 'login' | 'versao'>) {
   if (esperada == null) return null; // Integrações sem identidade do navegador.
-  if (!usuario && credenciaisDoDono()) {
+  const cred = credenciaisDoDono();
+  if (!usuario && cred && !donoPorBasic((await headers()).get('authorization'), cred)) {
     const chave = chaveDeSessao();
     const token = (await cookies()).get(SESSION_COOKIE)?.value;
     const sessao = token && chave ? lerSessao(token, chave) : null;

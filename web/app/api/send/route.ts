@@ -140,7 +140,7 @@ export async function POST(req: Request) {
       extras: extrasAntiFlood,
     });
   }
-  if (data.duplicado !== true && meta && typeof body.slug === "string" && body.slug) await registrarResposta(body.slug, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario);
+  if (meta && chave) await registrarResposta(chave, meta.usuario === credenciaisDoDono()?.user ? DONO : meta.usuario, data);
   // 202 = ticket agendado (entrega humanizada assíncrona); 200 = síncrono/aguardar.
   return NextResponse.json({ ...data, linha: linhaId }, { status: res.status });
 }

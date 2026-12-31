@@ -9,6 +9,32 @@ beforeAll(async () => { tmp = await mkdtemp(join(tmpdir(), 'atrib-')); process.e
 afterAll(async () => { await rm(tmp, { recursive: true, force: true }); });
 
 describe('atribuições', () => {
+  it('confirma a atribuição perdida uma vez, sem desfazer decisões posteriores', async () => {
+    const recuperar = { tipo: 'responder', por: 'ana', inicioEnvio: Date.now() - 1000 } as const;
+    const slug = 'recuperar';
+    const resultados = await Promise.all([a.registrarComResultado(slug, recuperar), a.registrarComResultado(slug, recuperar)]);
+    expect(resultados.filter(r => r.aplicou)).toHaveLength(1);
+    expect(await a.lerHistoricoAtribuicoes(slug)).toHaveLength(1);
+    for (const evento of [
+      { tipo: 'soltar', por: 'ana' },
+      { tipo: 'resolver', por: 'bia' },
+      { tipo: 'delegar', por: 'bia', para: null, departamento: 'outro' },
+    ] as const) {
+      await a.registrar(slug, evento);
+      expect((await a.registrar(slug, recuperar)).responsavel).toBeNull();
+    }
+    expect((await a.registrar(slug, { ...recuperar, inicioEnvio: Date.now() + 100 })).responsavel).toBe('ana');
+    await a.registrar(slug, { tipo: 'delegar', por: 'ana', para: 'bia' });
+    expect((await a.registrar(slug, recuperar)).responsavel).toBe('bia');
+  });
+
+  it('um recibo sem acesso ao histórico não se apropria de conversa já gerida', async () => {
+    const assumir = { tipo: 'assumir', por: 'ana', soSeNova: true } as const;
+    expect((await a.registrar('nova-dm', assumir)).responsavel).toBe('ana');
+    await a.registrar('nova-dm', { tipo: 'delegar', por: 'ana', para: null, departamento: 'oficina' });
+    expect((await a.registrar('nova-dm', assumir)).responsavel).toBeNull();
+  });
+
   it('assume somente conversa livre e preserva o estado original', () => {
     const vazio = {};
     const ocupado = a.aplicar(vazio, 'x', { tipo: 'responder', por: 'ana' }, 'agora');

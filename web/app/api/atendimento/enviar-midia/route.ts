@@ -12,6 +12,7 @@ import { registrarResposta } from "@/lib/equipe/quem";
 import { mimeDoNome, nomeSeguro } from "@/lib/nome-arquivo";
 import { urlDeControleDoPedido } from "@/lib/paths";
 import {
+  confirmarEnvio,
   extrasAntiFlood,
   falhaDoControle,
   lerJsonControle,
@@ -42,13 +43,20 @@ export async function POST(req: Request) {
     if (!KINDS.has(kind)) return NextResponse.json({ error: "kind inválido" }, { status: 400 });
     if (!(file instanceof File) || file.size === 0) return NextResponse.json({ error: "arquivo ausente" }, { status: 400 });
     if (file.size > TETO_BYTES) return NextResponse.json({ error: "arquivo maior que 64 MB" }, { status: 413 });
+    const jid = await destinoDaChave(slug);
+    if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
     if (caption) {
       const registros = await registrosDaConversa(await irmaosLiberados(a, slug), readGroupRecords);
       const recusa = motivoDeRecusa(caption, recentesDaConta(registros, Date.now()));
-      if (recusa) return NextResponse.json({ error: recusa }, { status: 422 });
+      if (recusa) {
+        const confirmacao = await confirmarEnvio(urlDeControleDoPedido(slug), {
+          rota: "/send-media", jid, usuario: a.usuario.login, idempotencia,
+        });
+        if (!confirmacao) return NextResponse.json({ error: recusa }, { status: 422 });
+        await registrarResposta(slug, a.usuario.login, confirmacao);
+        return NextResponse.json({ ok: true, duplicado: true });
+      }
     }
-    const jid = await destinoDaChave(slug);
-    if (!jid) return NextResponse.json({ error: "não achei o destino deste chat" }, { status: 409 });
     const dir = join(tmpdir(), "wa-outbox");
     await mkdir(dir, { recursive: true });
     const fileName = nomeSeguro(file.name, `arquivo-${randomUUID()}`);
@@ -98,8 +106,8 @@ export async function POST(req: Request) {
         extras: extrasAntiFlood,
       });
     }
+    await registrarResposta(slug, a.usuario.login, data);
     if (data.duplicado === true) return NextResponse.json({ ok: true, duplicado: true });
-    await registrarResposta(slug, a.usuario.login);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return respostaDeErro(e);

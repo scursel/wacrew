@@ -7,7 +7,7 @@ import { contatosDaConversa } from "@/lib/contacts";
 import { chaveDeConversaValida, conversaVazia } from "@/lib/conversa-vazia";
 import { conversationName, readGroupRecords } from "@/lib/data";
 import { fundirMensagens } from "@/lib/dm-irmaos";
-import { irmaosLiberados } from "@/lib/equipe/acesso";
+import { irmaosLiberados, podeAbrirChat } from "@/lib/equipe/acesso";
 import { totalDaConversa } from "@/lib/equipe/conversa";
 import { paginaDoAtendente } from "@/lib/equipe/pagina";
 import { linhaDeChave, linhaPorId, linhasAtivas } from "@/lib/linhas";
@@ -37,7 +37,7 @@ export default async function AtendimentoChat({ params }: { params: Promise<{ sl
   const { slug } = await params;
   const p = await paginaDoAtendente();
   // Acesso validado ANTES de ler qualquer dado da conversa (etapa 2/O5): sem o chat liberado, nem o nome sai.
-  if (!p || !p.a.chats.has(slug) || !chaveDeConversaValida(slug)) notFound();
+  if (!p || !chaveDeConversaValida(slug) || !(await podeAbrirChat(p.a, slug))) notFound();
   const irmaos = await irmaosLiberados(p.a, slug);
   const canonico = p.canonicoDe(slug);
   const [listas, triage, itemRes] = await Promise.all([

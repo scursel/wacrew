@@ -25,11 +25,13 @@ export interface Atribuicao {
   iaViuAte?: string;
   /** ISO do último "resolver": atendimento encerrado, a sugestão da IA vale só até aqui. */
   resolvidoEm?: string;
+  /** Uma confirmação atrasada não pode desfazer uma decisão mais recente da equipe. */
+  geridaEm?: string;
 }
 export type Atribuicoes = Record<string, Atribuicao>;
 export type EventoAtribuicao =
-  | { tipo: 'assumir'; por: string }
-  | { tipo: 'responder'; por: string }
+  | { tipo: 'assumir'; por: string; inicioEnvio?: number; soSeNova?: boolean }
+  | { tipo: 'responder'; por: string; inicioEnvio?: number }
   | { tipo: 'delegar'; por: string; para: string | null; departamento?: string | null; nota?: string; resumo?: string; motivo?: string }
   | { tipo: 'soltar'; por: string }
   | { tipo: 'departamento'; por: string; departamento: string | null }
@@ -63,6 +65,8 @@ export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao,
   switch (ev.tipo) {
     case 'assumir': case 'responder':
       if (atual.responsavel) return estado;
+      if (ev.tipo === 'assumir' && ev.soSeNova && estado[slug]) return estado;
+      if (ev.inicioEnvio !== undefined && Date.parse(atual.geridaEm ?? atual.resolvidoEm ?? '') >= ev.inicioEnvio) return estado;
       atual.responsavel = ev.por; atual.desde = agoraIso; break;
     case 'delegar':
       atual.responsavel = ev.para; atual.desde = ev.para ? agoraIso : null;
@@ -85,6 +89,7 @@ export function aplicar(estado: Atribuicoes, slug: string, ev: EventoAtribuicao,
       }
       break;
   }
+  if (ev.tipo !== 'sugestao' && ev.tipo !== 'assumir' && ev.tipo !== 'responder') atual.geridaEm = agoraIso;
   return { ...estado, [slug]: atual };
 }
 
@@ -179,7 +184,7 @@ export function atribuirRoundRobinSeLivre(
   });
 }
 export function liberarLogin(login: string): Promise<void> {
-  return serializar(async () => { const estado = await lerStrict(); for (const a of Object.values(estado)) if (a.responsavel === login) { a.responsavel = null; a.desde = null; } await writeJsonAtomic(arquivo(), estado); });
+  return serializar(async () => { const estado = await lerStrict(); for (const a of Object.values(estado)) if (a.responsavel === login) { a.responsavel = null; a.desde = null; a.geridaEm = new Date().toISOString(); } await writeJsonAtomic(arquivo(), estado); });
 }
 export function limparDepartamento(id: string): Promise<void> {
   return serializar(async () => { const estado = await lerStrict(); for (const a of Object.values(estado)) if (a.departamento === id) { a.departamento = null; a.origemDepartamento = null; delete a.iaTentouEm; delete a.iaViuAte; } await writeJsonAtomic(arquivo(), estado); });
