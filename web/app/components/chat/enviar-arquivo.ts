@@ -26,7 +26,20 @@ export async function enviarArquivo(
   if (quotedId) form.set("quotedId", quotedId);
   form.set("idempotencia", extras.idempotencia);
   form.set("contaEsperada", extras.contaEsperada);
-  const res = checarSessao(await fetch(alvo.url, { method: "POST", body: form }), rotas);
-  const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-  if (res.status !== 200 || data?.ok !== true || data.error) throw new Error(data?.error || erroDeEnvio(null));
+  for (let tentativa = 1; ; tentativa++) {
+    const res = checarSessao(await fetch(alvo.url, { method: "POST", body: form }), rotas);
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      anti_flood?: { regra: string; limite: number; atual: number };
+    } | null;
+    if (res.status === 200 && data?.ok === true && !data.error) return;
+    const flood = data?.anti_flood;
+    // Vários anexos saem em sequência: o 429 de intervalo prova que nada saiu, então basta esperar a vez.
+    if (res.status !== 429 || flood?.regra !== "intervalo" || tentativa === 3) {
+      throw new Error(data?.error || erroDeEnvio(null));
+    }
+    // O coletor arredonda os segundos; +1 cobre a diferença.
+    await new Promise((r) => setTimeout(r, (flood.limite - flood.atual + 1) * 1000));
+  }
 }
