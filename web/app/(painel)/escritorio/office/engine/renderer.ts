@@ -593,7 +593,7 @@ export function renderLighting(
   }
 
   // Noite: Ambient darkness inside building (exterior already uses night palette & additive lights)
-  ctx.fillStyle = 'rgba(10, 14, 28, 0.48)';
+  ctx.fillStyle = 'rgba(9, 23, 54, 0.42)';
   ctx.fillRect(offsetX, offsetY, bldgW, bldgH);
 
   // Additive light sources: monitors, lamps, copa
@@ -626,14 +626,22 @@ export function renderLighting(
 
   // Focal ambient lights in the Autocenter: Recepção, Vendas, Peças, Financeiro, Oficina & Corredor
   const focalLights = [
-    { col: 9.5, row: 5.5, rad: 54, r: 254, g: 240, b: 138, a: 0.22 }, // Recepção
-    { col: 25.5, row: 5.5, rad: 46, r: 253, g: 224, b: 71, a: 0.22 }, // Vendas
+    { col: 12.5, row: 5.5, rad: 64, r: 254, g: 224, b: 154, a: 0.22 }, // Recepção
+    { col: 30.5, row: 5.5, rad: 56, r: 253, g: 224, b: 127, a: 0.18 }, // Vendas
     { col: 40.5, row: 5.5, rad: 48, r: 254, g: 243, b: 199, a: 0.18 }, // Peças
     { col: 11, row: 18.5, rad: 56, r: 186, g: 230, b: 253, a: 0.18 }, // Financeiro
-    { col: 11, row: 29.5, rad: 58, r: 224, g: 242, b: 254, a: 0.15 }, // Oficina Oeste
-    { col: 38.5, row: 23.5, rad: 70, r: 224, g: 242, b: 254, a: 0.16 }, // Oficina Leste
-    { col: 25, row: 22, rad: 44, r: 254, g: 240, b: 138, a: 0.14 }, // Corredor Central
+    { col: 38.5, row: 23.5, rad: 120, r: 224, g: 242, b: 254, a: 0.12 }, // Pista
+    { col: 25, row: 11, rad: 65, r: 254, g: 210, b: 138, a: 0.22 }, // Galeria
+    { col: 25, row: 24, rad: 64, r: 254, g: 210, b: 138, a: 0.2 }, // Corredor
+    { col: 25, row: 34, rad: 55, r: 254, g: 210, b: 138, a: 0.26 }, // Entrada
   ];
+  for (const { x, y, uid } of furniture) {
+    if (uid?.startsWith('ofc-car-')) {
+      focalLights.push({ col: x / TILE_SIZE + 1.5, row: y / TILE_SIZE, rad: 57, r: 141, g: 211, b: 255, a: 0.28 });
+    } else if (uid?.startsWith('rec-lamp-')) {
+      focalLights.push({ col: x / TILE_SIZE + 0.5, row: y / TILE_SIZE + 0.5, rad: 58, r: 255, g: 192, b: 89, a: 0.48 });
+    }
+  }
   for (const fl of focalLights) {
     const fx = Math.round(offsetX + fl.col * TILE_SIZE * zoom);
     const fy = Math.round(offsetY + fl.row * TILE_SIZE * zoom);
@@ -791,6 +799,7 @@ export function renderFrame(
       zoom,
       isAutocenter ? tileMap : undefined,
       isAutocenter ? tileColors : undefined,
+      isAutocenter ? furniture : undefined,
     );
   } else {
     renderTileGrid(ctx, tileMap, offsetX, offsetY, zoom, tileColors, layoutCols);

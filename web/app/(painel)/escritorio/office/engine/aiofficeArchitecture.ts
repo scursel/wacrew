@@ -1,4 +1,4 @@
-import { TILE_SIZE, TileType, type FloorColor } from '../types';
+import { TILE_SIZE, TileType, type FloorColor, type FurnitureInstance } from '../types';
 
 // ── Color & Hash Utilities (ported from AIOffice art/core/color.ts) ──
 
@@ -291,9 +291,9 @@ function drawFloorTile(
     case 'tile_office': {
       const cells = kind === 'tile_office' ? 1 : 2;
       const size = T / cells;
-      const base = kind === 'tile_office' ? '#e4eef5' : '#eef4f8';
-      const grout = kind === 'tile_office' ? '#a7bdcb' : '#cfdbe4';
-      const hi = '#f9fcfe';
+      const base = kind === 'tile_office' ? '#cfdfdc' : '#eef4f8';
+      const grout = kind === 'tile_office' ? '#b7cac9' : '#cfdbe4';
+      const hi = kind === 'tile_office' ? '#e4ede8' : '#f9fcfe';
       for (let sy = 0; sy < cells; sy++) {
         for (let sx = 0; sx < cells; sx++) {
           const v =
@@ -316,7 +316,15 @@ function drawFloorTile(
       const col = shade(base, sh);
       b.rect(ox, oy, T, T, col);
       if (tint) {
-        // Concreto contínuo. Algumas manchas quebram a superfície sem marcar a grade.
+        // Juntas largas de dilatação, independentes da grade de movimento.
+        if (tx % 3 === 1) {
+          b.vline(ox, oy, oy + T - 1, '#182c452e');
+          b.vline(ox + 1, oy, oy + T - 1, '#d7f3ff16');
+        }
+        if (ty % 3 === 1) {
+          b.hline(ox, ox + T - 1, oy, '#182c452e');
+          b.hline(ox, ox + T - 1, oy + 1, '#d7f3ff16');
+        }
         if (hash2d(tx, ty, seed + 1) < 0.14) {
           const x = Math.floor(hash2d(tx, ty, seed + 2) * 10);
           const y = Math.floor(hash2d(tx, ty, seed + 3) * 11);
@@ -826,17 +834,108 @@ function tintDaPlanta(color: FloorColor): string {
   return toHex(...hslToRgb(color.h, clamp01(color.s / 100), clamp01((100 + color.b) / 200)));
 }
 
-const SERVICE_THRESHOLD_WIDTH = 3;
+function drawHazardStripes(buf: SurfaceBuf, x: number, y: number, w: number, h: number): void {
+  for (let i = 0; i < w; i++) {
+    for (let j = 0; j < h; j++) {
+      buf.set(x + i, y + j, (i + j) % 8 < 4 ? '#fdc35a' : '#243246');
+    }
+  }
+}
 
-function drawServiceThreshold(buf: SurfaceBuf, x: number, y: number, vertical: boolean): void {
-  const length = TILE_SIZE;
-  const thickness = SERVICE_THRESHOLD_WIDTH;
-  buf.rect(x, y, vertical ? thickness : length, vertical ? length : thickness, '#41454b');
-  for (let along = 0; along < length; along++) {
-    for (let across = 0; across < thickness; across++) {
-      if ((along + across) % 8 < 4) {
-        buf.set(x + (vertical ? across : along), y + (vertical ? along : across), '#dcb05c');
+// Numeração pintada no chão, legível mesmo a 1× e sem depender de fontes carregadas.
+const BAY_DIGITS = [
+  '111101101101111', '010110010010111', '111001111100111', '111001111001111',
+  '101101111001001', '111100111001111', '111100111101111', '111001010010010',
+  '111101111101111', '111101111001111',
+];
+
+function drawServiceBay(b: SurfaceBuf, x: number, y: number, number: number): void {
+  const w = 5 * TILE_SIZE;
+  const h = 4 * TILE_SIZE;
+  const gold = '#fdc35a';
+  const steel = '#213349';
+  b.rect(x, y, w, h, '#152a4352');
+  b.rect(x + 4, y + 4, w - 8, 45, '#1c2a3f');
+  for (const side of [0, 1]) {
+    const edge = x + (side ? w - 3 : 1);
+    b.rect(edge, y, 2, h, gold);
+    b.rect(edge, y + 9, 2, 30, '#e9ece3');
+    const rail = x + (side ? 53 : 15);
+    b.rect(rail, y + 9, 12, 39, '#36485b');
+    for (let t = 12; t < 48; t += 4) b.hline(rail + 1, rail + 10, y + t, '#142639');
+    drawHazardStripes(b, x + (side ? 53 : 3), y + h - 11, 24, 7);
+  }
+  b.rect(x + 3, y + h - 2, w - 6, 2, gold);
+  b.rect(x + 28, y + h - 16, 24, 16, steel);
+  for (const [index, digit] of [Math.floor(number / 10) % 10, number % 10].entries()) {
+    for (let i = 0; i < 15; i++) {
+      if (BAY_DIGITS[digit][i] === '1') {
+        b.rect(x + 33 + index * 8 + (i % 3) * 2, y + h - 13 + Math.floor(i / 3) * 2, 2, 2, '#ffedbf');
       }
+    }
+  }
+}
+
+function drawWorkshopLane(b: SurfaceBuf): void {
+  const x = 30 * TILE_SIZE;
+  const y = 21 * TILE_SIZE;
+  const w = 17 * TILE_SIZE;
+  const h = 5 * TILE_SIZE;
+  // As faixas seguem as duas retas do circuito do carro ambiente.
+  b.rect(x, y, w, h, '#13283e40');
+  for (const edge of [y, y + h - 2]) {
+    b.rect(x, edge, w, 2, '#f4cb73');
+    for (const dx of [14, w - 46]) {
+      b.rect(x + dx, edge - 2, 32, 6, '#28394b');
+      for (let i = 1; i < 32; i += 3) b.vline(x + dx + i, edge - 1, edge + 2, '#819099');
+    }
+  }
+  for (let dx = 48; dx < w - 48; dx += 24) {
+    b.rect(x + dx, y + h / 2, 12, 2, '#e6ede38a');
+  }
+  for (const dir of [1, -1]) {
+    const cy = y + h / 2 - dir * 20;
+    for (const cx of [x + 88, x + w - 88]) {
+      for (let dy = -6; dy <= 6; dy++) {
+        const tip = cx + dir * (6 - Math.abs(dy));
+        b.hline(tip - 3, tip, cy + dy, '#f9eac6c0');
+        b.hline(tip - 12, tip - 9, cy + dy, '#f9eac6c0');
+      }
+    }
+  }
+}
+
+function drawEntranceRunner(b: SurfaceBuf, x: number, y: number, height: number): void {
+  const navy = '#183647';
+  const brass = '#efbb65';
+  const ivory = '#ffedbb';
+  b.rect(x - 23, y, 46, height, navy);
+  b.rect(x - 19, y, 38, height, '#20616b');
+  for (const side of [-1, 1]) {
+    b.vline(x + side * 21, y, y + height - 1, brass);
+    for (let i = 0; i < height; i += 16) b.rect(x + side * 18 - 1, y + i, 2, 5, '#88c8b853');
+  }
+  // Emblema de roda alada bordado no centro da passadeira.
+  const cy = y + Math.floor(height / 2);
+  for (let i = 0; i < 3; i++) {
+    b.rect(x - 19 + 3 * i, cy - 5 + 4 * i, 39 - 6 * i, 3, brass);
+    b.hline(x - 19 + 3 * i, x + 19 - 3 * i, cy - 5 + 4 * i, ivory);
+  }
+  for (let dy = -10; dy <= 10; dy++) {
+    for (let dx = -10; dx <= 10; dx++) {
+      const r = Math.hypot(dx, dy);
+      if (r > 10.4) continue;
+      const spoke = dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy);
+      const rim = r < 2 || r > 9 ? brass : r <= 6 && (spoke || r >= 5) ? ivory : navy;
+      b.set(x + dx, cy + dy, rim);
+    }
+  }
+  for (let dy = 25; dy < height; dy += 62) {
+    if (Math.abs(y + dy - cy) < 30) continue;
+    for (let i = -6; i <= 6; i++) {
+      const top = y + dy + Math.abs(i);
+      b.vline(x + i, top, top + 1, '#ffdd91b0');
+      b.vline(x + i, top + 5, top + 6, '#ffdd9160');
     }
   }
 }
@@ -846,6 +945,7 @@ function paintAutocenter(
   tileMap: TileType[][],
   tileColors: Array<FloorColor | null> | undefined,
   cols: number,
+  furniture: FurnitureInstance[],
 ): void {
   const T = TILE_SIZE;
   for (const [row, tiles] of tileMap.entries()) {
@@ -860,47 +960,27 @@ function paintAutocenter(
       if (tile === TileType.FLOOR_7) {
         const above = tileMap[row - 1]?.[col];
         if (above === TileType.FLOOR_4 || above === TileType.FLOOR_6) {
-          drawServiceThreshold(buf, x, y, false);
+          drawHazardStripes(buf, x, y, T, 5);
         }
-        if (tiles[col - 1] === TileType.FLOOR_4) drawServiceThreshold(buf, x, y, true);
-        if (tiles[col + 1] === TileType.FLOOR_4) {
-          drawServiceThreshold(buf, x + T - SERVICE_THRESHOLD_WIDTH, y, true);
-        }
+        if (tiles[col - 1] === TileType.FLOOR_4) drawHazardStripes(buf, x, y, 5, T);
+        if (tiles[col + 1] === TileType.FLOOR_4) drawHazardStripes(buf, x + T - 5, y, 5, T);
       }
     }
   }
 
-  // Tapetes sutis nas áreas de espera/atendimento e na entrada sul.
-  drawRug(buf, Math.round(13.2 * T), Math.round(4.1 * T), Math.round(4.6 * T), Math.round(3.6 * T), '#395575', 612);
-  drawRug(buf, Math.round(23.1 * T), Math.round(5.6 * T), Math.round(4.5 * T), Math.round(2.4 * T), '#8c5a3c', 613);
-
-  // Marcações de piso industriais sutis nas 7 baias de elevador da Oficina.
-  const serviceBays = [
-    [2, 27],
-    [8, 27],
-    [15, 27],
-    [30, 15],
-    [42, 15],
-    [30, 27],
-    [42, 27],
-  ] as const;
-  for (const [bc, br] of serviceBays) {
-    const bx = bc * T;
-    const by = br * T;
-    const bw = 5 * T;
-    const bh = 4 * T;
-    const mark = '#d6b05c88';
-    const corner = 7;
-    // Cantoneiras amarelas sutis delimitando cada box de serviço
-    buf.hline(bx + 1, bx + corner, by + 1, mark);
-    buf.vline(bx + 1, by + 1, by + corner, mark);
-    buf.hline(bx + bw - 1 - corner, bx + bw - 2, by + 1, mark);
-    buf.vline(bx + bw - 2, by + 1, by + corner, mark);
-    buf.hline(bx + 1, bx + corner, by + bh - 2, mark);
-    buf.vline(bx + 1, by + bh - 1 - corner, by + bh - 2, mark);
-    buf.hline(bx + bw - 1 - corner, bx + bw - 2, by + bh - 2, mark);
-    buf.vline(bx + bw - 2, by + bh - 1 - corner, by + bh - 2, mark);
+  for (const col of [2, 17]) {
+    drawRug(buf, col * T + 1, 3 * T + 8, 6 * T - 2, 3 * T, '#b66a49', 612);
   }
+  drawRug(buf, 10 * T, 4 * T, 5 * T, 5 * T, '#21425d', 613);
+
+  const carros = furniture.filter((item) => item.uid?.startsWith('ofc-car-'));
+  for (const [i, { x, y }] of carros.entries()) {
+    const col = x / T - 1;
+    const row = y / T - 1;
+    if (tileMap[row]?.[col] === TileType.FLOOR_7) drawServiceBay(buf, x - T, y - T, i + 1);
+  }
+
+  if (tileMap[23][38] === TileType.FLOOR_7) drawWorkshopLane(buf);
 
   // O tapete acompanha a abertura no perímetro sul.
   const entrada = tileMap.at(-1) ?? [];
@@ -908,7 +988,9 @@ function paintAutocenter(
   if (inicio >= 0) {
     let fim = inicio + 1;
     while (fim < entrada.length && AUTOCENTER_FLOORS[entrada[fim]]) fim++;
-    drawRug(buf, inicio * T + 2, (tileMap.length - 2) * T - 3, (fim - inicio) * T - 4, 17, '#a9584e', 611);
+    if (fim - inicio === 4) {
+      drawEntranceRunner(buf, (inicio + 2) * T, 12 * T, (tileMap.length - 12) * T);
+    }
   }
 
   for (const [row, tiles] of tileMap.entries()) {
@@ -931,16 +1013,38 @@ function paintAutocenter(
           col,
           row: row - 1,
           wTiles: 1,
-          base: oficina ? '#bac3cc' : financeiro ? '#ebf0f4' : '#ebe5d9',
-          trim: oficina ? '#59768f' : financeiro ? '#8da7be' : '#ae845e',
-          pattern: 'plain',
+          base: oficina ? '#8ca1b0' : financeiro ? '#d1e6db' : '#f1e6cd',
+          trim: oficina ? '#293e55' : financeiro ? '#427978' : '#96593f',
+          pattern: oficina ? 'stripes' : financeiro ? 'tiles' : 'wood_panel',
         });
+        if (oficina) {
+          buf.rect(x, y + 4, T, 4, '#b44f3a');
+          buf.hline(x, x + T - 1, y + 4, '#f38b57');
+        }
+        buf.rect(x, y + T + 2, T, 4, '#10293a20');
       } else {
-        buf.rect(x, y, T, T, '#363c4f');
-        if (above !== TileType.WALL) buf.hline(x, x + T - 1, y, '#485068');
+        const lateral = above === TileType.WALL && below === TileType.WALL;
+        buf.rect(x, y, T, T, '#243448');
+        if (lateral) {
+          buf.rect(x + 2, y, T - 5, T, '#40516a');
+          buf.vline(x + 2, y, y + T - 1, '#607590');
+          buf.vline(x + T - 3, y, y + T - 1, '#142336');
+          if (row % 4 === 2) {
+            buf.rect(x + 5, y + 2, 6, 12, '#192838');
+            buf.rect(x + 6, y + 3, 4, 9, '#e9b566');
+            buf.rect(x + 7, y + 3, 2, 8, '#fff1b5');
+          }
+        }
+        if (above !== TileType.WALL) {
+          buf.rect(x, y, T, 8, '#40516a');
+          buf.hline(x, x + T - 1, y, '#73869d');
+          buf.rect(x, y + 9, T, 3, row === 9 ? '#ad7852' : '#536278');
+          if (col % 3 === 0) buf.rect(x + 6, y + 9, 4, 3, '#27394c');
+        }
         if (below !== TileType.WALL) {
-          buf.hline(x, x + T - 1, y + T - 1, '#272b3b');
-          buf.hline(x, x + T - 1, y + T, '#1e223430');
+          buf.hline(x, x + T - 1, y + T - 1, '#111f34');
+          buf.rect(x, y + T, T, 3, '#17263744');
+          buf.rect(x, y + T + 3, T, 3, '#1726371a');
         }
         if (tiles[col - 1] !== TileType.WALL) buf.vline(x, y, y + T - 1, '#485068');
         if (tiles[col + 1] !== TileType.WALL) {
@@ -951,6 +1055,17 @@ function paintAutocenter(
             buf.vline(x + T + 1, y, y + T - 1, '#1e223412');
           }
         }
+      }
+    }
+  }
+
+  // Projeta a silhueta na direção oposta à luz das janelas, só ao reconstruir a planta.
+  for (const { x, y, sprite } of furniture) {
+    const base = sprite.findLastIndex((line) => line.some(Boolean));
+    for (let i = base; i >= 0; i -= 5) {
+      const shift = (base - i) / 5;
+      for (const [dx, pixel] of sprite[i].entries()) {
+        if (pixel) buf.set(x + dx - shift, y + base + shift + 1, shift < 2 ? '#101e3557' : '#0c193735');
       }
     }
   }
@@ -990,6 +1105,7 @@ let cachedArchCols = 0;
 let cachedArchRows = 0;
 let cachedAutocenterTiles: TileType[][] | undefined;
 let cachedAutocenterColors: Array<FloorColor | null> | undefined;
+let cachedFurniture: FurnitureInstance[] | undefined;
 
 export function renderAiofficeArchitecture(
   ctx: CanvasRenderingContext2D,
@@ -1000,22 +1116,24 @@ export function renderAiofficeArchitecture(
   zoom: number,
   autocenterTiles?: TileType[][],
   autocenterColors?: Array<FloorColor | null>,
+  autocenterFurniture?: FurnitureInstance[],
 ): void {
   if (typeof document === 'undefined') return;
 
   if (
     !cachedArchCanvas ||
-    cachedArchZoom !== zoom ||
+    (!autocenterTiles && cachedArchZoom !== zoom) ||
     cachedArchCols !== cols ||
     cachedArchRows !== rows ||
     cachedAutocenterTiles !== autocenterTiles ||
-    cachedAutocenterColors !== autocenterColors
+    cachedAutocenterColors !== autocenterColors ||
+    cachedFurniture !== autocenterFurniture
   ) {
     const w1x = cols * TILE_SIZE;
     const h1x = rows * TILE_SIZE;
     const buf = new SurfaceBuf(w1x, h1x);
 
-    if (autocenterTiles) paintAutocenter(buf, autocenterTiles, autocenterColors, cols);
+    if (autocenterTiles) paintAutocenter(buf, autocenterTiles, autocenterColors, cols, autocenterFurniture ?? []);
     else paintSaas(buf, cols, rows);
 
     // Transfer 1x PixelBuf to a 1x canvas, then scale crisp to zoom canvas
@@ -1026,12 +1144,14 @@ export function renderAiofficeArchitecture(
     const imgData = new ImageData(new Uint8ClampedArray(buf.data), w1x, h1x);
     ctx1x.putImageData(imgData, 0, 0);
 
-    const cZoom = document.createElement('canvas');
-    cZoom.width = Math.round(w1x * zoom);
-    cZoom.height = Math.round(h1x * zoom);
+    const cZoom = autocenterTiles ? c1x : document.createElement('canvas');
     const zCtx = cZoom.getContext('2d')!;
-    zCtx.imageSmoothingEnabled = false;
-    zCtx.drawImage(c1x, 0, 0, cZoom.width, cZoom.height);
+    if (!autocenterTiles) {
+      cZoom.width = Math.round(w1x * zoom);
+      cZoom.height = Math.round(h1x * zoom);
+      zCtx.imageSmoothingEnabled = false;
+      zCtx.drawImage(c1x, 0, 0, cZoom.width, cZoom.height);
+    }
 
     // O loft tem placas embutidas. Autocenter usa a camada de rótulos de salas.
     for (const span of autocenterTiles ? [] : NORTH_WALL_SPANS) {
@@ -1069,7 +1189,8 @@ export function renderAiofficeArchitecture(
     cachedArchRows = rows;
     cachedAutocenterTiles = autocenterTiles;
     cachedAutocenterColors = autocenterColors;
+    cachedFurniture = autocenterFurniture;
   }
 
-  ctx.drawImage(cachedArchCanvas, Math.round(offsetX), Math.round(offsetY));
+  ctx.drawImage(cachedArchCanvas, Math.round(offsetX), Math.round(offsetY), cols * TILE_SIZE * zoom, rows * TILE_SIZE * zoom);
 }

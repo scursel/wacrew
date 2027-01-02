@@ -158,6 +158,7 @@ export class OfficeState {
   /** Rebuild all derived state from a new layout. Reassigns existing characters.
    *  @param shift Optional pixel shift to apply when grid expands left/up */
   rebuildFromLayout(layout: OfficeLayout, shift?: { col: number; row: number }): void {
+    const entrando = !layoutPareceAutocenter(this.layout);
     this.layout = layout;
     this.tileMap = layoutToTileMap(layout);
     this.seats = layoutToSeats(layout.furniture);
@@ -238,11 +239,15 @@ export class OfficeState {
         leader.moveProgress = 0;
       }
       const player = this.characters.get(PLAYER_ID);
-      if (player && walkableSet.has(`${midCol},9`)) {
-        player.tileCol = midCol;
-        player.tileRow = 9;
-        player.x = midCol * TILE_SIZE + TILE_SIZE / 2;
-        player.y = 9 * TILE_SIZE + TILE_SIZE / 2;
+      // No Autocenter, a posição do loft (meio, 9) é uma parede.
+      const door = layout.furniture.find((item) => item.uid === 'door-exit');
+      const col = door?.col ?? midCol;
+      const row = door ? door.row - 2 : 9;
+      if (player && (!door || entrando) && walkableSet.has(`${col},${row}`)) {
+        player.tileCol = col;
+        player.tileRow = row;
+        player.x = col * TILE_SIZE + TILE_SIZE / 2;
+        player.y = row * TILE_SIZE + TILE_SIZE / 2;
         player.path = [];
         player.moveProgress = 0;
       }

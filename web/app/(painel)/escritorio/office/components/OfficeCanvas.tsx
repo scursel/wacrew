@@ -4,8 +4,6 @@ import {
   CAMERA_FOLLOW_LERP,
   CAMERA_FOLLOW_SNAP_THRESHOLD,
   PAN_MARGIN_FRACTION,
-  ZOOM_MAX,
-  ZOOM_MIN,
   ZOOM_SCROLL_THRESHOLD,
 } from '../../constants';
 import { unlockAudio } from '../../notificationSound';
@@ -891,10 +889,7 @@ export function OfficeCanvas({
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const dist = Math.hypot(dx, dy);
         const ratio = dist / ts.initialPinchDist;
-        const targetZoom = Math.max(
-          ZOOM_MIN,
-          Math.min(ZOOM_MAX, Math.round(ts.initialZoom * ratio)),
-        );
+        const targetZoom = Math.round(ts.initialZoom * ratio);
         if (targetZoom !== zoom) {
           onZoomChange(targetZoom);
         }
@@ -981,12 +976,9 @@ export function OfficeCanvas({
         // Accumulate scroll delta, step zoom when threshold crossed
         zoomAccumulatorRef.current += e.deltaY;
         if (Math.abs(zoomAccumulatorRef.current) >= ZOOM_SCROLL_THRESHOLD) {
-          const delta = zoomAccumulatorRef.current < 0 ? 1 : -1;
+          const target = zoomAccumulatorRef.current < 0 ? Math.floor(zoom) + 1 : Math.ceil(zoom) - 1;
           zoomAccumulatorRef.current = 0;
-          const newZoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom + delta));
-          if (newZoom !== zoom) {
-            onZoomChange(newZoom);
-          }
+          onZoomChange(target);
         }
       } else {
         // Pan via trackpad two-finger scroll or mouse wheel

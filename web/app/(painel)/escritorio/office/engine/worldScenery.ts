@@ -3,7 +3,7 @@ import { TILE_SIZE } from '../types';
 
 /**
  * Cenário Exterior Ensolarado estilo Cofounder / Ghibli + AIOffice Props + 2D Shaders:
- * - Paleta de grama viva e feliz (verde-limão ensolarado #9be068 → #82c864 → #6cab57 → #569447)
+ * - Gramado em tons de sálvia, do sol à sombra das árvores,
  *   com manchas orgânicas suaves (zero grade quadriculada!), flores silvestres e trilhas de terra batida/pedra.
  * - Horizonte norte com céu azul vibrante, nuvens cumulus volumosas em pixel-art e skyline distante em perspectiva atmosférica.
  * - Sprites procedurais sombreados do AIOffice (árvores frondosas, cerejeiras, pinheiros, arbustos floridos,
@@ -113,12 +113,14 @@ function getTreeSprite(variant: number): HTMLCanvasElement {
   for (const [bx, by, rx, ry] of blobs) {
     disc(g, bx - 1, by - 1, rx - 1.5, ry - 1.5, p.mid);
   }
-  // Luz do sol batendo no topo/esquerda da copa
-  disc(g, 16, 11, 7, 5, p.bright);
-  disc(g, 11, 17, 5, 4, p.bright);
-  disc(g, 24, 12, 5, 4, p.bright);
-  disc(g, 14, 9, 4, 2.5, p.spec);
-  disc(g, 10, 15, 2.5, 2, p.spec);
+  // Camadas de folhagem com luz nas bordas superiores.
+  for (const [x, y] of [[28, 23], [18, 25], [10, 21], [27, 15], [18, 18], [11, 14], [20, 10]]) {
+    disc(g, x, y + 1, 6, 4, p.dark);
+    disc(g, x - 1, y, 6, 4, p.mid);
+    disc(g, x - 2, y - 2, 4, 2, p.bright);
+    dot(g, x - 4, y - 3, 3, 1, p.spec);
+    dot(g, x, y - 1, 2, 2, p.bright);
+  }
 
   // Pequenos frutos / flores brilhando na copa
   for (const [fx, fy] of [[12, 11], [23, 10], [9, 19], [26, 18], [18, 16]] as const) {
@@ -228,6 +230,12 @@ function getParasolSprite(variant: number): HTMLCanvasElement {
   const [c, g] = makeCanvas(36, 36);
   disc(g, 18, 29, 13, 4.5, 'rgba(26, 48, 30, 0.26)');
   // Mesa redonda + cadeiras sob o guarda-sol
+  for (const x of [3, 26]) {
+    dot(g, x, 21, 7, 9, '#442d2a');
+    dot(g, x + 1, 22, 5, 6, '#f2c078');
+    dot(g, x + 1, 23, 5, 2, '#ab633c');
+    dot(g, x + 2, 29, 3, 1, '#b67d48');
+  }
   disc(g, 18, 26, 7, 4, '#f4efe6');
   disc(g, 18, 25, 6, 3, '#ffffff');
   dot(g, 17, 16, 2, 13, '#6b4c35');
@@ -269,11 +277,6 @@ function getLampSprite(): HTMLCanvasElement {
 let cachedWorldCanvas: HTMLCanvasElement | null = null;
 let cachedWorldKey = '';
 
-const PAD_LEFT_TILES = 18;
-const PAD_RIGHT_TILES = 18;
-const PAD_TOP_TILES = 16;
-const PAD_BOTTOM_TILES = 16;
-
 export function renderWorldScenery(
   ctx: CanvasRenderingContext2D,
   cols: number,
@@ -286,17 +289,19 @@ export function renderWorldScenery(
 ): void {
   if (typeof document === 'undefined') return;
 
-  const totalCols = cols + PAD_LEFT_TILES + PAD_RIGHT_TILES;
-  const totalRows = rows + PAD_TOP_TILES + PAD_BOTTOM_TILES;
-  const key = `${cols}x${rows}-z${zoom}-${fase}-n${natalAtivo ? 1 : 0}-v5`;
+  const padX = Math.max(18, Math.ceil((ctx.canvas.width / (TILE_SIZE * zoom) - cols) / 2));
+  const padY = Math.max(16, Math.ceil((ctx.canvas.height / (TILE_SIZE * zoom) - rows) / 2));
+  const totalCols = cols + 2 * padX;
+  const totalRows = rows + 2 * padY;
+  const key = `${cols}x${rows}-${padX}x${padY}-${fase}-${natalAtivo}`;
 
   if (!cachedWorldCanvas || cachedWorldKey !== key) {
     const w1x = totalCols * TILE_SIZE;
     const h1x = totalRows * TILE_SIZE;
     const [c1x, g] = makeCanvas(w1x, h1x);
 
-    const bx0 = PAD_LEFT_TILES * TILE_SIZE;
-    const by0 = PAD_TOP_TILES * TILE_SIZE;
+    const bx0 = padX * TILE_SIZE;
+    const by0 = padY * TILE_SIZE;
     const bw = cols * TILE_SIZE;
     const bh = rows * TILE_SIZE;
 
@@ -316,13 +321,13 @@ export function renderWorldScenery(
 
         let col: string;
         if (v > 0.66) {
-          col = '#9be068'; // Verde-limão iluminado pelo sol
+          col = '#9ccc69';
         } else if (v > 0.5) {
-          col = '#82c864'; // Verde vibrante Cofounder
+          col = '#7ebc6c';
         } else if (v > 0.34) {
-          col = '#6cab57'; // Verde médio fresco
+          col = '#62a462';
         } else {
-          col = '#569447'; // Sombra suave de colina
+          col = '#4d8f5a';
         }
         g.fillStyle = col;
         g.fillRect(px, py, 2, 2);
@@ -346,7 +351,7 @@ export function renderWorldScenery(
     // ========================================================================
     // 2. HORIZONTE NORTE COFOUNDER: CÉU AZUL, NUVENS CUMULUS & SKYLINE DISTANTE
     // ========================================================================
-    const skyH = (PAD_TOP_TILES - 4) * TILE_SIZE; // Primeiros 12 tiles do topo
+    const skyH = by0 - 4 * TILE_SIZE;
     for (let py = 0; py < skyH; py++) {
       const k = py / skyH;
       const col =
@@ -482,9 +487,16 @@ export function renderWorldScenery(
     const southWalkX = bx0 + 22.5 * TILE_SIZE;
     const southWalkY = by0 + bh;
     const southWalkW = 5 * TILE_SIZE;
-    const southWalkH = PAD_BOTTOM_TILES * TILE_SIZE;
+    const southWalkH = padY * TILE_SIZE;
     dot(g, southWalkX - 2, southWalkY, southWalkW + 4, southWalkH, '#9e9a90');
     dot(g, southWalkX, southWalkY, southWalkW, southWalkH, '#e3dfd6');
+    for (let y = southWalkY; y < h1x; y += 12) {
+      dot(g, southWalkX, y, southWalkW, 1, '#b9b6ad');
+      dot(g, southWalkX, y + 1, southWalkW, 1, '#f4f0e7');
+      for (let x = ((y / 12) % 2) * 12; x < southWalkW; x += 24) {
+        dot(g, southWalkX + x, y, 1, 12, '#cbc6ba');
+      }
+    }
 
     // Riacho Cristalino a Oeste com Ponte de Madeira
     for (let py = skyH + 8; py < h1x; py += 2) {
@@ -516,21 +528,29 @@ export function renderWorldScenery(
     // Sebes floridas contornando a calçada do prédio
     const bushFlw = getBushSprite(true);
     const bushPlain = getBushSprite(false);
-    for (let x = bx0 - 16; x < bx0 + bw + 8; x += 22) {
-      if (x > southWalkX - 18 && x < southWalkX + southWalkW + 10) continue;
-      g.drawImage(
-        ((x / 22) & 1) ? bushFlw : bushPlain,
-        x,
-        by0 - swPad - 10,
-      );
-      g.drawImage(
-        ((x / 22) & 1) ? bushPlain : bushFlw,
-        x,
-        by0 + bh + swPad - 6,
-      );
+    for (const y of [by0 - swPad - 9, by0 + bh + swPad - 6]) {
+      for (let x = bx0 - 15; x < bx0 + bw; x += 64) {
+        if (x < southWalkX + southWalkW && x + 58 > southWalkX) continue;
+        dot(g, x, y + 3, 56, 11, '#704b38');
+        dot(g, x + 1, y + 4, 54, 8, '#bd8253');
+        dot(g, x + 2, y + 11, 52, 1, '#edb871');
+        for (let i = 0; i < 4; i++) {
+          g.drawImage(hash2d(x, y, i) < 0.58 ? bushFlw : bushPlain, x + i * 13, y - 1 - (i % 2));
+        }
+      }
     }
 
     // Guarda-sóis no Pátio de Madeira Leste
+    for (const y of [deckY, deckY + deckH - 5]) {
+      dot(g, deckX, y, deckW, 5, '#623e2b');
+      dot(g, deckX, y, deckW, 2, '#e4b36b');
+      for (const x of [deckX + 3, deckX + deckW - 21]) g.drawImage(bushFlw, x, y - 8);
+    }
+    for (let y = deckY; y < deckY + deckH; y += 16) {
+      dot(g, deckX + deckW - 5, y, 5, 16, '#7d5030');
+      dot(g, deckX + deckW - 7, y, 8, 7, '#503427');
+      dot(g, deckX + deckW - 6, y + 1, 6, 4, '#d29c61');
+    }
     g.drawImage(getParasolSprite(0), deckX + 12, deckY + 18);
     g.drawImage(getParasolSprite(1), deckX + 48, deckY + 78);
     g.drawImage(getParasolSprite(2), deckX + 14, deckY + 136);
@@ -596,20 +616,30 @@ export function renderWorldScenery(
       g.drawImage(spr, tp.x, tp.y);
     }
 
-    // Escala 1x -> zoom com pixel-art nítido
-    const [cZoom, zCtx] = makeCanvas(
-      Math.round(w1x * zoom),
-      Math.round(h1x * zoom),
-    );
-    zCtx.drawImage(c1x, 0, 0, cZoom.width, cZoom.height);
+    if (fase !== 'dia') {
+      const night = fase === 'noite';
+      dot(g, 0, 0, w1x, h1x, night ? '#0b1c4ab8' : '#ed77483d');
+      if (night) {
+        for (let i = 0; i < 120; i++) {
+          dot(g, hash2d(i, 2) * w1x, hash2d(i, 3) * skyH, 1, 1, '#d5ebff');
+        }
+        for (const x of [southWalkX - 10, southWalkX + southWalkW + 10]) {
+          for (const y of [southWalkY + 22, southWalkY + 100]) {
+            disc(g, x, y, 3, 3, '#ffdf84');
+            dot(g, x - 1, y - 1, 3, 3, '#fffade');
+          }
+        }
+      }
+    }
 
-    cachedWorldCanvas = cZoom;
+    // Mantenha só a arte em 1×. Em 10× uma cópia do mundo ocuparia mais de 500 MB.
+    cachedWorldCanvas = c1x;
     cachedWorldKey = key;
   }
 
-  const drawX = Math.round(offsetX - PAD_LEFT_TILES * TILE_SIZE * zoom);
-  const drawY = Math.round(offsetY - PAD_TOP_TILES * TILE_SIZE * zoom);
-  ctx.drawImage(cachedWorldCanvas, drawX, drawY);
+  const drawX = Math.round(offsetX - padX * TILE_SIZE * zoom);
+  const drawY = Math.round(offsetY - padY * TILE_SIZE * zoom);
+  ctx.drawImage(cachedWorldCanvas, drawX, drawY, cachedWorldCanvas.width * zoom, cachedWorldCanvas.height * zoom);
 }
 
 // ============================================================================
@@ -697,8 +727,8 @@ export function renderWorldAtmosphereAndTraffic(
 
     // 2b. Feixes de luz solar entrando pelas aberturas e janelas do Autocenter
     const windows = [
-      { col: 8, row: 2 },
-      { col: 25, row: 2 },
+      { col: 5, row: 2 },
+      { col: 18, row: 2 },
       { col: 46, row: 14 },
       { col: 10, row: 14 },
     ];
@@ -736,8 +766,8 @@ export function renderWorldAtmosphereAndTraffic(
 
   const warmLights = [
     // Luminárias internas do Autocenter (Recepção, Vendas, Peças, Financeiro, Oficina)
-    { col: 8, row: 5, r: 5.5, c: '255, 222, 155' },
-    { col: 25.5, row: 5, r: 5, c: '255, 225, 160' },
+    { col: 6.5, row: 2, r: 3.5, c: '255, 210, 125' },
+    { col: 18.5, row: 2, r: 3.5, c: '255, 210, 125' },
     { col: 40.5, row: 5, r: 5, c: '255, 220, 150' },
     { col: 11, row: 18, r: 5.5, c: '220, 238, 255' },
     { col: 38.5, row: 23.5, r: 6.5, c: '225, 240, 255' },

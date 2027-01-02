@@ -45,8 +45,30 @@ export async function lerLayoutSalvoOuFixture(
     const parsed = JSON.parse(raw) as unknown;
     if (!isLayoutModerno(parsed)) return fallback;
     // Fixture mais novo (ex.: Autocenter V5) substitui layout persistido obsoleto
-    const salvo = parsed as OfficeLayout;
+    const salvo = parsed;
     if ((fallback.version ?? 0) > (salvo.version ?? 0)) return fallback;
+    // A v11 original descontava o fundo duas vezes. Corrija só conjuntos intactos, em memória.
+    if (salvo.version === 11 && fallback.version === 11) {
+      const itens = new Map(salvo.furniture.map((item) => [item.uid, item]));
+      for (const { uid, type, col, row } of fallback.furniture) {
+        if (type !== 'AC_LIFT_STATIC') continue;
+        const id = uid.slice('ofc-lift-'.length);
+        const base = itens.get(uid);
+        const esq = itens.get(`ofc-lift-post-w-${id}`);
+        const dir = itens.get(`ofc-lift-post-e-${id}`);
+        const carro = itens.get(`ofc-car-${id}`);
+        if (
+          base?.type === type && base.col === col && base.row === row - 3 &&
+          esq?.type === 'AC_LIFT_POST_L' && esq.col === col && esq.row === row - 1 &&
+          dir?.type === 'AC_LIFT_POST_R' && dir.col === col + 4 && dir.row === row - 1 &&
+          carro?.col === col + 1 && carro.row === row + 1
+        ) {
+          base.row = row;
+          esq.row = row;
+          dir.row = row;
+        }
+      }
+    }
     return salvo;
   } catch {
     return fallback;

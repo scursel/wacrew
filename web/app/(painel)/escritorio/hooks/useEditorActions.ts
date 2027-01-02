@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
-import { LAYOUT_SAVE_DEBOUNCE_MS, ZOOM_MAX, ZOOM_MIN } from '../constants';
+import { LAYOUT_SAVE_DEBOUNCE_MS, ZOOM_MAX, ZOOM_MIN, ZOOM_MIN_PLANTA } from '../constants';
 import type { ExpandDirection } from '../office/editor/editorActions';
 import {
   canPlaceFurniture,
@@ -21,7 +21,6 @@ import {
   getRotatedType,
   getToggledType,
 } from '../office/layout/furnitureCatalog';
-import { defaultZoom } from '../office/toolUtils';
 import type {
   EditTool as EditToolType,
   FloorColor,
@@ -87,10 +86,7 @@ export function useEditorActions(
   const [isEditMode, setIsEditMode] = useState(false);
   const [editorTick, setEditorTick] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
-  const [zoom, setZoom] = useState(defaultZoom);
-  useEffect(() => {
-    setZoom(defaultZoom());
-  }, []);
+  const [zoom, setZoom] = useState(ZOOM_MIN);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveControllerRef = useRef<EditorSaveController<OfficeLayout> | null>(null);
   const garantirController = useCallback(() => {
@@ -426,7 +422,7 @@ export function useEditorActions(
   }, []);
 
   const handleZoomChange = useCallback((newZoom: number) => {
-    setZoom(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, newZoom)));
+    setZoom(Math.max(ZOOM_MIN_PLANTA, Math.min(ZOOM_MAX, newZoom)));
   }, []);
 
   const handleDragMove = useCallback(

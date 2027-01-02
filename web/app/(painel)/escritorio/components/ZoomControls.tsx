@@ -1,16 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-
-import {
-  ZOOM_DEFAULT_DPR_FACTOR,
-  ZOOM_LEVEL_FADE_DELAY_MS,
-  ZOOM_LEVEL_FADE_DURATION_SEC,
-  ZOOM_LEVEL_HIDE_DELAY_MS,
-  ZOOM_MAX,
-  ZOOM_MIN,
-} from '../constants';
+import { ZOOM_DEFAULT_DPR_FACTOR, ZOOM_MAX } from '../constants';
 
 interface ZoomControlsProps {
   zoom: number;
+  minZoom: number;
   onZoomChange: (zoom: number) => void;
   onCenterPlayer?: () => void;
   onFitMap?: () => void;
@@ -18,83 +10,29 @@ interface ZoomControlsProps {
 
 export function ZoomControls({
   zoom,
+  minZoom,
   onZoomChange,
   onCenterPlayer,
   onFitMap,
 }: ZoomControlsProps) {
-  const [showLevel, setShowLevel] = useState(false);
-  const [fadeOut, setFadeOut] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevZoomRef = useRef(zoom);
-
-  const minDisabled = zoom <= ZOOM_MIN;
+  const minDisabled = zoom <= minZoom;
   const maxDisabled = zoom >= ZOOM_MAX;
-
-  // Show zoom level briefly when zoom changes
-  useEffect(() => {
-    if (zoom === prevZoomRef.current) return;
-    prevZoomRef.current = zoom;
-
-    if (timerRef.current) clearTimeout(timerRef.current);
-    if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
-
-    setShowLevel(true);
-    setFadeOut(false);
-
-    fadeTimerRef.current = setTimeout(() => {
-      setFadeOut(true);
-    }, ZOOM_LEVEL_FADE_DELAY_MS);
-
-    timerRef.current = setTimeout(() => {
-      setShowLevel(false);
-      setFadeOut(false);
-    }, ZOOM_LEVEL_HIDE_DELAY_MS);
-
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
-    };
-  }, [zoom]);
 
   return (
     <>
-      {/* Zoom level toast at top-center */}
-      {showLevel && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            position: 'absolute',
-            top: 14,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 'var(--pixel-controls-z)',
-            opacity: fadeOut ? 0 : 1,
-            transition: `opacity ${ZOOM_LEVEL_FADE_DURATION_SEC}s ease-out`,
-            pointerEvents: 'none',
-          }}
-          className="rounded-full border border-white/15 bg-[#141624]/90 px-3.5 py-1 font-mono text-xs font-bold tabular-nums text-white shadow-xl backdrop-blur-md select-none"
-        >
-          Zoom {zoom}x
-        </div>
-      )}
-
-      {/* Floating Canvas Control Dock — top-right */}
+      <span className="sr-only" role="status">Zoom {zoom}x</span>
       <div
         role="group"
         aria-label="Controles de câmera e zoom do mapa"
         style={{
           position: 'absolute',
-          top: 12,
-          right: 12,
           zIndex: 'var(--pixel-controls-z)',
         }}
-        className="flex flex-col items-center gap-1 rounded-xl border border-white/15 bg-[#141624]/90 p-1 shadow-2xl backdrop-blur-md"
+        className="right-3 bottom-3 flex items-center gap-1 rounded-lg border border-white/20 bg-[#132337]/95 p-1 shadow-lg sm:top-3 sm:bottom-auto sm:flex-col"
       >
         <button
           type="button"
-          onClick={() => onZoomChange(zoom + 1)}
+          onClick={() => onZoomChange(Math.floor(zoom) + 1)}
           disabled={maxDisabled}
           aria-label="Aumentar zoom (Ctrl + Scroll)"
           title="Aumentar zoom (Ctrl + Scroll)"
@@ -127,14 +65,14 @@ export function ZoomControls({
           onClick={() => onZoomChange(ZOOM_DEFAULT_DPR_FACTOR)}
           aria-label={`Zoom atual ${zoom}x. Clique para restaurar zoom padrão (${ZOOM_DEFAULT_DPR_FACTOR}x)`}
           title={`Restaurar zoom padrão (${ZOOM_DEFAULT_DPR_FACTOR}x)`}
-          className="flex h-6 w-8 items-center justify-center rounded-md font-mono text-[11px] font-bold tabular-nums text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+          className="flex h-6 min-w-8 items-center justify-center rounded-md font-mono text-[11px] font-bold tabular-nums text-white/75 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
         >
           {zoom}x
         </button>
 
         <button
           type="button"
-          onClick={() => onZoomChange(zoom - 1)}
+          onClick={() => onZoomChange(Math.ceil(zoom) - 1)}
           disabled={minDisabled}
           aria-label="Diminuir zoom (Ctrl + Scroll)"
           title="Diminuir zoom (Ctrl + Scroll)"
@@ -154,7 +92,7 @@ export function ZoomControls({
         </button>
 
         {(onFitMap || onCenterPlayer) && (
-          <div className="my-0.5 h-px w-5 bg-white/15" aria-hidden="true" />
+          <div className="h-5 w-px bg-white/15 sm:my-0.5 sm:h-px sm:w-5" aria-hidden="true" />
         )}
 
         {onFitMap && (

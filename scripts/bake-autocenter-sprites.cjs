@@ -323,7 +323,7 @@ function paintCar(p) {
 
 /**
  * Elevador Automotivo Hidráulico — Parte 1: Pórtico superior + Base/Braços no piso (80×48 = 5×3 tiles).
- * Posicionado em (col, row), renderiza ATRÁS/EMBAIXO do carro em (col+1, row+2).
+ * O pórtico e as duas colunas compartilham a origem. O carro começa um tile abaixo.
  */
 function paintAutomotiveLiftBase() {
   const W = 80;
@@ -339,28 +339,19 @@ function paintAutomotiveLiftBase() {
   const YEL = '#FACC15';
   const RED = '#DC2626';
 
-  // 1) Pórtico superior transversal (conecta o topo das duas colunas em y=16)
-  paintRect(s, 4, 10, 72, 9, BLUE);
-  paintHLine(s, 4, 75, 9, OUT);
-  paintHLine(s, 4, 75, 19, OUT);
-  paintVLine(s, 3, 10, 18, OUT);
-  paintVLine(s, 76, 10, 18, OUT);
-  paintHLine(s, 5, 74, 10, BLUE_HI);
-  paintHLine(s, 5, 74, 11, BLUE_HI);
-  paintHLine(s, 5, 74, 17, BLUE_DK);
-  paintHLine(s, 5, 74, 18, BLUE_DK);
-  // Placa central do pórtico + mangueira hidráulica preta
-  paintRect(s, 31, 12, 18, 5, '#1E293B');
-  paintHLine(s, 32, 47, 13, YEL);
-  paintHLine(s, 33, 46, 15, '#94A3B8');
-  paintHLine(s, 12, 30, 14, '#0F172A');
-  paintHLine(s, 49, 67, 14, '#0F172A');
-  // Listras de segurança nas pontas do pórtico
-  for (let x = 5; x <= 11; x++) {
-    paintVLine(s, x, 12, 16, (x % 2 === 0) ? YEL : '#111827');
-  }
-  for (let x = 68; x <= 74; x++) {
-    paintVLine(s, x, 12, 16, (x % 2 === 0) ? YEL : '#111827');
+  // Travessa com placa de identificação e duas luminárias de inspeção.
+  paintRect(s, 3, 0, 74, 11, OUT);
+  paintRect(s, 4, 1, 72, 8, BLUE);
+  paintHLine(s, 4, 75, 1, BLUE_HI);
+  paintHLine(s, 4, 75, 8, BLUE_DK);
+  paintRect(s, 32, 3, 16, 5, STEEL_DK);
+  paintHLine(s, 33, 46, 4, YEL);
+  paintHLine(s, 34, 45, 6, STEEL_HI);
+  for (const x of [16, 49]) {
+    paintRect(s, x, 9, 15, 3, '#81CEDD');
+    paintHLine(s, x + 1, x + 13, 10, '#F8FFFF');
+    paintRect(s, x - 1, 12, 17, 2, '#99E8FF48');
+    paintRect(s, x - 2, 14, 19, 3, '#99E8FF20');
   }
 
   // 2) Placa de piso + trilho central de cabos + braços articulados telescópicos (y=34..47)
@@ -426,6 +417,11 @@ function paintAutomotiveLiftPost(side) {
   paintRect(s, colX + 3, 3, 2, 36, '#1E293B');
   paintVLine(s, colX + 3, 6, 36, CHROME_HI);
   paintVLine(s, colX + 4, 6, 36, CHROME);
+  paintRect(s, colX - 1, 0, 10, 6, OUT);
+  paintRect(s, colX, 1, 8, 4, BLUE_DK);
+  paintHLine(s, colX, colX + 7, 1, BLUE_HI);
+  setPx(s, colX + 1, 3, CHROME_HI);
+  setPx(s, colX + 6, 3, CHROME_HI);
   // Carrinho deslizante (carriage) com trava
   paintRect(s, colX - 1, 20, 10, 10, BLUE_DK);
   paintHLine(s, colX, colX + 7, 20, BLUE_HI);

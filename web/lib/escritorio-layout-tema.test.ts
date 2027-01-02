@@ -115,6 +115,27 @@ describe('persistência por tema', () => {
     await expect(salvar('autocenter', { layout: layoutPatch })).rejects.toThrow(/âncora/);
   });
 
+  it('alinha só os elevadores v11 intactos sem regravar a planta personalizada', async () => {
+    const { lerLayoutSalvoOuFixture: ler } = await import('./escritorio-layout-tema');
+    const salvo = await ler('autocenter', webRoot);
+    for (const item of salvo.furniture) {
+      if (item.type === 'AC_LIFT_STATIC') item.row -= 3;
+      if (item.type.startsWith('AC_LIFT_POST_')) item.row -= 1;
+    }
+    const movido = salvo.furniture.find((item) => item.uid === 'ofc-lift-post-w-west-2')!;
+    movido.col++;
+    const arquivo = join(tmp, '.escritorio-layout-autocenter.json');
+    const dados = JSON.stringify(salvo);
+    await writeFile(arquivo, dados);
+
+    const { furniture } = await ler('autocenter', webRoot);
+    expect(furniture.find((item) => item.uid === 'ofc-lift-west-1')?.row).toBe(27);
+    expect(furniture.find((item) => item.uid === 'ofc-lift-post-e-west-1')?.row).toBe(27);
+    expect(furniture.find((item) => item.uid === 'ofc-lift-west-2')?.row).toBe(24);
+    expect(furniture.find((item) => item.uid === movido.uid)).toEqual(movido);
+    expect(await readFile(arquivo, 'utf8')).toBe(dados);
+  });
+
   it('reset repõe fixture Autocenter', async () => {
     vi.resetModules();
     await writeFile(

@@ -77,8 +77,8 @@ function gridOffsets(): ReadonlyArray<readonly [number, number]> {
   return offsets;
 }
 
-export function estimarLarguraEtiqueta(texto: string, compact = false): number {
-  const maxW = compact ? 104 : 132;
+export function estimarLarguraEtiqueta(texto: string, compact = false, expanded = false): number {
+  const maxW = expanded ? 220 : compact ? 104 : 132;
   const charW = compact ? 5.8 : 6.4;
   const chrome = compact ? 22 : 26;
   return Math.min(maxW, Math.max(44, Math.ceil(texto.length * charW + chrome)));
@@ -109,6 +109,7 @@ function rectFor(x: number, y: number, w: number, h: number): PlacedRect {
  */
 export function resolverPosicoesEtiquetas(
   items: readonly LabelLayoutItem[],
+  reservados: readonly { x: number; y: number; width: number; height: number }[] = [],
 ): Map<number, PositionedLabel> {
   const result = new Map<number, PositionedLabel>();
   if (items.length === 0) return result;
@@ -120,7 +121,7 @@ export function resolverPosicoesEtiquetas(
     return a.id - b.id;
   });
 
-  const placed: PlacedRect[] = [];
+  const placed = reservados.map(({ x, y, width, height }) => rectFor(x, y, width, height));
 
   for (const item of sorted) {
     let best = melhorPosicao(item, CANDIDATE_OFFSETS, placed, false);

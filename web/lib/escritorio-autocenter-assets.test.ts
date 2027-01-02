@@ -2,11 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { OfficeState } from '@/app/(painel)/escritorio/office/engine/officeState';
+import { OfficeState, PLAYER_ID } from '@/app/(painel)/escritorio/office/engine/officeState';
 import { buildDynamicCatalog } from '@/app/(painel)/escritorio/office/layout/furnitureCatalog';
 import { getBlockedTiles, layoutToTileMap } from '@/app/(painel)/escritorio/office/layout/layoutSerializer';
 import { findPath, isWalkable } from '@/app/(painel)/escritorio/office/layout/tileMap';
-import { TileType, type OfficeLayout } from '@/app/(painel)/escritorio/office/types';
+import { zoomParaPlanta } from '@/app/(painel)/escritorio/office/toolUtils';
+import { TILE_SIZE, TileType, type OfficeLayout } from '@/app/(painel)/escritorio/office/types';
 import { extrairWaypoints } from './escritorio-ambient-autocenter';
 import { mergeOfficeSpriteCatalog } from './escritorio-sprite-merge';
 
@@ -46,6 +47,29 @@ describe('autocenter layout vs sprite merge', () => {
     expect(missing, missing.join(', ')).toEqual([]);
   });
 
+  it('encaixa as duas colunas e o carro nos sete pórticos da oficina', () => {
+    const porticos = layout.furniture.filter((item) => item.type === 'AC_LIFT_STATIC');
+    expect(porticos).toHaveLength(7);
+    for (const { col, row } of porticos) {
+      expect(layout.furniture).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'AC_LIFT_POST_L', col, row }),
+        expect.objectContaining({ type: 'AC_LIFT_POST_R', col: col + 4, row }),
+        expect.objectContaining({ type: expect.stringMatching(/^AC_CAR_SIDE/), col: col + 1, row: row + 1 }),
+      ]));
+    }
+  });
+
+  it('reserva espaço para os controles ao enquadrar a planta mesmo em telas pequenas', () => {
+    for (const [width, height, dpr] of [
+      [1006, 719, 1], [1560, 1031, 1], [1080, 815, 2], [1108, 599, 1], [360, 589, 2], [390, 693, 1],
+    ]) {
+      const zoom = zoomParaPlanta({ width, height }, layout, dpr);
+      expect(zoom * TILE_SIZE * layout.cols).toBeLessThanOrEqual((width - 24) * dpr);
+      expect(zoom * TILE_SIZE * layout.rows).toBeLessThanOrEqual((height - 94) * dpr);
+      expect(Number.isInteger(zoom * 24)).toBe(true);
+    }
+  });
+
   it('mantém os móveis de piso dentro das salas e dos corredores', () => {
     const tileMap = layoutToTileMap(layout);
     const wallTypes = new Set(
@@ -65,6 +89,10 @@ describe('autocenter layout vs sprite merge', () => {
     office.rebuildFromLayout(layout);
     const door = layout.furniture.find((item) => item.uid === 'door-exit')!;
     const { tileMap, blockedTiles, seats } = office;
+    const player = office.characters.get(PLAYER_ID)!;
+    expect(player.tileCol).toBe(door.col);
+    expect(player.tileRow).toBe(door.row - 2);
+    expect(isWalkable(player.tileCol, player.tileRow, tileMap, blockedTiles)).toBe(true);
 
     for (const col of [23, 24, 25, 26]) {
       expect(isWalkable(col, layout.rows - 1, tileMap, blockedTiles)).toBe(true);

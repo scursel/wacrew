@@ -12,6 +12,7 @@ import { offsetPuloPx } from '../office/engine/characters';
 import type { OfficeState } from '../office/engine/officeState';
 import { LEADER_ID, PLAYER_ID } from '../office/engine/officeState';
 import { CharacterState, TILE_SIZE } from '../office/types';
+import { AreaLabelsOverlay, posicionarPlacas, type ZoneOccupancyBadge } from './AreaLabelsOverlay';
 
 export interface AgentLabelMeta {
   nome: string;
@@ -33,27 +34,24 @@ interface AgentLabelsProps {
   subagentCharacters: SubagentCharacter[];
   onSelectAgent?: (id: number) => void;
   playerLabel?: string;
+  zoneCounts?: Record<string, ZoneOccupancyBadge>;
 }
 
 interface LabelEntry {
   id: number;
   anchorX: number;
   anchorY: number;
-  isLeader: boolean;
   isPlayer: boolean;
   isSub: boolean;
-  isAttendant: boolean;
   isSelected: boolean;
   isHovered: boolean;
   isUrgente: boolean;
-  isTyping: boolean;
   isPulse: boolean;
   dotColor: string;
   rawLabel: string;
   labelText: string;
   subLabel?: string;
   canClick: boolean;
-  priority: number;
   /** Lotação: sem pílula de nome, só um pontinho na âncora. */
   isDotOnly: boolean;
 }
@@ -68,6 +66,7 @@ export function AgentLabels({
   subagentCharacters,
   onSelectAgent,
   playerLabel = 'Você',
+  zoneCounts,
 }: AgentLabelsProps) {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -105,6 +104,14 @@ export function AgentLabels({
   const mapH = layout.rows * TILE_SIZE * zoom;
   const deviceOffsetX = Math.floor((canvasW - mapW) / 2) + Math.round(panRef.current.x);
   const deviceOffsetY = Math.floor((canvasH - mapH) / 2) + Math.round(panRef.current.y);
+  const tileSize = TILE_SIZE * zoom / dpr;
+  const placas = zoneCounts
+    ? posicionarPlacas(zoneCounts, deviceOffsetX / dpr, deviceOffsetY / dpr, tileSize)
+      .filter(({ x }) => x >= 0 && x <= rect.width)
+    : [];
+  const reservados = placas.map(({ x, y, width, height }) => ({ x, y, width, height: height + 3 }));
+  const navWidth = Math.min(rect.width, 560);
+  reservados.push({ x: navWidth / 2, y: -65, width: navWidth, height: 120 });
 
   const subLabelMap = new Map<number, string>();
   for (const sub of subagentCharacters) {
@@ -136,43 +143,29 @@ export function AgentLabels({
     const isAttendant = Boolean(meta?.atendente);
     const isSelected = selectedId === id;
     const isHovered = hoveredId === id;
+    // A placa do setor já identifica o posto. Mostre a função ao apontar para o atendente.
+    if (zoneCounts && (isLeader || isAttendant) && !isHovered && !isSelected) continue;
     const isUrgente = meta?.urgente ?? false;
     const isTyping = meta?.digitando ?? false;
     const isPulse = meta?.pulse ?? false;
 
-    // Em telas mobile muito estreitas com muitos personagens, preserva legibilidade
+    // Com muitos clientes ou a planta distante, mostre só os nomes prioritários.
     const isQuietClient =
       !isLeader &&
       !isPlayer &&
       !isAttendant &&
       !isSub &&
       !isSelected &&
-      !isHovered &&
       !isUrgente &&
       !isPulse;
-    if (isMobile && agents.length > 14 && isQuietClient) {
-      continue;
-    }
-
-    // No desktop lotado, cliente quieto vira só um pontinho na âncora: 30
-    // pílulas de até 132px não cabem nos 800px do mapa. O hover (ou a
-    // seleção) tira o cliente dessa condição e a pílula volta a aparecer.
-    const isDotOnly = !isMobile && agents.length > 14 && isQuietClient;
+    const isDotOnly = isQuietClient && (agents.length > 14 || tileSize < 12);
 
     const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
     const anchorX = (deviceOffsetX + ch.x * zoom) / dpr;
     const headTopY = (deviceOffsetY + (ch.y + sittingOffset + offsetPuloPx(ch) - 24) * zoom) / dpr;
-    const anchorY = headTopY - (isMobile ? 21 : 23);
-
-    // Pula rótulos muito fora da área visível
-    if (
-      anchorX < -160 ||
-      anchorX > rect.width + 160 ||
-      anchorY < -80 ||
-      anchorY > rect.height + 80
-    ) {
-      continue;
-    }
+    const anchorY = headTopY - (isDotOnly ? 5 : pillH + 5);
+    if (anchorX < 0 || anchorX > rect.width || anchorY < -pillH || anchorY > rect.height) continue;
+    reservados.push({ x: anchorX, y: headTopY, width: tileSize, height: tileSize });
 
     let dotColor = meta?.dotColor ?? 'transparent';
     if (isLeader) dotColor = '#f59e0b';
@@ -187,324 +180,151 @@ export function AgentLabels({
           : meta?.nome || ch.folderName || `Cliente #${id}`;
 
     const labelText =
-      isMobile && !isSelected && !isHovered && !isLeader && !isPlayer
+      isMobile && !isSelected && !isLeader && !isPlayer
         ? rawLabel.split(/\s+/).slice(0, 2).join(' ')
         : rawLabel;
 
     const canClick = !isLeader && !isPlayer && !isAttendant && !isSub && Boolean(onSelectAgent);
 
-    const priority = isSelected
-      ? 100
-      : isHovered
-        ? 95
-        : isPlayer
-          ? 80
-          : isLeader || isAttendant
-            ? 70
-            : isTyping
-              ? 60
-              : isUrgente
-                ? 50
-                : 10;
+    // O hover destaca o nome sem deslocar o alvo debaixo do cursor.
+    const priority = isSelected ? 100
+      : isPlayer ? 80
+      : isLeader || isAttendant ? 70
+      : isTyping ? 60
+      : isUrgente ? 50
+      : 10;
 
     entries.push({
       id,
       anchorX,
       anchorY,
-      isLeader,
       isPlayer,
       isSub,
-      isAttendant,
       isSelected,
       isHovered,
       isUrgente,
-      isTyping,
       isPulse,
       dotColor,
       rawLabel,
       labelText,
       subLabel: meta?.subLabel,
       canClick,
-      priority,
       isDotOnly,
     });
 
     // Quietos ocultos não entram no desempilhamento: só quem tem pílula
     // precisa de posição sem sobreposição.
     if (!isDotOnly) {
+      const width = estimarLarguraEtiqueta(labelText, isMobile, isSelected);
       layoutItems.push({
         id,
-        anchorX,
+        anchorX: Math.max(width / 2 + 4, Math.min(rect.width - width / 2 - 4, anchorX)),
         anchorY,
-        width: estimarLarguraEtiqueta(labelText, isMobile),
+        width,
         height: pillH,
         priority,
       });
     }
   }
 
-  const positions = resolverPosicoesEtiquetas(layoutItems);
+  const positions = resolverPosicoesEtiquetas(layoutItems, reservados);
 
   return (
     <>
+      <AreaLabelsOverlay placas={placas} />
       {entries.map((entry) => {
-        if (entry.isDotOnly) {
-          const dotBg = entry.dotColor === 'transparent' ? '#9ca3af' : entry.dotColor;
-          return (
-            <div
-              key={entry.id}
-              role={entry.canClick ? 'button' : undefined}
-              tabIndex={entry.canClick ? 0 : undefined}
-              aria-label={
-                entry.canClick
-                  ? `${entry.rawLabel}${entry.subLabel ? `, aguardando ${entry.subLabel}` : ''}`
-                  : undefined
-              }
-              onClick={
-                entry.canClick
-                  ? (e) => {
-                      e.stopPropagation();
-                      onSelectAgent?.(entry.id);
-                    }
-                  : undefined
-              }
-              onMouseEnter={
-                entry.canClick
-                  ? () => {
-                      officeState.hoveredAgentId = entry.id;
-                    }
-                  : undefined
-              }
-              onMouseLeave={
-                entry.canClick
-                  ? () => {
-                      if (officeState.hoveredAgentId === entry.id) {
-                        officeState.hoveredAgentId = null;
-                      }
-                    }
-                  : undefined
-              }
-              onKeyDown={
-                entry.canClick
-                  ? (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onSelectAgent?.(entry.id);
-                      }
-                    }
-                  : undefined
-              }
-              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-              style={{
-                position: 'absolute',
-                left: entry.anchorX,
-                top: entry.anchorY,
-                transform: 'translate(-50%, -50%)',
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background: dotBg,
-                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.4)',
-                pointerEvents: entry.canClick ? 'auto' : 'none',
-                cursor: entry.canClick ? 'pointer' : 'default',
-                zIndex: 40,
-              }}
-            />
-          );
-        }
-
-        const pos = positions.get(entry.id) ?? {
-          id: entry.id,
-          x: entry.anchorX,
-          y: entry.anchorY,
-          shifted: false,
-        };
-        const dx = entry.anchorX - pos.x;
-        const dy = entry.anchorY + pillH - (pos.y + pillH);
-        const showStem = pos.shifted && Math.hypot(dx, dy) > 8 && Math.hypot(dx, dy) < 68;
-        const stemLen = showStem ? Math.max(4, Math.round(Math.hypot(dx, dy))) : 0;
-        const stemAngle = showStem ? (Math.atan2(dy, dx) * 180) / Math.PI : 0;
-
-        const isRoleBadge = entry.isLeader || entry.isAttendant;
-
-        const bg = entry.isSelected
-          ? 'rgba(20, 32, 56, 0.96)'
-          : entry.isHovered
-            ? 'rgba(22, 26, 40, 0.96)'
-            : entry.isPlayer
-              ? 'rgba(23, 37, 84, 0.88)'
-              : entry.isLeader
-                ? 'rgba(54, 34, 12, 0.86)'
-                : entry.isAttendant
-                  ? 'rgba(18, 28, 42, 0.86)'
-                  : entry.isUrgente
-                    ? 'rgba(42, 14, 19, 0.88)'
-                    : 'rgba(15, 18, 28, 0.82)';
-
-        const border = entry.isSelected
-          ? '1.5px solid #60a5fa'
-          : entry.isHovered
-            ? '1px solid rgba(148, 163, 184, 0.7)'
-            : entry.isPlayer
-              ? '1px solid rgba(96, 165, 250, 0.65)'
-              : entry.isLeader
-                ? '1px solid rgba(251, 191, 36, 0.55)'
-                : entry.isTyping
-                  ? '1px solid rgba(96, 165, 250, 0.6)'
-                  : entry.isUrgente
-                    ? '1px solid rgba(248, 113, 113, 0.55)'
-                    : '1px solid rgba(255, 255, 255, 0.14)';
-
-        const textColor = entry.isLeader
-          ? '#fde68a'
-          : entry.isPlayer
-            ? '#bfdbfe'
-            : entry.isUrgente && !entry.isSelected
-              ? '#ffe4e6'
-              : 'rgba(248, 250, 252, 0.95)';
+        const pos = positions.get(entry.id);
+        const x = pos?.x ?? entry.anchorX;
+        const y = pos?.y ?? entry.anchorY;
+        const dx = entry.anchorX - x;
+        const dy = entry.anchorY - y;
+        const distance = Math.hypot(dx, dy);
+        const active = entry.isSelected || entry.isHovered;
+        const Tag = entry.canClick ? 'button' : 'span';
+        const bg = entry.isPlayer
+          ? '#2057a8'
+          : active
+            ? '#dbeeff'
+            : entry.isUrgente ? '#ffddd5' : '#fffaf0';
 
         return (
-          <div
+          <Tag
             key={entry.id}
-            role={entry.canClick ? 'button' : undefined}
-            tabIndex={entry.canClick ? 0 : undefined}
-            aria-label={
-              entry.canClick
-                ? `${entry.rawLabel}${entry.subLabel ? `, aguardando ${entry.subLabel}` : ''}`
-                : undefined
-            }
-            onClick={
-              entry.canClick
-                ? (e) => {
-                    e.stopPropagation();
-                    onSelectAgent?.(entry.id);
-                  }
-                : undefined
-            }
-            onMouseEnter={
-              entry.canClick
-                ? () => {
-                    officeState.hoveredAgentId = entry.id;
-                  }
-                : undefined
-            }
-            onMouseLeave={
-              entry.canClick
-                ? () => {
-                    if (officeState.hoveredAgentId === entry.id) {
-                      officeState.hoveredAgentId = null;
-                    }
-                  }
-                : undefined
-            }
-            onKeyDown={
-              entry.canClick
-                ? (e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onSelectAgent?.(entry.id);
-                    }
-                  }
-                : undefined
-            }
-            className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            type={entry.canClick ? 'button' : undefined}
+            aria-label={entry.canClick
+              ? `${entry.rawLabel}${entry.subLabel ? `, aguardando ${entry.subLabel}` : ''}`
+              : undefined}
+            onClick={entry.canClick ? (e) => {
+              e.stopPropagation();
+              onSelectAgent?.(entry.id);
+            } : undefined}
+            onMouseEnter={entry.canClick ? () => { officeState.hoveredAgentId = entry.id; } : undefined}
+            onMouseLeave={entry.canClick ? () => {
+              if (officeState.hoveredAgentId === entry.id) officeState.hoveredAgentId = null;
+            } : undefined}
+            className="group absolute flex items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
             style={{
-              position: 'absolute',
-              left: pos.x,
-              top: pos.y,
-              transform: 'translateX(-50%)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
+              left: Math.round(x),
+              top: Math.round(y),
+              transform: entry.isDotOnly ? 'translate(-50%, -50%)' : 'translateX(-50%)',
               pointerEvents: entry.canClick ? 'auto' : 'none',
               cursor: entry.canClick ? 'pointer' : 'default',
-              zIndex: entry.isSelected
-                ? 44
-                : entry.isHovered
-                  ? 43
-                  : entry.isPlayer
-                    ? 42
-                    : entry.isUrgente
-                      ? 41
-                      : 40,
+              zIndex: active ? 44 : entry.isPlayer ? 42 : entry.isUrgente ? 41 : 40,
             }}
           >
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                height: pillH,
-                background: bg,
-                border,
-                borderRadius: 9999,
-                padding: isMobile ? '0 6px' : '0 8px',
-                whiteSpace: 'nowrap',
-                maxWidth: entry.isSelected || entry.isHovered ? 220 : isMobile ? 104 : 132,
-                boxShadow: entry.isSelected
-                  ? '0 0 0 2px rgba(96, 165, 250, 0.3), 0 3px 10px rgba(0, 0, 0, 0.5)'
-                  : entry.isHovered
-                    ? '0 3px 10px rgba(0, 0, 0, 0.5)'
-                    : '0 2px 5px rgba(0, 0, 0, 0.42)',
-                backdropFilter: 'blur(4px)',
-                transition: 'transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease',
-                transform: entry.isHovered || entry.isSelected ? 'translateY(-1px)' : undefined,
-              }}
-            >
-              {entry.dotColor !== 'transparent' && (
+            {entry.isDotOnly ? (
+              <span className="grid size-5 place-items-center">
                 <span
-                  className={entry.isPulse ? 'pixel-agents-pulse' : undefined}
-                  style={{
-                    width: isMobile ? 5 : 6,
-                    height: isMobile ? 5 : 6,
-                    borderRadius: '50%',
-                    background: entry.dotColor,
-                    flexShrink: 0,
-                    boxShadow:
-                      entry.isUrgente || entry.isTyping
-                        ? `0 0 6px ${entry.dotColor}`
-                        : undefined,
-                  }}
+                  className="size-2 rounded-full border border-[#172739] ring-1 ring-white/70"
+                  style={{ background: entry.dotColor === 'transparent' ? '#9ca3af' : entry.dotColor }}
                 />
-              )}
-              <span
-                style={{
-                  fontSize: isMobile ? '10px' : '11px',
-                  fontStyle: entry.isSub ? 'italic' : undefined,
-                  fontWeight: isRoleBadge || entry.isPlayer || entry.isSelected ? 700 : 600,
-                  fontFamily: 'var(--font-sans), system-ui, sans-serif',
-                  color: textColor,
-                  letterSpacing: '-0.01em',
-                  lineHeight: 1,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {entry.isSelected || entry.isHovered ? entry.rawLabel : entry.labelText}
+                <span
+                  className={`pointer-events-none absolute bottom-full max-w-40 -translate-x-1/2 truncate rounded border border-[#2c71c1] bg-[#dbeeff] px-1.5 py-0.5 text-[11px] font-bold text-[#16283c] shadow-md ${entry.isHovered ? '' : 'hidden group-focus-visible:block'}`}
+                  style={{ left: 10 + Math.max(84, Math.min(rect.width - 84, x)) - x }}
+                >
+                  {entry.rawLabel}
+                </span>
               </span>
-            </div>
-
-            {showStem && (
-              <div
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  left: '50%',
-                  top: pillH - 1,
-                  width: stemLen,
-                  height: 1,
-                  transformOrigin: '0 50%',
-                  transform: `rotate(${stemAngle}deg)`,
-                  background: entry.isUrgente
-                    ? 'linear-gradient(90deg, rgba(248,113,113,0.55), rgba(248,113,113,0.08))'
-                    : 'linear-gradient(90deg, rgba(255,255,255,0.38), rgba(255,255,255,0.05))',
-                  pointerEvents: 'none',
-                }}
-              />
+            ) : (
+              <>
+                <span
+                  className="inline-flex items-center gap-1 rounded-[5px] border px-1.5 font-bold whitespace-nowrap"
+                  style={{
+                    height: pillH,
+                    background: bg,
+                    borderColor: active ? '#2c71c1' : '#192b3e',
+                    color: entry.isPlayer ? '#fff' : entry.isUrgente ? '#7e251c' : '#16283c',
+                    fontSize: isMobile ? 10 : 11,
+                    maxWidth: active ? 220 : isMobile ? 104 : 132,
+                    boxShadow: active ? '0 0 0 2px #93c5fd, 0 3px 5px #10203566' : '0 2px 0 #12223959',
+                  }}
+                >
+                  {!entry.isPlayer && entry.dotColor !== 'transparent' && (
+                    <span
+                      className={`size-1.5 shrink-0 rounded-full ${entry.isPulse ? 'pixel-agents-pulse' : ''}`}
+                      style={{ background: entry.dotColor }}
+                    />
+                  )}
+                  <span className={`truncate ${entry.isSub ? 'italic' : ''}`}>
+                    {active ? entry.rawLabel : entry.labelText}
+                  </span>
+                </span>
+                {distance < 8 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-0.5 size-1.5 rotate-45 border-r border-b border-[#192b3e]"
+                    style={{ background: bg }}
+                  />
+                ) : distance < 78 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-1/2 -z-10 h-px origin-left bg-[#16283ca6] shadow-[0_1px_0_#ffffff70]"
+                    style={{ top: pillH, width: distance, transform: `rotate(${Math.atan2(dy, dx)}rad)` }}
+                  />
+                )}
+              </>
             )}
-          </div>
+          </Tag>
         );
       })}
     </>

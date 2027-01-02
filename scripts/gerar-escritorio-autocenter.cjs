@@ -26,10 +26,10 @@ const TILE_CHECK = 5;
 const TILE_WHITE = 6;
 const CONCRETE = 7;
 
-const BLUE_CARPET = { h: 213, s: 32, b: -28, c: 0 };
-const GREY_CORRIDOR = { h: 204, s: 8, b: 20, c: 0 };
-const GREY_CONCRETE = { h: 205, s: 7, b: 2, c: 0 };
-const SERVICE_PAD = { h: 216, s: 12, b: -9, c: 0 };
+const BLUE_CARPET = { h: 201, s: 34, b: -25, c: 0 };
+const GREY_CORRIDOR = { h: 195, s: 12, b: 58, c: 0 };
+const GREY_CONCRETE = { h: 207, s: 15, b: -11, c: 0 };
+const SERVICE_PAD = { h: 213, s: 23, b: -31, c: 0 };
 const TOOLBOX_RED = { h: 4, s: 62, b: -45, c: 15, colorize: true };
 const RACK_STEEL = { h: 214, s: 10, b: -33, c: 10, colorize: true };
 
@@ -118,12 +118,17 @@ addAnchor('door-exit', 25, 34);
 // simétricas (sofá, mesa de centro e poltrona) e uma fileira de espera
 // ao sul. Plantas emolduram a entrada.
 addWall('rec-elev-1', 'AIO_ELEVATOR', 2, 0);
-addWall('rec-paint', 'AIO_PAINTING_0', 12, 0);
+addWall('rec-window-w', 'AIO_WINDOW', 5, 0);
+addWall('rec-window-e', 'AIO_WINDOW', 18, 0);
 addWall('rec-elev-2', 'AIO_ELEVATOR', 22, 0);
 addFloor('rec-palm', 'AIO_PLANT_PALM', 1, 2);
 addFloor('rec-ficus', 'AIO_PLANT_FICUS', 24, 2);
-addFloor('rec-main-desk', 'AIO_RECEPTION_DESK', 10, 5);
-addAnchor('post-rec', 11, 3);
+addFloor('rec-lamp-w', 'AIO_FLOOR_LAMP', 6, 3);
+addFloor('rec-lamp-e', 'AIO_FLOOR_LAMP', 18, 3);
+addFloor('rec-coffee', 'AIO_COFFEE_MACHINE', 23, 5);
+addFloor('rec-water', 'AIO_WATER_COOLER', 24, 5);
+addFloor('rec-main-desk', 'AIO_RECEPTION_DESK', 11, 5);
+addAnchor('post-rec', 12, 3);
 addFloor('seat-rec-1', 'AIO_SOFA_DOWN', 3, 3);
 addFloor('rec-table-w', 'AIO_COFFEE_TABLE', 3, 5);
 addFloor('seat-rec-2', 'AIO_ARMCHAIR_LEFT', 7, 4);
@@ -148,7 +153,7 @@ addFloor('hall-plant-e', 'AIO_PLANT_MONSTERA', 44, 11);
 // atendimento ao longo da fileira 5 (mesa, balcões, impressora, balcão de
 // peças e vitrine), com nove cadeiras do lado do cliente, e prateleiras
 // de peças na parede norte. Um vão livre no meio liga a porta ao fundo.
-addWall('vnd-clock', 'AIO_CLOCK', 37, 0);
+addWall('vnd-clock', 'AIO_CLOCK', 40, 0);
 addWall('pcs-shelf-wall-w', 'AIO_SHELF_WALL', 30, 0);
 addWall('pcs-shelf-wall-e', 'AIO_SHELF_WALL', 43, 0);
 addFloor('vnd-filing-1', 'AIO_FILING_CABINET', 27, 2);
@@ -319,10 +324,11 @@ for (const [id, col, row, car] of [
   ['east-4', 42, 27, 'AC_CAR_SIDE_BLUE'],
 ]) {
   fillRect(col, row, 5, 4, CONCRETE, SERVICE_PAD);
-  addFloor(`ofc-lift-${id}`, 'AC_LIFT_STATIC', col, row);
+  // O pórtico tem três linhas de fundo e cada coluna tem duas. Alinhe seus topos.
+  addFloor(`ofc-lift-${id}`, 'AC_LIFT_STATIC', col, row + 3);
   addFloor(`ofc-car-${id}`, car, col + 1, row + 2);
-  addFloor(`ofc-lift-post-w-${id}`, 'AC_LIFT_POST_L', col, row + 1);
-  addFloor(`ofc-lift-post-e-${id}`, 'AC_LIFT_POST_R', col + 4, row + 1);
+  addFloor(`ofc-lift-post-w-${id}`, 'AC_LIFT_POST_L', col, row + 2);
+  addFloor(`ofc-lift-post-e-${id}`, 'AC_LIFT_POST_R', col + 4, row + 2);
 }
 
 // Pista em circuito no vão da oficina leste. Cabe um carro de 3×2 tiles.

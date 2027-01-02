@@ -135,7 +135,7 @@ export interface PlacedFurniture {
 }
 
 export interface OfficeLayout {
-  version: 1;
+  version: number;
   cols: number;
   rows: number;
   tiles: TileType[];

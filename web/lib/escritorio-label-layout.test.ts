@@ -41,6 +41,17 @@ describe('resolverPosicoesEtiquetas', () => {
     ).toBe(false);
   });
 
+  it('reserva espaço para a placa do setor mesmo quando o cliente está selecionado', () => {
+    const placa = { x: 96, y: 48, width: 100, height: 23 };
+    const cliente = { id: 1, anchorX: 95, anchorY: 50, width: 80, height: 20, priority: 100 };
+    const nome = resolverPosicoesEtiquetas([cliente], [placa]).get(1)!;
+    expect(nome.shifted).toBe(true);
+    expect(boxesOverlap(
+      { ...nome, w: cliente.width, h: cliente.height },
+      { ...placa, w: placa.width, h: placa.height },
+    )).toBe(false);
+  });
+
   it('desempilha um aglomerado de 6 rótulos próximos mantendo deslocamento limitado', () => {
     const items: LabelLayoutItem[] = Array.from({ length: 6 }, (_, i) => ({
       id: i + 1,

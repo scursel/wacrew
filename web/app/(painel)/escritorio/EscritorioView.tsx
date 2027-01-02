@@ -15,16 +15,16 @@ import type { PresenceView } from '@/lib/presence';
 import type { EscritorioTema } from '@/lib/escritorio-tema-cliente';
 import { AMBIENT_STATIONS, type AmbientStation, getAmbientMusic } from './ambientMusic';
 import { AgentLabels, type AgentLabelMeta } from './components/AgentLabels';
-import { AreaLabelsOverlay, type ZoneOccupancyBadge } from './components/AreaLabelsOverlay';
+import type { ZoneOccupancyBadge } from './components/AreaLabelsOverlay';
 import { EscritorioCreditsDialog } from './components/EscritorioCreditsDialog';
 import { CenaLoaderEscritorio } from './components/CenaLoaderEscritorio';
 import { CharSprite } from './components/CharSprite';
 import { PainelClienteEscritorio } from './components/PainelClienteEscritorio';
 import { PlayerAvatarModal } from './components/PlayerAvatarModal';
 import { QuickActionHud } from './components/QuickActionHud';
-import { ZoneQuickNav, type ZoneCameraTarget } from './components/ZoneQuickNav';
+import { AUTOCENTER_ZONE_TARGETS, ZoneQuickNav, type ZoneCameraTarget } from './components/ZoneQuickNav';
 import { ZoomControls } from './components/ZoomControls';
-import { PALETTE_COUNT, ZOOM_MIN } from './constants';
+import { PALETTE_COUNT, ZOOM_MAX, ZOOM_MIN } from './constants';
 import { useEditorActions } from './hooks/useEditorActions';
 import { restaurarMapaPadrao } from './lib/editorSaveController';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard';
@@ -51,6 +51,7 @@ import { EditorState } from './office/editor/editorState';
 import { EditorToolbar } from './office/editor/EditorToolbar';
 import { OfficeState, LEADER_ID, PLAYER_ID } from './office/engine/officeState';
 import { getCatalogEntry } from './office/layout/furnitureCatalog';
+import { zoomParaPlanta } from './office/toolUtils';
 import { EditTool, TILE_SIZE, type OfficeLayout } from './office/types';
 
 interface EscritorioViewProps {
@@ -164,11 +165,12 @@ export function EscritorioView({
   const [mostrarDicasTeclado, setMostrarDicasTeclado] = useState(true);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Em telas mobile (<768px), inicia com a lista lateral recolhida para não esmagar o mapa
+  // Reserve os 800 px da planta antes de abrir a lista junto dela.
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 860) {
+    if (window.innerWidth < 1200) {
       setMostrarRoster(false);
     }
+    if (window.innerWidth < 640) setMostrarDicasTeclado(false);
   }, []);
 
   const officeStateRef = useRef<OfficeState | null>(null);
@@ -755,44 +757,64 @@ export function EscritorioView({
     };
   }, [getOfficeState, editor.panRef, editor.zoom]);
 
-  const handleFitMap = useCallback(() => {
-    playKeyClickSound();
+  const { handleZoomChange, panRef } = editor;
+  const [zoomMinimo, setZoomMinimo] = useState(ZOOM_MIN);
+  const ajustarZoom = useCallback((valor: number) => {
+    const zoom = Math.min(ZOOM_MAX, Math.max(zoomMinimo, valor));
+    if (zoom === editor.zoom) return;
+    // Ao ampliar, preserve o setor que está no centro da tela.
+    const escala = zoom / editor.zoom;
+    panRef.current = zoom < ZOOM_MIN ? { x: 0, y: 0 } : {
+      x: Math.round(panRef.current.x * escala),
+      y: Math.round(panRef.current.y * escala),
+    };
+    handleZoomChange(zoom);
+  }, [editor.zoom, zoomMinimo, panRef, handleZoomChange]);
+
+  const posicionarMapa = useCallback((target?: ZoneCameraTarget, zoomAtual = 1) => {
+    const el = containerRef.current;
+    if (!el) return;
     const os = getOfficeState();
     os.cameraFollowId = null;
+    const area = el.getBoundingClientRect();
+    const layout = os.getLayout();
+    const dpr = window.devicePixelRatio || 1;
+    const zoom = target
+      ? Math.max(zoomAtual, Math.round(dpr * (area.width < 640 ? 1 : 2)))
+      : zoomParaPlanta(area, layout, dpr);
+    handleZoomChange(zoom);
+    const tile = TILE_SIZE * zoom;
+    const limiteY = Math.max(0, (layout.rows * tile - (area.height - 100) * dpr) / 2);
+    panRef.current = target ? {
+      x: Math.round((layout.cols / 2 - target.col) * tile),
+      y: Math.round(Math.max(-limiteY, Math.min(limiteY, (layout.rows / 2 - target.row) * tile))),
+    } : { x: 0, y: 0 };
+  }, [getOfficeState, handleZoomChange, panRef]);
+
+  useEffect(() => {
     const el = containerRef.current;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const layout = os.getLayout();
-      const fit = Math.floor(
-        Math.min(
-          (rect.width * dpr * 0.96) / (layout.cols * TILE_SIZE),
-          (rect.height * dpr * 0.94) / (layout.rows * TILE_SIZE),
-        ),
-      );
-      editor.handleZoomChange(Math.max(ZOOM_MIN, Math.min(3, fit || ZOOM_MIN)));
-    }
-    editor.panRef.current = { x: 0, y: 0 };
-  }, [getOfficeState, editor]);
+    if (!layoutReady || !el) return;
+    const estreito = el.clientWidth < 640;
+    posicionarMapa(estreito ? AUTOCENTER_ZONE_TARGETS[0] : undefined);
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      const fit = zoomParaPlanta(contentRect, getOfficeState().getLayout(), window.devicePixelRatio || 1);
+      setZoomMinimo(Math.min(ZOOM_MIN, fit));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [layoutReady, posicionarMapa, getOfficeState]);
+
+  const handleFitMap = useCallback(() => {
+    playKeyClickSound();
+    posicionarMapa();
+  }, [posicionarMapa]);
 
   const handleFocusZone = useCallback(
     (target: ZoneCameraTarget) => {
       playKeyClickSound();
-      const os = getOfficeState();
-      os.cameraFollowId = null;
-      const nextZoom = Math.max(editor.zoom, 2);
-      if (nextZoom !== editor.zoom) {
-        editor.handleZoomChange(nextZoom);
-      }
-      const layout = os.getLayout();
-      const mapW = layout.cols * TILE_SIZE * nextZoom;
-      const mapH = layout.rows * TILE_SIZE * nextZoom;
-      editor.panRef.current = {
-        x: Math.round(mapW / 2 - target.col * TILE_SIZE * nextZoom),
-        y: Math.round(mapH / 2 - target.row * TILE_SIZE * nextZoom),
-      };
+      posicionarMapa(target, editor.zoom);
     },
-    [getOfficeState, editor],
+    [posicionarMapa, editor.zoom],
   );
 
   // Atalhos globais de teclado: '/' foca busca, 'Escape' fecha seleção/busca/modo edição
@@ -955,8 +977,10 @@ export function EscritorioView({
           0%, 100% { opacity: 1; transform: scale(1); }
           50% { opacity: 0.4; transform: scale(1.25); }
         }
-        .pixel-agents-pulse {
-          animation: pixel-agents-pulse 1.5s ease-in-out infinite;
+        @media (prefers-reduced-motion: no-preference) {
+          .pixel-agents-pulse {
+            animation: pixel-agents-pulse 1.5s ease-in-out infinite;
+          }
         }
       `}</style>
 
@@ -966,7 +990,7 @@ export function EscritorioView({
         className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-2 md:gap-2.5 md:px-4"
       >
         {/* Zona Esquerda: Identidade ao vivo + Filtros de SLA + Ocupação */}
-        <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:mr-auto md:gap-2">
           {/* Identidade Autocenter Ao Vivo */}
           <div className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-elevated px-2.5">
             <span className="relative flex h-2 w-2" aria-hidden="true">
@@ -990,7 +1014,7 @@ export function EscritorioView({
               type="button"
               aria-pressed={statusFiltro === 'todos'}
               onClick={() => setStatusFiltro('todos')}
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-1.5 text-[11px] 2xl:px-2.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 statusFiltro === 'todos'
                   ? 'border border-line bg-surface text-fg shadow-xs'
                   : 'text-fg-dim hover:text-fg'
@@ -1009,7 +1033,7 @@ export function EscritorioView({
                 setStatusFiltro(statusFiltro === 'aguardando' ? 'todos' : 'aguardando')
               }
               title="Filtrar clientes aguardando resposta"
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-1.5 text-[11px] 2xl:px-2.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 statusFiltro === 'aguardando'
                   ? 'border border-danger/50 bg-danger-bg text-danger shadow-xs'
                   : 'text-fg-dim hover:text-fg'
@@ -1034,7 +1058,7 @@ export function EscritorioView({
                 setStatusFiltro(statusFiltro === 'urgentes' ? 'todos' : 'urgentes')
               }
               title="Filtrar clientes aguardando retorno há mais de 4 horas"
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-1.5 text-[11px] 2xl:px-2.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 statusFiltro === 'urgentes'
                   ? 'border border-danger bg-danger-bg text-danger shadow-xs'
                   : 'text-fg-dim hover:text-fg'
@@ -1054,7 +1078,7 @@ export function EscritorioView({
               aria-pressed={statusFiltro === 'em_dia'}
               onClick={() => setStatusFiltro(statusFiltro === 'em_dia' ? 'todos' : 'em_dia')}
               title="Filtrar clientes com atendimento em dia"
-              className={`inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              className={`inline-flex h-full items-center gap-1.5 rounded-md px-1.5 text-[11px] 2xl:px-2.5 font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 statusFiltro === 'em_dia'
                   ? 'border border-ok/50 bg-ok-bg text-ok shadow-xs'
                   : 'text-fg-dim hover:text-fg'
@@ -1079,9 +1103,9 @@ export function EscritorioView({
         </div>
 
         {/* Zona Direita: Busca + Camadas do Mapa + Ambiente/Áudio + Ações */}
-        <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 max-sm:contents md:gap-2">
           {/* Campo de Busca com atalho '/' e botão Limpar */}
-          <div role="search" className="relative flex items-center">
+          <div role="search" className="relative flex items-center max-sm:order-1 max-sm:min-w-36 max-sm:flex-1">
             <svg
               width="13"
               height="13"
@@ -1103,8 +1127,8 @@ export function EscritorioView({
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               aria-label="Buscar cliente ou contato (atalho: tecla /)"
-              placeholder="Buscar cliente ou contato…"
-              className="h-8 w-40 rounded-lg border border-line bg-elevated pr-7 pl-7 text-[12px] font-medium text-fg placeholder:text-fg-faint transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-52"
+              placeholder="Buscar cliente"
+              className="h-8 w-full min-w-0 rounded-lg border border-line bg-elevated pr-7 pl-7 text-[12px] font-medium text-fg placeholder:text-fg-faint transition-colors focus-visible:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:w-48 2xl:w-56"
             />
             {busca ? (
               <button
@@ -1133,7 +1157,7 @@ export function EscritorioView({
           <div
             role="group"
             aria-label="Camadas visuais do mapa"
-            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5"
+            className="inline-flex h-8 items-center rounded-lg border border-line bg-elevated p-0.5 max-sm:order-2"
           >
             <button
               type="button"
@@ -1163,6 +1187,7 @@ export function EscritorioView({
                   : 'text-fg-dim hover:text-fg'
               }`}
               title="Mostrar/ocultar placas com os nomes dos setores no mapa"
+              aria-label="Setores"
             >
               <span aria-hidden="true">🏷️</span>
               <span className="hidden lg:inline">Setores</span>
@@ -1212,7 +1237,7 @@ export function EscritorioView({
               title="Aviso sonoro quando um cliente entrar em espera"
             >
               <span aria-hidden="true">{somAtivo ? '🔔' : '🔕'}</span>
-              <span className="hidden xl:inline">{somAtivo ? 'Som' : 'Mudo'}</span>
+              <span className="hidden 2xl:inline">{somAtivo ? 'Som' : 'Mudo'}</span>
             </button>
           </div>
 
@@ -1689,7 +1714,7 @@ export function EscritorioView({
                 onDragMove={editor.handleDragMove}
                 editorTick={editor.editorTick}
                 zoom={editor.zoom}
-                onZoomChange={editor.handleZoomChange}
+                onZoomChange={ajustarZoom}
                 panRef={editor.panRef}
                 faseIluminacao={faseIluminacao}
                 natalAtivo={natalAtivo}
@@ -1698,18 +1723,9 @@ export function EscritorioView({
                 typingAgentIdsRef={typingAgentIdsRef}
               />
 
-              <AreaLabelsOverlay
-                officeState={officeState}
-                containerRef={containerRef}
-                zoom={editor.zoom}
-                panRef={editor.panRef}
-                visible={mostrarAreas && !editor.isEditMode}
-                tema={appliedTema}
-                zoneCounts={zoneCounts}
-              />
-
               <AgentLabels
                 officeState={officeState}
+                zoneCounts={mostrarAreas && !editor.isEditMode ? zoneCounts : undefined}
                 agents={[...activeAgentIds, ATTENDANT_VENDAS_ID, ATTENDANT_FINANCEIRO_ID]}
                 agentMeta={{
                   ...agentMeta,
@@ -1738,7 +1754,8 @@ export function EscritorioView({
 
               <ZoomControls
                 zoom={editor.zoom}
-                onZoomChange={editor.handleZoomChange}
+                minZoom={zoomMinimo}
+                onZoomChange={ajustarZoom}
                 onCenterPlayer={handleCenterPlayer}
                 onFitMap={handleFitMap}
               />
@@ -1770,11 +1787,10 @@ export function EscritorioView({
                 <div
                   style={{
                     position: 'absolute',
-                    bottom: 12,
                     left: 12,
                     zIndex: 45,
                   }}
-                  className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#121420]/90 px-2.5 py-1.5 text-[10.5px] text-white/80 shadow-xl backdrop-blur-md sm:text-[11px]"
+                  className={`bottom-3 flex items-center gap-2 rounded-lg border border-white/20 bg-[#132337]/95 px-2.5 py-1.5 text-[11px] text-white/85 shadow-lg ${mostrarDicasTeclado ? 'max-sm:bottom-16' : ''}`}
                 >
                   {mostrarDicasTeclado ? (
                     <>
@@ -1798,7 +1814,8 @@ export function EscritorioView({
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <kbd className="rounded border border-white/20 bg-white/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
-                          Clique
+                          <span className="hidden sm:inline">Clique</span>
+                          <span className="sm:hidden">Toque</span>
                         </kbd>
                         <span>Abrir Ficha</span>
                       </span>
